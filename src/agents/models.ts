@@ -10,6 +10,7 @@ export const AGENT_MODEL_IDS = [
   'claude-sonnet-5.5',
   'gemini-4-neon',
   'gemini-4-hydrogen',
+  'gpt-6.3-astra',
   'claude-opus-5.5'
 ] as const;
 
@@ -57,6 +58,14 @@ export const AGENT_MODELS = {
     hint: 'Default for chats — fast and cheap; weaker gesture drafts',
     providerModelId: 'openai/gpt-6-luna',
     gestureEffort: 'high',
+    imageView: 'crop'
+  },
+  'gpt-6.3-astra': {
+    label: 'GPT-6.3 Astra',
+    hint: "OpenAI's flagship — fastest gesture runs, but weaker stroke order than Hydrogen",
+    providerModelId: 'openai/gpt-6.3-astra',
+    // High effort scored no better on the shared akṣara set and cost ~15% more.
+    gestureEffort: 'medium',
     imageView: 'crop'
   },
   'claude-sonnet-5.5': {

@@ -247,19 +247,6 @@ const PracticeKonvaCanvas = forwardRef<Konva.Stage, PracticeKonvaCanvasProps>(
         }}
         data-drawing-canvas="true"
       >
-        {/* Minimalist corner registration crop marks behind the transparent Konva stage */}
-        <svg
-          aria-hidden
-          viewBox={`0 0 ${CANVAS_DIMS.width} ${CANVAS_DIMS.height}`}
-          className="pointer-events-none absolute inset-0 size-full text-slate-300/80 dark:text-slate-400/28"
-        >
-          <g stroke="currentColor" strokeWidth={2} fill="none" strokeLinecap="round">
-            <path d="M52 74 V52 H74" />
-            <path d="M326 52 H348 V74" />
-            <path d="M52 326 V348 H74" />
-            <path d="M326 348 H348 V326" />
-          </g>
-        </svg>
         <Stage
           width={canvasWidth}
           height={canvasHeight}

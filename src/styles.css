@@ -183,3 +183,26 @@
     @apply bg-background text-foreground;
   }
 }
+
+/* Bundled Indic variable script fonts */
+.font-noto-sans-devanagari {
+  font-family: 'Noto Sans Devanagari Variable', 'Noto Sans Devanagari', sans-serif;
+}
+.font-noto-sans-telugu {
+  font-family: 'Noto Sans Telugu Variable', 'Noto Sans Telugu', sans-serif;
+}
+.font-noto-sans-kannada {
+  font-family: 'Noto Sans Kannada Variable', 'Noto Sans Kannada', sans-serif;
+}
+.font-noto-sans-odia {
+  font-family: 'Noto Sans Oriya Variable', 'Noto Sans Oriya', sans-serif;
+}
+.font-noto-sans-malayalam {
+  font-family: 'Noto Sans Malayalam Variable', 'Noto Sans Malayalam', sans-serif;
+}
+.font-noto-sans-bengali {
+  font-family: 'Noto Sans Bengali Variable', 'Noto Sans Bengali', sans-serif;
+}
+.font-noto-sans-gujarati {
+  font-family: 'Noto Sans Gujarati Variable', 'Noto Sans Gujarati', sans-serif;
+}

@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState } from 'react';
+import { createContext, useContext, useEffect, useState, useSyncExternalStore } from 'react';
 
 export type Theme = 'dark' | 'light' | 'system';
 
@@ -101,4 +101,31 @@ export function useTheme() {
     throw new Error('useTheme must be used within a ThemeProvider');
   }
   return context;
+}
+
+const getClientResolvedTheme = (): 'light' | 'dark' =>
+  document.documentElement.classList.contains('dark') ? 'dark' : 'light';
+
+const getServerResolvedTheme = (): 'light' | 'dark' => 'light';
+
+const subscribeResolvedTheme = (onStoreChange: () => void) => {
+  const observer = new MutationObserver(onStoreChange);
+  observer.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ['class']
+  });
+  return () => observer.disconnect();
+};
+
+/**
+ * Returns the currently resolved theme (`'light'` or `'dark'`) by observing the root
+ * `<html>` dark class via `useSyncExternalStore`. Safe for SSR hydration and works
+ * even when a component is rendered outside `<ThemeProvider>` (e.g. isolated tests).
+ */
+export function useResolvedTheme(): 'light' | 'dark' {
+  return useSyncExternalStore(
+    subscribeResolvedTheme,
+    getClientResolvedTheme,
+    getServerResolvedTheme
+  );
 }

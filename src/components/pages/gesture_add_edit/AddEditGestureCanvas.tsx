@@ -25,6 +25,7 @@ import {
   canvas_text_center_offset_atoms
 } from './gesture_add_edit_state';
 import { cn } from '~/lib/utils';
+import { resolveStrokeColor } from '~/tools/stroke_data/stroke_colors';
 
 const KonvaCanvas = forwardRef<Konva.Stage>((_, ref) => {
   // Canvas state from atoms
@@ -316,7 +317,7 @@ const KonvaCanvas = forwardRef<Konva.Stage>((_, ref) => {
               <KonvaGestureStroke
                 key={`animated-${gesture.index}`}
                 stroke={gesture}
-                color={gesture.color}
+                color={resolveStrokeColor(gesture.color, 'light')}
                 reveal={gesture.reveal}
               />
             ))}
@@ -329,7 +330,7 @@ const KonvaCanvas = forwardRef<Konva.Stage>((_, ref) => {
                 width: selectedGesture.width,
                 simulate_pressure: selectedGesture.simulate_pressure
               })}
-              fill={selectedGesture.color}
+              fill={resolveStrokeColor(selectedGesture.color, 'light')}
               strokeEnabled={false}
               listening={false}
             />

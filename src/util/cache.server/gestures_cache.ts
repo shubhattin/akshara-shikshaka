@@ -2,7 +2,8 @@ import { z } from 'zod';
 import { createCache, fromDb } from '~/effect/cache';
 
 const gesture_data = createCache({
-  keyPrefix: 'text_gesture_data',
+  // v2: stroke colors became StrokeColorIds (Dec 2026); entries cached before hold hex colors
+  keyPrefix: 'text_gesture_data_v2',
   schema: z.object({
     gesture_id: z.int(),
     gesture_uuid: z.uuid()

@@ -1,55 +1,61 @@
 import { describe, expect, it } from 'vitest';
 import {
-  STROKE_COLOR_PALETTE,
+  STROKE_COLOR_IDS,
   STROKE_THEMES,
-  findStrokeColorSwatch,
+  StrokeColorSchema,
   getUserGestureColor,
   resolveStrokeColor
 } from './stroke_colors';
+import { legacyStrokeColorToId } from './legacy_stroke_colors';
+import { GestureSchema } from './types';
 
 describe('stroke_colors', () => {
-  it('resolves every semantic palette color from STROKE_THEMES for light and dark', () => {
-    for (const swatch of STROKE_COLOR_PALETTE) {
-      expect(resolveStrokeColor(swatch.canonical, 'light')).toBe(STROKE_THEMES.light[swatch.id]);
-      expect(resolveStrokeColor(swatch.canonical, 'dark')).toBe(STROKE_THEMES.dark[swatch.id]);
-      expect(resolveStrokeColor(swatch.canonical.toUpperCase(), 'dark')).toBe(
-        STROKE_THEMES.dark[swatch.id]
-      );
+  it('resolves every color id from the theme table', () => {
+    for (const id of STROKE_COLOR_IDS) {
+      expect(resolveStrokeColor(id, 'light')).toBe(STROKE_THEMES.light[id]);
+      expect(resolveStrokeColor(id, 'dark')).toBe(STROKE_THEMES.dark[id]);
     }
-  });
-
-  it('maps legacy black formats (hex, alpha hex, named, rgb) to the black semantic slot', () => {
-    expect(resolveStrokeColor('#000000', 'dark')).toBe(STROKE_THEMES.dark.black);
-    expect(resolveStrokeColor('#000', 'dark')).toBe(STROKE_THEMES.dark.black);
-    expect(resolveStrokeColor('#00000080', 'dark')).toBe(`${STROKE_THEMES.dark.black}80`);
-    expect(resolveStrokeColor('#000f', 'dark')).toBe(`${STROKE_THEMES.dark.black}ff`);
-    expect(resolveStrokeColor('black', 'dark')).toBe(STROKE_THEMES.dark.black);
-    expect(resolveStrokeColor('rgb(0, 0, 0)', 'dark')).toBe(STROKE_THEMES.dark.black);
-    expect(findStrokeColorSwatch('#000000')?.id).toBe('black');
-  });
-
-  it('keeps mid-tone neutral greys achromatic in dark mode instead of tinting them pink', () => {
-    const resolved = resolveStrokeColor('#999999', 'dark');
-    const r = parseInt(resolved.slice(1, 3), 16);
-    const g = parseInt(resolved.slice(3, 5), 16);
-    const b = parseInt(resolved.slice(5, 7), 16);
-    expect(r).toBe(g);
-    expect(g).toBe(b);
-    expect(r).toBeGreaterThanOrEqual(180);
-  });
-
-  it('passes through arbitrary custom colors in light mode and lifts them in dark mode', () => {
-    expect(resolveStrokeColor('#3b0764', 'light')).toBe('#3b0764');
-    const lifted = resolveStrokeColor('#3b0764', 'dark');
-    expect(lifted).not.toBe('#3b0764');
-    const r = parseInt(lifted.slice(1, 3), 16);
-    const g = parseInt(lifted.slice(3, 5), 16);
-    const b = parseInt(lifted.slice(5, 7), 16);
-    expect(Math.max(r, g, b)).toBeGreaterThan(180);
-  });
-
-  it('provides contrasting user ink colors for light and dark themes', () => {
     expect(getUserGestureColor('light')).toBe(STROKE_THEMES.light.userInk);
     expect(getUserGestureColor('dark')).toBe(STROKE_THEMES.dark.userInk);
+  });
+
+  it('maps the stored legacy hex colors exactly', () => {
+    expect(legacyStrokeColorToId('#0161fd')).toBe('blue');
+    expect(legacyStrokeColorToId('#0161FD')).toBe('blue');
+    expect(legacyStrokeColorToId('#e22400')).toBe('red');
+    expect(legacyStrokeColorToId('#000000')).toBe('ink');
+    expect(legacyStrokeColorToId('#000')).toBe('ink');
+    expect(legacyStrokeColorToId('black')).toBe('ink');
+  });
+
+  it('maps every light-theme shade back to its own id', () => {
+    for (const id of STROKE_COLOR_IDS)
+      expect(legacyStrokeColorToId(STROKE_THEMES.light[id])).toBe(id);
+  });
+
+  it('maps other hex colors to the closest id', () => {
+    expect(legacyStrokeColorToId('#ff0000')).toBe('red');
+    expect(legacyStrokeColorToId('#1e40af')).toBe('blue');
+    expect(legacyStrokeColorToId('#22c55e')).toBe('green');
+    expect(legacyStrokeColorToId('#f97316')).toBe('orange');
+    expect(legacyStrokeColorToId('#eab308')).toBe('yellow');
+    expect(legacyStrokeColorToId('#333333')).toBe('ink');
+    expect(legacyStrokeColorToId('#0161fd80')).toBe('blue');
+    expect(legacyStrokeColorToId('not a color')).toBe('blue');
+  });
+
+  it('accepts only color ids', () => {
+    expect(StrokeColorSchema.parse('ink')).toBe('ink');
+    expect(() => StrokeColorSchema.parse('#e22400')).toThrow();
+    const base = {
+      index: 0,
+      width: 12,
+      duration: 600,
+      anim_fn: 'linear',
+      simulate_pressure: true,
+      points: []
+    };
+    expect(GestureSchema.parse({ ...base, color: 'red' }).color).toBe('red');
+    expect(() => GestureSchema.parse({ ...base, color: '#0161fd' })).toThrow();
   });
 });

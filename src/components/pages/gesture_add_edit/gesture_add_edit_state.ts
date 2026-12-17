@@ -2,7 +2,7 @@ import { atom } from 'jotai';
 import type { Gesture, AnimationGesture } from '~/tools/stroke_data/types';
 import { EMPTY_RECORDING, type StrokeRecording } from '~/tools/stroke_data/recording';
 import type { script_list_type } from '~/state/lang_list';
-import { STROKE_THEMES } from '~/tools/stroke_data/stroke_colors';
+import { DEFAULT_STROKE_COLOR } from '~/tools/stroke_data/stroke_colors';
 import { type FontFamily, DEFAULT_FONT_SIZE } from '~/state/font_list';
 
 // core text related states
@@ -43,7 +43,7 @@ export const canvas_text_center_offset_atoms = atom<[number, number]>([0, 0]);
 // Export constants for use in components
 export const DEFAULTS = {
   GESTURE_BRUSH_WIDTH: 12,
-  GESTURE_BRUSH_COLOR: STROKE_THEMES.light.blue, // blue
+  GESTURE_BRUSH_COLOR: DEFAULT_STROKE_COLOR,
   GESTURE_ANIMATION_DURATION: 600,
   FONT_SIZE: DEFAULT_FONT_SIZE,
   GESTURE_ANIMATION_FUNCTION: 'linear',

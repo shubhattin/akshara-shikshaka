@@ -9,21 +9,15 @@ import {
   saveLearnPageCookies,
   type text_lesson_type
 } from './-learn_page_state';
-import {
-  get_lang_from_id,
-  get_script_from_id,
-  lang_list_obj,
-  type lang_list_type,
-  script_list_obj,
-  type script_list_type
-} from '~/state/lang_list';
+import { get_lang_from_id, get_script_from_id, script_list_obj } from '~/state/lang_list';
 import { useQuery } from '@tanstack/react-query';
 import { useTRPC } from '~/api/client';
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { Popover, PopoverContent, PopoverTrigger } from '~/components/ui/popover';
 import { Button } from '~/components/ui/button';
-import { buttonVariants } from '~/components/ui/button';
-import { ChevronsUpDown, LayoutGrid } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ChevronsUpDown, LayoutGrid } from 'lucide-react';
+import { ScriptSelector } from '~/components/pages/learn/ScriptSelector';
+import { getScriptFontClass } from '~/components/fonts';
 import {
   Command,
   CommandEmpty,
@@ -37,7 +31,6 @@ import Practice, { PracticeLoadingSkeleton } from '~/components/pages/practice/P
 import { Provider as JotaiProvider, createStore } from 'jotai';
 import { MdArrowForward, MdRefresh, MdStop } from 'react-icons/md';
 import { transliterate, preloadScriptData } from 'lipilekhika';
-import { FONT_SCRIPTS, LANGUAGES_ADDED } from '~/state/font_list';
 import { Skeleton } from '~/components/ui/skeleton';
 import {
   type CarouselApi,
@@ -58,13 +51,6 @@ import {
 } from '~/components/ui/dialog';
 import { motion } from 'framer-motion';
 import { TiTick } from 'react-icons/ti';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue
-} from '~/components/ui/select';
 
 type Props = {
   init_lang_id: number;
@@ -97,34 +83,50 @@ export default function LearnPageComponent(props: Props) {
 }
 
 function LearnPage(props: Props) {
-  const trpc = useTRPC();
-  const [selectedLanguageId, setSelectedLanguageId] = useAtom(selected_language_id_atom);
   const [selectedScriptId, setSelectedScriptId] = useAtom(selected_script_id_atom);
+  return (
+    <LessonsList
+      {...props}
+      scriptSelect={
+        <ScriptSelector
+          scriptId={selectedScriptId}
+          onScriptChange={(id) => {
+            setSelectedScriptId(id);
+            saveLearnPageCookies('script_id', id);
+          }}
+        />
+      }
+    />
+  );
+}
+
+const sameLessonIds = (a: { id: number }[], b: { id: number }[]) =>
+  a.length === b.length && a.every((lesson, i) => lesson.id === b[i]?.id);
+
+type LessonStep = {
+  label: string;
+  isChapterBoundary: boolean;
+  go: () => void;
+};
+
+// oxlint-disable-next-line complexity -- LessonsList wires chapter + lesson selection, transliteration and the carousel together
+const LessonsList = (props: Props & { scriptSelect: React.ReactNode }) => {
+  const trpc = useTRPC();
+  const selectedLanguageId = useAtomValue(selected_language_id_atom);
+  const selectedScriptId = useAtomValue(selected_script_id_atom);
   const [selectedCategoryId, setSelectedCategoryId] = useAtom(selected_category_id_atom);
-  const [open, setOpen] = useState(false);
-  const [, setSelectedLessonId] = useAtom(selected_lesson_id_atom);
-  const scriptItems = useMemo(
-    () => [
-      { label: 'Script', value: null },
-      ...FONT_SCRIPTS.map((script) => ({
-        label: script,
-        // SAFETY: enum lookup validated - key is from controlled enum list.
-        value: String(script_list_obj[script as script_list_type])
-      }))
-    ],
-    []
-  );
-  const langItems = useMemo(
-    () => [
-      { label: 'Language', value: null },
-      ...LANGUAGES_ADDED.map((lang) => ({
-        label: lang,
-        // SAFETY: enum lookup validated - key is from controlled enum list.
-        value: String(lang_list_obj[lang as lang_list_type])
-      }))
-    ],
-    []
-  );
+  const [selectedLessonId, setSelectedLessonId] = useAtom(selected_lesson_id_atom);
+  const [indexOpen, setIndexOpen] = useState(false);
+  const [chapterOpen, setChapterOpen] = useState(false);
+
+  const selectedScriptName = get_script_from_id(selectedScriptId);
+  const scriptFontClass = getScriptFontClass(selectedScriptName);
+
+  useEffect(() => {
+    // preload lipi lekhika data for transliteration
+    preloadScriptData(selectedScriptName);
+  }, [selectedScriptName]);
+
   const categories_q = useQuery(
     trpc.text_lessons.categories.get_categories.queryOptions(
       { lang_id: selectedLanguageId },
@@ -133,9 +135,7 @@ function LearnPage(props: Props) {
   );
   const categories = categories_q.data ?? [];
 
-  // Always keep a category selected: the saved one if it still exists, else the first. The saved
-  // cookie can be empty or stale (e.g. on a client-side navigation, where the loader does not
-  // resolve a fallback like SSR does).
+  // Always keep a category selected: the saved one if it still exists, else the first.
   useEffect(() => {
     const list = categories_q.data;
     if (!list || list.some((category) => category.id === selectedCategoryId)) return;
@@ -144,124 +144,21 @@ function LearnPage(props: Props) {
     saveLearnPageCookies('category_id', first);
   }, [categories_q.data, selectedCategoryId, setSelectedCategoryId]);
 
-  const categorySelect = (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger
-        role="combobox"
-        aria-expanded={open}
-        className={cn(
-          buttonVariants({ variant: 'outline' }),
-          'w-45 justify-between text-base font-semibold'
-        )}
-      >
-        {selectedCategoryId !== null
-          ? (categories.find((category) => category.id === selectedCategoryId)?.name ??
-            'Select category...')
-          : 'Select category...'}
-        <ChevronsUpDown className="opacity-50" />
-      </PopoverTrigger>
-      <PopoverContent className="w-50 p-0">
-        <Command>
-          <CommandInput placeholder="Search category..." className="h-9" />
-          <CommandList>
-            <CommandEmpty>No category found.</CommandEmpty>
-            <CommandGroup>
-              {categories.map((category) => (
-                <CommandItem
-                  key={category.id}
-                  value={category.name}
-                  keywords={[category.id.toString()]}
-                  data-checked={selectedCategoryId === category.id ? 'true' : undefined}
-                  className="pr-8 hover:bg-accent hover:text-accent-foreground data-[checked=true]:font-medium"
-                  onSelect={() => {
-                    setOpen(false);
-                    if (selectedCategoryId === category.id) return;
-                    // the first lesson of the new category gets selected by LessonsList
-                    setSelectedLessonId(null);
-                    setSelectedCategoryId(category.id);
-                    saveLearnPageCookies('lesson_id', null);
-                    saveLearnPageCookies('category_id', category.id);
-                  }}
-                >
-                  {category.name}
-                </CommandItem>
-              ))}
-            </CommandGroup>
-          </CommandList>
-        </Command>
-      </PopoverContent>
-    </Popover>
-  );
-
-  return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-center gap-2 space-x-12 text-sm">
-        <Select
-          items={scriptItems}
-          value={String(selectedScriptId)}
-          onValueChange={(val) => {
-            if (!val) return;
-            setSelectedScriptId(Number(val));
-            saveLearnPageCookies('script_id', Number(val));
-          }}
-        >
-          <SelectTrigger className="w-32 text-sm font-semibold">
-            <SelectValue placeholder="Script" />
-          </SelectTrigger>
-          <SelectContent>
-            {FONT_SCRIPTS.map((script) => (
-              // SAFETY: enum lookup validated - key is from controlled enum list.
-              <SelectItem key={script} value={String(script_list_obj[script as script_list_type])}>
-                {script}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Select
-          items={langItems}
-          value={String(selectedLanguageId)}
-          onValueChange={(val) => {
-            if (!val) return;
-            setSelectedLanguageId(Number(val));
-            setSelectedCategoryId(null);
-            setSelectedLessonId(null);
-            saveLearnPageCookies('category_id', null);
-            saveLearnPageCookies('lesson_id', null);
-          }}
-        >
-          <SelectTrigger className="w-28 text-sm font-semibold">
-            <SelectValue placeholder="Language" />
-          </SelectTrigger>
-          <SelectContent>
-            {LANGUAGES_ADDED.map((lang) => (
-              // SAFETY: enum lookup validated - key is from controlled enum list.
-              <SelectItem key={lang} value={String(lang_list_obj[lang as lang_list_type])}>
-                {lang}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
-      <LessonsList {...props} categorySelect={categorySelect} />
-    </div>
-  );
-}
-
-const sameLessonIds = (a: { id: number }[], b: { id: number }[]) =>
-  a.length === b.length && a.every((lesson, i) => lesson.id === b[i]?.id);
-
-// oxlint-disable-next-line complexity -- LessonsList wires lesson selection, transliteration and the carousel together
-const LessonsList = (props: Props & { categorySelect: React.ReactNode }) => {
-  const trpc = useTRPC();
-  const selectedLanguageId = useAtomValue(selected_language_id_atom);
-  const selectedScriptId = useAtomValue(selected_script_id_atom);
-  const selectedCategoryId = useAtomValue(selected_category_id_atom);
-  const [selectedLessonId, setSelectedLessonId] = useAtom(selected_lesson_id_atom);
-  const [indexOpen, setIndexOpen] = useState(false);
-  useEffect(() => {
-    // preload lipi lekhika data for transliteration
-    preloadScriptData(get_script_from_id(selectedScriptId));
-  }, [selectedScriptId]);
+  // which lesson to land on once a newly selected chapter's lessons arrive
+  const landOnRef = useRef<'first' | 'last'>('first');
+  const selectCategory = (category_id: number, landOn: 'first' | 'last' = 'first') => {
+    if (category_id === selectedCategoryId) return;
+    landOnRef.current = landOn;
+    setSelectedLessonId(null);
+    setSelectedCategoryId(category_id);
+    saveLearnPageCookies('lesson_id', null);
+    saveLearnPageCookies('category_id', category_id);
+  };
+  const categoryIndex = categories.findIndex((c) => c.id === selectedCategoryId);
+  const prevCategory = categoryIndex > 0 ? categories[categoryIndex - 1] : undefined;
+  const nextCategory = categoryIndex >= 0 ? categories[categoryIndex + 1] : undefined;
+  const activeCategoryName =
+    categories.find((category) => category.id === selectedCategoryId)?.name ?? 'Select chapter…';
 
   const lessons_q = useQuery(
     trpc.text_lessons.categories.get_category_text_lesson_list.queryOptions(
@@ -287,26 +184,25 @@ const LessonsList = (props: Props & { categorySelect: React.ReactNode }) => {
     transliterate(
       data.map((lesson) => lesson.text),
       get_lang_from_id(selectedLanguageId),
-      get_script_from_id(selectedScriptId)
+      selectedScriptName
     ).then((transliterated_texts) => {
-      // avoid race condition by checking if this is still the latest transliteration request
       if (currentVersion !== transliterationVersion.current) return;
       setTransliteratedLessons(
         data.map((lesson, i) => ({ ...lesson, text: transliterated_texts[i] }))
       );
     });
-  }, [lessonsIsSuccess, lessonsData, selectedLanguageId, selectedScriptId]);
+  }, [lessonsIsSuccess, lessonsData, selectedLanguageId, selectedScriptName]);
 
-  // the transliterated list can still be the previous category's while the new one is prepared
   const lessons =
     lessonsData && sameLessonIds(lessonsTransliterated, lessonsData) ? lessonsTransliterated : null;
 
-  // Always keep a lesson selected: the saved one if it is in this category, else the first
   useEffect(() => {
     if (!lessonsData || lessonsData.some((lesson) => lesson.id === selectedLessonId)) return;
-    const first = lessonsData[0]?.id ?? null;
-    setSelectedLessonId(first);
-    saveLearnPageCookies('lesson_id', first);
+    const landOn = landOnRef.current === 'last' ? lessonsData.at(-1) : lessonsData[0];
+    landOnRef.current = 'first';
+    const id = landOn?.id ?? null;
+    setSelectedLessonId(id);
+    saveLearnPageCookies('lesson_id', id);
   }, [lessonsData, selectedLessonId, setSelectedLessonId]);
 
   const selectLesson = (lesson_id: number) => {
@@ -315,82 +211,258 @@ const LessonsList = (props: Props & { categorySelect: React.ReactNode }) => {
     saveLearnPageCookies('lesson_id', lesson_id);
   };
 
+  // stepping past either end of a chapter carries on into the neighbouring chapter
   const currentIndex = lessons?.findIndex((l) => l.id === selectedLessonId) ?? -1;
-  const hasNext = lessons !== null && currentIndex >= 0 && currentIndex < lessons.length - 1;
-  const goToNextLesson = () => {
-    if (hasNext) selectLesson(lessons[currentIndex + 1]!.id);
-  };
+  const prevLesson = lessons && currentIndex > 0 ? lessons[currentIndex - 1] : undefined;
+  const nextLesson = lessons && currentIndex >= 0 ? lessons[currentIndex + 1] : undefined;
+  const ready = lessons !== null && currentIndex >= 0;
+  const prevStep: LessonStep | null = !ready
+    ? null
+    : prevLesson
+      ? { label: prevLesson.text, isChapterBoundary: false, go: () => selectLesson(prevLesson.id) }
+      : prevCategory
+        ? {
+            label: prevCategory.name,
+            isChapterBoundary: true,
+            go: () => selectCategory(prevCategory.id, 'last')
+          }
+        : null;
+  const nextStep: LessonStep | null = !ready
+    ? null
+    : nextLesson
+      ? { label: nextLesson.text, isChapterBoundary: false, go: () => selectLesson(nextLesson.id) }
+      : nextCategory
+        ? {
+            label: nextCategory.name,
+            isChapterBoundary: true,
+            go: () => selectCategory(nextCategory.id)
+          }
+        : null;
 
   // bring the selected lesson into view, wherever it was selected from (restore, Next, index)
   const [carouselApi, setCarouselApi] = useState<CarouselApi | null>(null);
   useEffect(() => {
     if (!carouselApi || currentIndex < 0) return;
     const frame = requestAnimationFrame(() => {
-      // slides are rendered by now; let the carousel pick them up before scrolling
       carouselApi.reInit();
       if (!carouselApi.slidesInView().includes(currentIndex)) carouselApi.scrollTo(currentIndex);
     });
     return () => cancelAnimationFrame(frame);
   }, [carouselApi, currentIndex, lessons]);
 
-  const carouselBasicClassName_akshara = 'basis-1/2 sm:basis-1/3 md:basis-1/4';
-  return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-center gap-2">
-        {props.categorySelect}
-        <AksharaIndexDialog
-          open={indexOpen}
-          onOpenChange={setIndexOpen}
-          lessons={lessons}
-          selectedLessonId={selectedLessonId}
-          onSelect={(lesson_id) => {
-            selectLesson(lesson_id);
-            setIndexOpen(false);
-          }}
-        />
-      </div>
-      <div className="flex w-full min-w-0 flex-wrap items-center justify-center">
-        <Carousel
-          opts={{
-            align: 'start'
-          }}
-          setApi={setCarouselApi}
-          className="w-full max-w-[90vw] min-w-0 select-none sm:max-w-[70vw] md:max-w-[60vw]"
-        >
-          <CarouselContent className="">
-            {lessons === null && LOADING_SKELETONS.lessons(carouselBasicClassName_akshara)}
+  const chapterNumber = categoryIndex >= 0 ? String(categoryIndex + 1).padStart(2, '0') : null;
+  const lessonCount = lessons?.length ?? lessonsData?.length ?? null;
 
-            {lessons?.map((lesson) => (
-              <CarouselItem key={lesson.id} className={carouselBasicClassName_akshara}>
-                <Button
-                  variant={selectedLessonId === lesson.id ? 'default' : 'outline'}
-                  className={cn(
-                    'w-full text-xl transition-all',
-                    selectedLessonId === lesson.id
-                      ? 'border border-blue-600 bg-blue-600 text-white shadow-md ring-2 ring-blue-500/20 hover:bg-blue-700 dark:border-blue-500 dark:bg-blue-500 dark:hover:bg-blue-600'
-                      : 'border border-border bg-background text-foreground hover:bg-accent hover:text-accent-foreground'
-                  )}
-                  onClick={() => selectLesson(lesson.id)}
-                >
-                  {lesson.text}
-                </Button>
-              </CarouselItem>
-            ))}
-          </CarouselContent>
-          <CarouselPrevious className="left-0 sm:-left-12" />
-          <CarouselNext className="right-0 sm:-right-12" />
-        </Carousel>
+  const chapterField = (
+    <div className="flex h-10 w-full items-center overflow-hidden rounded-xl border border-border/75 bg-background/95 shadow-2xs transition-colors focus-within:border-indigo-400/70 hover:border-indigo-400/50">
+      <Popover open={chapterOpen} onOpenChange={setChapterOpen}>
+        <PopoverTrigger
+          role="combobox"
+          aria-expanded={chapterOpen}
+          aria-label="Chapter"
+          className="flex h-full min-w-0 flex-1 items-center justify-between gap-2 px-3 text-left transition-colors hover:bg-accent/50 focus-visible:outline-none"
+        >
+          <span className="flex min-w-0 items-center gap-2.5">
+            {chapterNumber ? (
+              <span className="shrink-0 rounded-md bg-indigo-500/12 px-2 py-0.5 text-xs font-bold text-indigo-700 tabular-nums dark:bg-indigo-400/15 dark:text-indigo-300">
+                {chapterNumber}
+              </span>
+            ) : null}
+            <span className="truncate text-[15px] font-bold tracking-tight text-foreground">
+              {activeCategoryName}
+            </span>
+            {lessonCount !== null ? (
+              <span className="hidden shrink-0 text-xs font-medium text-muted-foreground tabular-nums md:inline">
+                · {lessonCount} {lessonCount === 1 ? 'lesson' : 'lessons'}
+              </span>
+            ) : null}
+          </span>
+          <ChevronsUpDown className="size-4 shrink-0 text-muted-foreground" />
+        </PopoverTrigger>
+        <PopoverContent className="w-72 p-0" align="start">
+          <Command>
+            <CommandInput placeholder="Search chapter..." className="h-9" />
+            <CommandList>
+              <CommandEmpty>No chapter found.</CommandEmpty>
+              <CommandGroup>
+                {categories.map((category, index) => (
+                  <CommandItem
+                    key={category.id}
+                    value={category.name}
+                    keywords={[category.id.toString()]}
+                    data-checked={selectedCategoryId === category.id ? 'true' : undefined}
+                    className="pr-8 hover:bg-accent hover:text-accent-foreground data-[checked=true]:font-semibold"
+                    onSelect={() => {
+                      setChapterOpen(false);
+                      selectCategory(category.id);
+                    }}
+                  >
+                    <span className="w-6 text-xs font-semibold text-muted-foreground tabular-nums">
+                      {String(index + 1).padStart(2, '0')}
+                    </span>
+                    {category.name}
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            </CommandList>
+          </Command>
+        </PopoverContent>
+      </Popover>
+      <button
+        type="button"
+        disabled={!prevCategory}
+        aria-label={prevCategory ? `Previous chapter: ${prevCategory.name}` : 'Previous chapter'}
+        title={prevCategory ? `Previous: ${prevCategory.name}` : 'Previous chapter'}
+        onClick={() => prevCategory && selectCategory(prevCategory.id)}
+        className="flex h-full w-9 shrink-0 items-center justify-center border-l border-border/60 text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:bg-accent/60 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-35"
+      >
+        <ChevronLeft className="size-4" />
+      </button>
+      <button
+        type="button"
+        disabled={!nextCategory}
+        aria-label={nextCategory ? `Next chapter: ${nextCategory.name}` : 'Next chapter'}
+        title={nextCategory ? `Next: ${nextCategory.name}` : 'Next chapter'}
+        onClick={() => nextCategory && selectCategory(nextCategory.id)}
+        className="flex h-full w-9 shrink-0 items-center justify-center border-l border-border/60 text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:bg-accent/60 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-35"
+      >
+        <ChevronRight className="size-4" />
+      </button>
+    </div>
+  );
+
+  const indexDialog = (
+    <AksharaIndexDialog
+      open={indexOpen}
+      onOpenChange={setIndexOpen}
+      lessons={lessons}
+      selectedLessonId={selectedLessonId}
+      scriptFontClass={scriptFontClass}
+      onSelect={(lesson_id) => {
+        selectLesson(lesson_id);
+        setIndexOpen(false);
+      }}
+    />
+  );
+
+  const setAdminContext = useSetAtom(learn_admin_context_atom, { store: getDefaultStore() });
+  useEffect(() => {
+    if (selectedLessonId !== null) return;
+    const category = categories_q.data?.find((c) => c.id === selectedCategoryId);
+    setAdminContext({
+      lesson: null,
+      gesture_id: null,
+      category: category ? { id: category.id, name: category.name } : null
+    });
+  }, [selectedLessonId, categories_q.data, selectedCategoryId, setAdminContext]);
+
+  const initialScriptId = props.init_script_id ?? script_list_obj['Devanagari'];
+  const matchesInitialSsr =
+    selectedLessonId === props.saved_lesson_id && selectedScriptId === initialScriptId;
+
+  const carouselBasicClassName_akshara = 'basis-1/4 sm:basis-1/5 md:basis-1/6 lg:basis-1/7';
+  return (
+    <div className="space-y-5 px-2 pb-4 sm:px-4">
+      {/* Unified, compact Control Dock — no "Lipi" tag */}
+      <div className="mx-auto w-full max-w-4xl overflow-hidden rounded-2xl border border-border/70 bg-card/85 shadow-sm backdrop-blur-md">
+        {/* Top bar: 1 balanced row on desktop; compact 2-row on mobile */}
+        <div className="flex flex-col gap-2.5 px-3 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-4">
+          {/* Mobile row 1: Script selector + Index pill; Desktop: Script selector sits on the left */}
+          <div className="flex items-center justify-between gap-2 sm:contents">
+            <div className="shrink-0 sm:order-1">{props.scriptSelect}</div>
+            <div className="shrink-0 sm:order-3">{indexDialog}</div>
+          </div>
+          {/* Wide Option C chapter field: full width on mobile row 2, fills middle on desktop */}
+          <div className="w-full min-w-0 sm:order-2 sm:flex-1">{chapterField}</div>
+        </div>
+
+        {/* Hairline divider + Lessons strip */}
+        <div className="border-t border-border/50 bg-muted/20 px-3 py-2.5 sm:px-4">
+          <Carousel
+            opts={{
+              align: 'start'
+            }}
+            setApi={setCarouselApi}
+            className="w-full min-w-0 px-9 select-none sm:px-10"
+          >
+            <CarouselContent className="-ml-2">
+              {lessons === null && LOADING_SKELETONS.lessons(carouselBasicClassName_akshara)}
+
+              {lessons?.map((lesson) => {
+                const selected = selectedLessonId === lesson.id;
+                return (
+                  <CarouselItem
+                    key={lesson.id}
+                    className={cn('pl-2', carouselBasicClassName_akshara)}
+                  >
+                    <Button
+                      variant={selected ? 'default' : 'outline'}
+                      className={cn(
+                        'h-11 w-full rounded-xl text-xl font-semibold transition-all duration-200',
+                        scriptFontClass,
+                        selected
+                          ? 'border-transparent bg-linear-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-indigo-600/20 hover:from-blue-700 hover:to-indigo-700 dark:from-blue-500 dark:to-indigo-500'
+                          : 'border-border/70 bg-background/90 text-foreground shadow-2xs hover:border-indigo-400/50 hover:bg-accent/70 hover:text-accent-foreground'
+                      )}
+                      onClick={() => selectLesson(lesson.id)}
+                    >
+                      {lesson.text}
+                    </Button>
+                  </CarouselItem>
+                );
+              })}
+            </CarouselContent>
+            <CarouselPrevious className="left-0 size-7.5 border-border/70 bg-background/90 shadow-2xs sm:size-8" />
+            <CarouselNext className="right-0 size-7.5 border-border/70 bg-background/90 shadow-2xs sm:size-8" />
+          </Carousel>
+        </div>
       </div>
+
+      {lessons !== null && lessons.length === 0 ? (
+        <div className="mx-auto flex max-w-md flex-col items-center gap-3 rounded-2xl border border-dashed border-border bg-card/50 p-8 text-center">
+          <p className="text-sm font-medium text-muted-foreground">
+            No lessons in{' '}
+            <span className="font-semibold text-foreground">{activeCategoryName}</span> yet.
+          </p>
+          <div className="flex items-center gap-2">
+            {prevCategory ? (
+              <Button
+                variant="outline"
+                size="sm"
+                className="rounded-full"
+                onClick={() => selectCategory(prevCategory.id)}
+              >
+                <ChevronLeft className="size-4" />
+                {prevCategory.name}
+              </Button>
+            ) : null}
+            {nextCategory ? (
+              <Button
+                variant="outline"
+                size="sm"
+                className="rounded-full"
+                onClick={() => selectCategory(nextCategory.id)}
+              >
+                {nextCategory.name}
+                <ChevronRight className="size-4" />
+              </Button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
       {selectedLessonId !== null && (
         <Lesson
+          key={selectedLessonId}
           lesson_id={selectedLessonId}
-          hasNext={hasNext}
-          goToNextLesson={goToNextLesson}
+          prevStep={prevStep}
+          nextStep={nextStep}
+          scriptFontClass={scriptFontClass}
           init_words_transliterated={
-            selectedLessonId === props.saved_lesson_id ? props.init_words_transliterated : undefined
+            matchesInitialSsr ? props.init_words_transliterated : undefined
           }
           init_varna_transliterated={
-            selectedLessonId === props.saved_lesson_id ? props.init_varna_transliterated : undefined
+            matchesInitialSsr ? props.init_varna_transliterated : undefined
           }
         />
       )}
@@ -398,18 +470,119 @@ const LessonsList = (props: Props & { categorySelect: React.ReactNode }) => {
   );
 };
 
+/** Tactile prev/next akshara navigation button flanking the canvas on md+ screens */
+const LessonStepButton = ({
+  dir,
+  step,
+  scriptFontClass,
+  className
+}: {
+  dir: 'prev' | 'next';
+  step: LessonStep | null;
+  scriptFontClass: string;
+  className?: string;
+}) => {
+  const Icon = dir === 'prev' ? ChevronLeft : ChevronRight;
+  const fallback = dir === 'prev' ? 'Previous' : 'Next';
+  return (
+    <button
+      type="button"
+      disabled={!step}
+      onClick={() => step?.go()}
+      aria-label={`${fallback}: ${step?.label ?? ''}`}
+      className={cn(
+        'group flex w-24 flex-col items-center justify-center gap-1.5 rounded-2xl border border-border/70 bg-card/85 px-2.5 py-3.5 text-center shadow-xs backdrop-blur-xs transition-all duration-200 outline-none',
+        'hover:-translate-y-0.5 hover:border-indigo-400/60 hover:bg-card hover:shadow-md focus-visible:ring-2 focus-visible:ring-ring',
+        'disabled:pointer-events-none disabled:opacity-35',
+        className
+      )}
+    >
+      <span className="flex size-10 items-center justify-center rounded-full bg-muted/70 text-foreground transition-colors group-hover:bg-indigo-500/12 group-hover:text-indigo-600 dark:group-hover:text-indigo-300">
+        <Icon className="size-5" />
+      </span>
+      {step ? (
+        <>
+          <span
+            className={cn(
+              'max-w-full truncate font-semibold text-foreground',
+              step.isChapterBoundary ? 'text-xs' : cn('text-lg leading-tight', scriptFontClass)
+            )}
+          >
+            {step.label}
+          </span>
+          {step.isChapterBoundary ? (
+            <span className="text-[10px] font-medium text-muted-foreground">
+              {dir === 'prev' ? 'Prev chapter' : 'Next chapter'}
+            </span>
+          ) : null}
+        </>
+      ) : (
+        <span className="text-xs text-muted-foreground">{fallback}</span>
+      )}
+    </button>
+  );
+};
+
+/** Compact prev/next pill bar directly under the canvas on phones */
+const LessonStepBar = ({
+  prevStep,
+  nextStep,
+  scriptFontClass
+}: {
+  prevStep: LessonStep | null;
+  nextStep: LessonStep | null;
+  scriptFontClass: string;
+}) => (
+  <div className="mx-auto flex w-full max-w-[400px] items-center justify-between gap-2.5 md:hidden">
+    <Button
+      variant="outline"
+      disabled={!prevStep}
+      onClick={() => prevStep?.go()}
+      className="h-11 min-w-0 flex-1 justify-start gap-2 rounded-full border-border/70 bg-card/90 shadow-2xs"
+    >
+      <ChevronLeft className="size-4 shrink-0" />
+      <span
+        className={cn(
+          'truncate text-base font-semibold',
+          prevStep && !prevStep.isChapterBoundary && scriptFontClass
+        )}
+      >
+        {prevStep?.label ?? 'Previous'}
+      </span>
+    </Button>
+    <Button
+      variant="outline"
+      disabled={!nextStep}
+      onClick={() => nextStep?.go()}
+      className="h-11 min-w-0 flex-1 justify-end gap-2 rounded-full border-border/70 bg-card/90 shadow-2xs"
+    >
+      <span
+        className={cn(
+          'truncate text-base font-semibold',
+          nextStep && !nextStep.isChapterBoundary && scriptFontClass
+        )}
+      >
+        {nextStep?.label ?? 'Next'}
+      </span>
+      <ChevronRight className="size-4 shrink-0" />
+    </Button>
+  </div>
+);
+
 /** Every akshara of the category at once, to jump straight to one */
 const AksharaIndexDialog = ({
   open,
   onOpenChange,
   lessons,
   selectedLessonId,
+  scriptFontClass,
   onSelect
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   lessons: text_lesson_type[] | null;
   selectedLessonId: number | null;
+  scriptFontClass: string;
   onSelect: (lesson_id: number) => void;
 }) => {
   const currentIndex = lessons?.findIndex((l) => l.id === selectedLessonId) ?? -1;
@@ -419,16 +592,17 @@ const AksharaIndexDialog = ({
         render={
           <Button
             variant="outline"
-            className="gap-2 font-semibold"
+            className="h-10 gap-2 rounded-full border-border/70 bg-background/90 px-3.5 font-semibold shadow-2xs hover:border-indigo-400/60"
             disabled={!lessons || lessons.length === 0}
             aria-label="Show all aksharas"
           />
         }
       >
-        <LayoutGrid />
+        <LayoutGrid className="size-4 text-muted-foreground" />
         {lessons && currentIndex >= 0 ? (
-          <span className="text-sm text-muted-foreground tabular-nums">
-            {currentIndex + 1}/{lessons.length}
+          <span className="text-sm text-foreground tabular-nums">
+            {currentIndex + 1}
+            <span className="text-muted-foreground">/{lessons.length}</span>
           </span>
         ) : null}
       </DialogTrigger>
@@ -449,15 +623,16 @@ const AksharaIndexDialog = ({
                 onClick={() => onSelect(lesson.id)}
                 className={cn(
                   'relative flex aspect-square items-center justify-center rounded-xl border text-2xl font-semibold transition-all outline-none',
-                  'hover:-translate-y-0.5 hover:border-blue-500/60 hover:bg-accent hover:shadow-sm',
-                  'focus-visible:ring-2 focus-visible:ring-blue-500',
+                  scriptFontClass,
+                  'hover:-translate-y-0.5 hover:border-indigo-500/60 hover:bg-accent hover:shadow-sm',
+                  'focus-visible:ring-2 focus-visible:ring-indigo-500',
                   selected &&
-                    'border-blue-600 bg-blue-600 text-white shadow-md hover:border-blue-600 hover:bg-blue-700 dark:border-blue-500 dark:bg-blue-500'
+                    'border-transparent bg-linear-to-br from-blue-600 to-indigo-600 text-white shadow-md hover:from-blue-700 hover:to-indigo-700'
                 )}
               >
                 <span
                   className={cn(
-                    'absolute top-1 left-1.5 text-[10px] font-medium tabular-nums',
+                    'absolute top-1 left-1.5 font-sans text-[10px] font-medium tabular-nums',
                     selected ? 'text-white/80' : 'text-muted-foreground'
                   )}
                 >
@@ -473,6 +648,29 @@ const AksharaIndexDialog = ({
   );
 };
 
+/** Renders a lesson word's illustration and collapses if the CDN image fails. Keyed by imageKey at call site. */
+const WordIllustration = ({ src, alt }: { src: string; alt: string }) => {
+  const [failed, setFailed] = useState(false);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  useEffect(() => {
+    const img = imgRef.current;
+    if (img && img.complete && img.naturalWidth === 0) {
+      setFailed(true);
+    }
+  }, []);
+  if (failed) return null;
+  return (
+    <img
+      ref={imgRef}
+      src={src}
+      alt={alt}
+      loading="lazy"
+      onError={() => setFailed(true)}
+      className="mx-auto mt-1.5 size-16 object-contain sm:size-20"
+    />
+  );
+};
+
 const LessonPracticeNotFound = ({
   varna,
   lessonText
@@ -485,25 +683,28 @@ const LessonPracticeNotFound = ({
     animate={{ opacity: 1, y: 0 }}
     exit={{ opacity: 0, y: -20 }}
     transition={{ duration: 0.3 }}
-    className="mt-16 text-center text-lg font-semibold text-muted-foreground"
+    className="flex h-[320px] w-[320px] max-w-[90vw] flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-card/50 p-6 text-center sm:h-[400px] sm:w-[400px]"
   >
-    Practice for <span className="font-bold">{varna ?? lessonText ?? ''}</span> not found. Coming
-    soon...
+    <p className="text-base font-semibold text-muted-foreground">
+      Practice for <span className="font-bold text-foreground">{varna ?? lessonText ?? ''}</span> is
+      coming soon.
+    </p>
   </motion.div>
 );
 
 // oxlint-disable-next-line complexity -- Lesson composes transliteration, gesture, audio, and carousel state; split into hooks deferred
 const Lesson = ({
   lesson_id,
-  hasNext,
-  goToNextLesson,
+  prevStep,
+  nextStep,
+  scriptFontClass,
   init_words_transliterated,
   init_varna_transliterated
 }: {
   lesson_id?: number | null;
-  // taking nullable lesson_id too to be able to display loading spinner when then the user opens it for the very first time
-  hasNext?: boolean;
-  goToNextLesson?: () => void;
+  prevStep: LessonStep | null;
+  nextStep: LessonStep | null;
+  scriptFontClass: string;
   init_words_transliterated?: string[];
   init_varna_transliterated?: string | null;
 }) => {
@@ -525,18 +726,25 @@ const Lesson = ({
     init_varna_transliterated ?? null
   );
   useEffect(() => {
-    if (lesson?.words && scriptId) {
-      transliterate(
-        lesson.words.map((w) => w.word),
-        get_script_from_id(lesson.base_word_script_id),
-        get_script_from_id(scriptId)
-      ).then((transliterated_words) => setWordsTransliterated(transliterated_words));
-      transliterate(
-        lesson.text,
-        get_lang_from_id(selectedLanguageId),
-        get_script_from_id(scriptId)
-      ).then((transliterated_varna) => setVarnaTransliterated(transliterated_varna));
-    }
+    if (!lesson?.words || !scriptId) return;
+    let cancelled = false;
+    void transliterate(
+      lesson.words.map((w) => w.word),
+      get_script_from_id(lesson.base_word_script_id),
+      get_script_from_id(scriptId)
+    ).then((transliterated_words) => {
+      if (!cancelled) setWordsTransliterated(transliterated_words);
+    });
+    void transliterate(
+      lesson.text,
+      get_lang_from_id(selectedLanguageId),
+      get_script_from_id(scriptId)
+    ).then((transliterated_varna) => {
+      if (!cancelled) setVarnaTransliterated(transliterated_varna);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [lesson?.words, lesson?.text, lesson?.base_word_script_id, scriptId, selectedLanguageId]);
 
   const selected_gesture = lesson?.gestures.find(
@@ -581,8 +789,21 @@ const Lesson = ({
   const [playingIndex, setPlayingIndex] = useState<number | null>(null);
   const [playingVarnaAudio, setPlayingVarnaAudio] = useState(false);
 
+  // Stop any playing audio when switching lessons or unmounting
+  useEffect(
+    () => () => {
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current = null;
+      }
+    },
+    []
+  );
+
+  const cloudfrontUrl = import.meta.env.VITE_AWS_CLOUDFRONT_URL;
+
   const togglePlay = (index: number, s3_key?: string) => {
-    if (!s3_key) return;
+    if (!s3_key || !cloudfrontUrl) return;
     if (playingIndex === index) {
       if (audioRef.current) audioRef.current.pause();
       setPlayingIndex(null);
@@ -592,20 +813,20 @@ const Lesson = ({
       audioRef.current.pause();
       audioRef.current = null;
     }
-    // Stop any playing varna audio
     if (playingVarnaAudio) {
       setPlayingVarnaAudio(false);
     }
-    const audio = new Audio(`${import.meta.env.VITE_AWS_CLOUDFRONT_URL}/${s3_key}`);
-    // SAFETY: intentional any cast for dynamic slot check - safe as slot is string literal union validated at runtime.
-    audioRef.current = audio as any;
-    audio.onended = () => setPlayingIndex(null);
-    audio.play();
+    const audio = new Audio(`${cloudfrontUrl}/${s3_key}`);
+    audioRef.current = audio;
+    const clearPlaying = () => setPlayingIndex((cur) => (cur === index ? null : cur));
+    audio.onended = clearPlaying;
+    audio.onerror = clearPlaying;
     setPlayingIndex(index);
+    void audio.play().catch(clearPlaying);
   };
 
   const togglePlayVarnaAudio = (s3_key?: string) => {
-    if (!s3_key) return;
+    if (!s3_key || !cloudfrontUrl) return;
     if (playingVarnaAudio) {
       if (audioRef.current) audioRef.current.pause();
       setPlayingVarnaAudio(false);
@@ -615,210 +836,228 @@ const Lesson = ({
       audioRef.current.pause();
       audioRef.current = null;
     }
-    // Stop any playing word audio
     if (playingIndex !== null) {
       setPlayingIndex(null);
     }
-    const audio = new Audio(`${import.meta.env.VITE_AWS_CLOUDFRONT_URL}/${s3_key}`);
-    // SAFETY: intentional any cast for dynamic slot check - safe as slot is string literal union validated at runtime.
-    audioRef.current = audio as any;
-    audio.onended = () => setPlayingVarnaAudio(false);
-    audio.play();
+    const audio = new Audio(`${cloudfrontUrl}/${s3_key}`);
+    audioRef.current = audio;
+    const clearPlaying = () => setPlayingVarnaAudio(false);
+    audio.onended = clearPlaying;
+    audio.onerror = clearPlaying;
     setPlayingVarnaAudio(true);
+    void audio.play().catch(clearPlaying);
   };
 
   const varnaAudioKey = lesson?.optional_audio?.s3_key;
-  const carouselBasicClassName_card =
-    'basis-1/3 pl-2 sm:basis-1/4 md:basis-1/5 md:pl-4 lg:basis-1/5';
+  const hasWords = !!(lesson?.words && lesson.words.length > 0);
+  const carouselBasicClassName_card = 'basis-1/2 pl-2.5 sm:basis-1/3 md:basis-1/4 lg:basis-1/5';
 
   return (
-    <div className="mt-2 space-y-4">
-      {/* Varna text with optional audio */}
+    <div className="space-y-4">
+      {/* Varna pronunciation chip (when audio exists) */}
       {lesson_info_q.isLoading && LOADING_SKELETONS.varna_text()}
-      {lesson && (
-        <div className="flex items-center justify-center gap-3">
-          <div className="text-center">
-            {/* <div className="text-2xl font-bold">{lesson.text}</div> */}
-            {varnaAudioKey && (
-              <div className="mt-2 flex justify-center">
-                <button
-                  className={cn(
-                    'inline-flex items-center rounded-md border px-3 py-1.5 text-sm',
-                    'gap-2 hover:bg-accent'
-                  )}
-                  onClick={() => togglePlayVarnaAudio(varnaAudioKey)}
-                >
-                  {playingVarnaAudio ? (
-                    <span className="flex items-center gap-1">
-                      <MdStop className="h-4 w-4" />
-                    </span>
-                  ) : (
-                    <span className="flex items-center gap-1">
-                      <HiSpeakerWave className="size-4" />
-                    </span>
-                  )}
-                  <span className="text-lg font-semibold">
-                    {varnaTransliterated ?? lesson.text}
-                  </span>
-                </button>
-              </div>
+      {lesson && varnaAudioKey ? (
+        <div className="flex justify-center">
+          <button
+            type="button"
+            className={cn(
+              'inline-flex items-center gap-2 rounded-full border px-4 py-1.5 text-sm font-semibold shadow-2xs transition-all',
+              playingVarnaAudio
+                ? 'border-indigo-500/60 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300'
+                : 'border-border/70 bg-card/90 text-foreground hover:border-indigo-400/50 hover:bg-accent/60'
             )}
-          </div>
+            onClick={() => togglePlayVarnaAudio(varnaAudioKey)}
+          >
+            {playingVarnaAudio ? (
+              <MdStop className="size-4 text-indigo-600 dark:text-indigo-400" />
+            ) : (
+              <HiSpeakerWave className="size-4 text-indigo-600 dark:text-indigo-400" />
+            )}
+            <span className={cn('text-lg', scriptFontClass)}>
+              {varnaTransliterated ?? lesson.text}
+            </span>
+          </button>
         </div>
-      )}
-      {/* Words with image and audio - horizontally scrollable */}
-      <div className="flex w-full items-stretch justify-center">
-        <Carousel
-          opts={{
-            align: 'start'
-          }}
-          className="w-full max-w-[90vw] min-w-0 select-none sm:max-w-[70vw] md:max-w-[60vw]"
-        >
-          <CarouselContent className="-ml-2 md:-ml-4">
-            {lesson_info_q.isLoading && LOADING_SKELETONS.lesson_words(carouselBasicClassName_card)}
+      ) : null}
 
-            {lesson &&
-              lesson.words &&
-              lesson.words.length > 0 &&
-              lesson.words.map((w, idx) => {
+      {/* Example words strip — padded cleanly so arrows never overlap cards on mobile */}
+      {lesson_info_q.isLoading || hasWords ? (
+        <div className="mx-auto w-full max-w-4xl">
+          <Carousel
+            opts={{
+              align: 'start'
+            }}
+            className="w-full min-w-0 px-9 select-none sm:px-11"
+          >
+            <CarouselContent className="-ml-2.5">
+              {lesson_info_q.isLoading &&
+                LOADING_SKELETONS.lesson_words(carouselBasicClassName_card)}
+
+              {lesson?.words?.map((w, idx) => {
                 const imageKey = w.image?.s3_key;
                 const audioKey = w.audio?.s3_key;
+                const isPlaying = playingIndex === idx;
                 return (
                   <CarouselItem key={w.id} className={carouselBasicClassName_card}>
-                    <div className="rounded-md border p-3 text-center shadow-sm">
-                      <div className="mb-2 flex items-center justify-center gap-1">
-                        <div className="text-base font-semibold">
+                    <div
+                      className={cn(
+                        'flex h-full flex-col items-center justify-center rounded-xl border bg-card/90 px-3 py-2.5 text-center shadow-2xs transition-all duration-200',
+                        isPlaying
+                          ? 'border-amber-400/80 ring-1 ring-amber-400/30'
+                          : 'border-border/70 hover:border-indigo-300/70 hover:shadow-xs dark:hover:border-indigo-500/40'
+                      )}
+                    >
+                      <div className="flex items-center justify-center gap-1.5">
+                        <div className={cn('text-base font-semibold', scriptFontClass)}>
                           <HighlightVarnaInWord
                             word={wordsTransliterated[idx] ?? w.word}
                             varna={varnaTransliterated ?? lesson.text}
-                            style="dark:text-orange-400 text-orange-600"
+                            style="text-amber-600 dark:text-amber-400"
                           />
                         </div>
-                        {audioKey && (
+                        {audioKey ? (
                           <button
+                            type="button"
+                            aria-label={`Play pronunciation of ${wordsTransliterated[idx] ?? w.word}`}
                             className={cn(
-                              'inline-flex items-center rounded-md p-1 text-xs',
-                              'block hover:bg-accent'
+                              'inline-flex size-6.5 items-center justify-center rounded-full transition-colors',
+                              isPlaying
+                                ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                                : 'text-muted-foreground hover:bg-accent hover:text-foreground'
                             )}
                             onClick={() => togglePlay(idx, audioKey)}
                           >
-                            {playingIndex === idx ? (
-                              <span className="flex items-center gap-1">
-                                <MdStop className="h-4 w-4" />
-                              </span>
+                            {isPlaying ? (
+                              <MdStop className="size-3.5" />
                             ) : (
-                              <span className="flex items-center gap-1">
-                                <HiSpeakerWave className="size-4" />
-                              </span>
+                              <HiSpeakerWave className="size-3.5" />
                             )}
                           </button>
-                        )}
+                        ) : null}
                       </div>
-                      {imageKey && (
-                        <img
+                      {imageKey && import.meta.env.VITE_AWS_CLOUDFRONT_URL ? (
+                        <WordIllustration
+                          key={imageKey}
                           src={`${import.meta.env.VITE_AWS_CLOUDFRONT_URL}/${imageKey}`}
                           alt={w.word}
-                          className="mx-auto size-20 object-contain"
                         />
-                      )}
+                      ) : null}
                     </div>
                   </CarouselItem>
                 );
               })}
-          </CarouselContent>
-          <CarouselPrevious className="left-0 sm:-left-12" />
-          <CarouselNext className="right-0 sm:-right-12" />
-        </Carousel>
-      </div>
-      {/* Practice component below */}
-      <div>
-        {/* Accept the !selected_gesture only when gesture have not finished yet after that show a not found message */}
-        {(text_gesture_data_q.isLoading || (!selected_gesture && !lesson?.gestures)) &&
-          LOADING_SKELETONS.gesture_canavs()}
-        {lesson?.gestures && !selected_gesture && !text_gesture_data_q.isLoading && (
-          <LessonPracticeNotFound varna={varnaTransliterated} lessonText={lesson?.text} />
-        )}
-        {selected_gesture &&
-          !text_gesture_data_q.isLoading &&
-          text_gesture_data_q.isSuccess &&
-          text_gesture_data_q.data && (
-            <JotaiProvider
-              key={`lesson_learn_page-${lesson_id}-${selected_gesture.id}-${selected_gesture.uuid}`}
-            >
-              <Practice
-                key={`${selected_gesture.id}-${selected_gesture.uuid}`}
-                text_data={text_gesture_data_q.data}
-                play_gesture_on_mount={true}
+            </CarouselContent>
+            <CarouselPrevious className="left-0 size-7.5 border-border/70 bg-card/90 shadow-2xs sm:size-8" />
+            <CarouselNext className="right-0 size-7.5 border-border/70 bg-card/90 shadow-2xs sm:size-8" />
+          </Carousel>
+        </div>
+      ) : null}
+
+      {/* Practice canvas stage, flanked by tactile previous / next akshara buttons on md+ */}
+      <div className="flex items-center justify-center gap-5 lg:gap-8">
+        <LessonStepButton
+          dir="prev"
+          step={prevStep}
+          scriptFontClass={scriptFontClass}
+          className="hidden md:flex"
+        />
+        <div className="min-w-0">
+          {(text_gesture_data_q.isLoading || (!selected_gesture && !lesson?.gestures)) &&
+            LOADING_SKELETONS.gesture_canavs()}
+          {lesson?.gestures && !selected_gesture && !text_gesture_data_q.isLoading && (
+            <LessonPracticeNotFound varna={varnaTransliterated} lessonText={lesson?.text} />
+          )}
+          {selected_gesture &&
+            !text_gesture_data_q.isLoading &&
+            text_gesture_data_q.isSuccess &&
+            text_gesture_data_q.data && (
+              <JotaiProvider
+                key={`lesson_learn_page-${lesson_id}-${selected_gesture.id}-${selected_gesture.uuid}`}
               >
-                <Practice.Completed>
-                  {(restartPractice) => (
-                    <div className="flex justify-center select-none">
+                <Practice
+                  key={`${selected_gesture.id}-${selected_gesture.uuid}`}
+                  text_data={text_gesture_data_q.data}
+                  play_gesture_on_mount={true}
+                >
+                  <Practice.Completed>
+                    {(restartPractice) => (
+                      <div className="flex justify-center select-none">
+                        <motion.div
+                          className={cn(
+                            'flex items-center gap-2 rounded-full border border-emerald-200 bg-white/95 px-4 py-2 shadow-lg backdrop-blur-md sm:gap-3',
+                            'dark:border-emerald-800 dark:bg-slate-900/95'
+                          )}
+                          initial={{ scale: 0, opacity: 0 }}
+                          animate={{ scale: 1, opacity: 1 }}
+                          exit={{ scale: 0, opacity: 0 }}
+                          transition={{ type: 'spring', stiffness: 300, damping: 25 }}
+                        >
+                          <TiTick className="size-6 text-emerald-600 dark:text-emerald-400" />
+                          <div className="leading-tight">
+                            <div className="text-sm font-bold text-foreground">
+                              Completed{' '}
+                              <span className={cn('text-base', scriptFontClass)}>
+                                {varnaTransliterated ?? lesson.text}
+                              </span>
+                            </div>
+                          </div>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => restartPractice()}
+                            aria-label="Practice again"
+                            className="size-7 rounded-full"
+                          >
+                            <MdRefresh className="size-4" />
+                          </Button>
+                        </motion.div>
+                      </div>
+                    )}
+                  </Practice.Completed>
+                  {nextStep && (
+                    <Practice.CanvasCenterCompleted>
                       <motion.div
-                        className={cn(
-                          'flex items-center gap-2 rounded-lg border border-emerald-200 bg-white/90 px-4 py-3 shadow-lg backdrop-blur-md sm:gap-3',
-                          'dark:border-emerald-800 dark:bg-gray-900/90'
-                        )}
                         initial={{ scale: 0, opacity: 0 }}
                         animate={{ scale: 1, opacity: 1 }}
                         exit={{ scale: 0, opacity: 0 }}
                         transition={{ type: 'spring', stiffness: 300, damping: 25 }}
                       >
-                        <TiTick className="size-7 text-emerald-700 dark:text-emerald-300" />
-                        <div className="leading-tight">
-                          <div className="text-base font-bold text-muted-foreground">
-                            You completed {lesson.text}
-                          </div>
-                        </div>
-                        {/* <div className="mx-2 h-6 w-px bg-gray-300 dark:bg-gray-600" /> */}
-                        {/* Moved Next Varna into Practice.CanvasCenterCompleted */}
                         <Button
-                          variant="ghost"
-                          size="icon"
-                          onClick={() => restartPractice()}
-                          className="h-8 w-8"
+                          size="sm"
+                          onClick={() => nextStep.go()}
+                          className={cn(
+                            'group gap-2 font-bold',
+                            'bg-linear-to-r from-blue-600 via-indigo-600 to-indigo-600 text-white',
+                            'shadow-lg shadow-indigo-600/25 backdrop-blur-xl',
+                            'border border-white/25',
+                            'hover:from-blue-700 hover:to-indigo-700 hover:shadow-xl',
+                            'rounded-full px-4 transition-all duration-300'
+                          )}
                         >
-                          <MdRefresh className="h-4 w-4" />
+                          Next
+                          <span className={cn(!nextStep.isChapterBoundary && scriptFontClass)}>
+                            {nextStep.label}
+                          </span>
+                          <MdArrowForward className="size-4 transition-transform group-hover:translate-x-0.5" />
                         </Button>
                       </motion.div>
-                    </div>
+                    </Practice.CanvasCenterCompleted>
                   )}
-                </Practice.Completed>
-                {hasNext && (
-                  <Practice.CanvasCenterCompleted>
-                    <motion.div
-                      initial={{ scale: 0, opacity: 0 }}
-                      animate={{ scale: 1, opacity: 1 }}
-                      exit={{ scale: 0, opacity: 0 }}
-                      transition={{ type: 'spring', stiffness: 300, damping: 25 }}
-                    >
-                      <Button
-                        size="sm"
-                        onClick={() => goToNextLesson && goToNextLesson()}
-                        className={cn(
-                          'group gap-2 font-bold',
-                          'bg-linear-to-r from-blue-500 via-sky-500 to-indigo-500 text-white',
-                          'shadow-lg shadow-blue-500/20 backdrop-blur-xl',
-                          'border border-white/30 dark:border-white/20',
-                          'hover:border-white/40 hover:from-blue-600 hover:via-sky-600 hover:to-indigo-600 hover:shadow-xl',
-                          'focus-visible:ring-2 focus-visible:ring-blue-400 focus-visible:ring-offset-2 focus-visible:outline-none',
-                          'dark:from-blue-600 dark:via-sky-600 dark:to-indigo-600 dark:text-white',
-                          'dark:hover:from-blue-700 dark:hover:via-sky-700 dark:hover:to-indigo-700',
-                          'rounded-full transition-all duration-300'
-                        )}
-                      >
-                        Next
-                        <MdArrowForward className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
-                      </Button>
-                    </motion.div>
-                  </Practice.CanvasCenterCompleted>
-                )}
-                <Practice.NotFound>
-                  <LessonPracticeNotFound varna={varnaTransliterated} lessonText={lesson?.text} />
-                </Practice.NotFound>
-              </Practice>
-            </JotaiProvider>
-          )}
+                  <Practice.NotFound>
+                    <LessonPracticeNotFound varna={varnaTransliterated} lessonText={lesson?.text} />
+                  </Practice.NotFound>
+                </Practice>
+              </JotaiProvider>
+            )}
+        </div>
+        <LessonStepButton
+          dir="next"
+          step={nextStep}
+          scriptFontClass={scriptFontClass}
+          className="hidden md:flex"
+        />
       </div>
+      <LessonStepBar prevStep={prevStep} nextStep={nextStep} scriptFontClass={scriptFontClass} />
     </div>
   );
 };
@@ -847,32 +1086,27 @@ const HighlightVarnaInWord = ({
 
 const LOADING_SKELETONS = {
   lessons: (carouselBasicClassName: string) =>
-    [...Array(8)].map((_, index) => (
-      <CarouselItem key={index} className={carouselBasicClassName}>
-        <div className="p-1">
-          <Skeleton className="h-12 w-full rounded-md" />
-        </div>
+    [...Array(7)].map((_, index) => (
+      <CarouselItem key={index} className={cn('pl-2', carouselBasicClassName)}>
+        <Skeleton className="h-11 w-full rounded-xl" />
       </CarouselItem>
     )),
   varna_text: () => (
-    <div className="flex items-center justify-center gap-3">
-      <div className="mt-2 flex items-center gap-2">
-        <Skeleton className="h-9 w-20 rounded-md" />
-      </div>
+    <div className="flex justify-center">
+      <Skeleton className="h-9 w-24 rounded-full" />
     </div>
   ),
   lesson_words: (carouselBasicClassName: string) =>
-    [...Array(9)].map((_, i) => (
+    [...Array(5)].map((_, i) => (
       <CarouselItem key={i} className={carouselBasicClassName}>
-        <div className="rounded-md border p-3 shadow-sm">
+        <div className="rounded-xl border border-border/70 p-3 shadow-2xs">
           <div className="mb-2 flex items-center justify-center gap-2">
-            <Skeleton className="h-5 w-20" />
-            <Skeleton className="h-5 w-5 rounded-full" />
+            <Skeleton className="h-5 w-16" />
+            <Skeleton className="size-5 rounded-full" />
           </div>
-          <Skeleton className="mx-auto mb-2 size-20 rounded-md" />
+          <Skeleton className="mx-auto size-16 rounded-lg sm:size-20" />
         </div>
       </CarouselItem>
     )),
-
   gesture_canavs: () => <PracticeLoadingSkeleton />
 };

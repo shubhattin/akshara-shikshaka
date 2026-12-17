@@ -1,9 +1,14 @@
 import { atom } from 'jotai';
-import { lang_list_obj, script_list_obj } from '~/state/lang_list';
+import { FONT_SCRIPTS } from '~/state/font_families';
+import { lang_list_obj, script_list_obj, type script_list_type } from '~/state/lang_list';
 import type { lesson_categories, text_lessons } from '~/db/schema';
 import type { InferSelectModel } from 'drizzle-orm';
 import z from 'zod';
-import { SCRIPT_LIST_IDS } from '~/state/lang_list';
+
+const LEARN_SCRIPT_IDS = FONT_SCRIPTS.map(
+  // SAFETY: every FONT_SCRIPTS entry is a validated key of script_list_obj.
+  (script) => script_list_obj[script as script_list_type]
+);
 
 export type lesson_category_type = Omit<
   InferSelectModel<typeof lesson_categories>,
@@ -31,7 +36,7 @@ export const SAVED_COOKIES_KEY = {
       .nullable()
       .transform((v) => {
         if (v === null || v === undefined) return null;
-        if (!SCRIPT_LIST_IDS.includes(v)) return script_list_obj['Devanagari'];
+        if (!LEARN_SCRIPT_IDS.includes(v)) return script_list_obj['Devanagari'];
         return v;
       })
   },

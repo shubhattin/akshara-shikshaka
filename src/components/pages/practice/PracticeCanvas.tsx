@@ -7,7 +7,9 @@ import { useAtom, useAtomValue } from 'jotai';
 import type { GesturePoints, Gesture } from '~/tools/stroke_data/types';
 import { CANVAS_DIMS } from '~/tools/stroke_data/types';
 import { getLiveStrokePath } from '~/tools/stroke_data/stroke_render';
+import { getUserGestureColor, resolveStrokeColor } from '~/tools/stroke_data/stroke_colors';
 import { KonvaGestureStroke } from '~/components/gesture/KonvaGestureStroke';
+import { useResolvedTheme } from '~/components/theme-provider';
 import {
   scaling_factor_atom,
   animated_gesture_lines_atom,
@@ -16,7 +18,6 @@ import {
   is_drawing_atom,
   current_gesture_index_atom,
   canvas_current_mode,
-  USER_GESTURE_COLOR,
   completed_gestures_count_atom
 } from './practice_state';
 import { cn } from '~/lib/utils';
@@ -42,6 +43,8 @@ const PracticeKonvaCanvas = forwardRef<Konva.Stage, PracticeKonvaCanvasProps>(
     const canvasCurrentMode = useAtomValue(canvas_current_mode);
 
     const [completedGesturesCount] = useAtom(completed_gestures_count_atom);
+    const resolvedTheme = useResolvedTheme();
+    const userInkColor = getUserGestureColor(resolvedTheme);
 
     // Get current gesture for brush settings
     const currentGestureIndex = useAtomValue(current_gesture_index_atom);
@@ -226,7 +229,8 @@ const PracticeKonvaCanvas = forwardRef<Konva.Stage, PracticeKonvaCanvasProps>(
       <div
         ref={containerRef}
         className={cn(
-          'inline-block touch-none select-none',
+          'relative block touch-none overflow-hidden rounded-[18.5px] bg-linear-to-b from-white via-white to-slate-50/75 select-none',
+          'dark:bg-[radial-gradient(ellipse_at_50%_-10%,rgba(129,140,248,0.18)_0%,transparent_52%),linear-gradient(180deg,#181e30_0%,#101522_100%)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.15)]',
           canvasCurrentMode === 'practicing' && 'cursor-crosshair'
         )}
         style={{
@@ -243,6 +247,19 @@ const PracticeKonvaCanvas = forwardRef<Konva.Stage, PracticeKonvaCanvasProps>(
         }}
         data-drawing-canvas="true"
       >
+        {/* Minimalist corner registration crop marks behind the transparent Konva stage */}
+        <svg
+          aria-hidden
+          viewBox={`0 0 ${CANVAS_DIMS.width} ${CANVAS_DIMS.height}`}
+          className="pointer-events-none absolute inset-0 size-full text-slate-300/80 dark:text-slate-400/28"
+        >
+          <g stroke="currentColor" strokeWidth={2} fill="none" strokeLinecap="round">
+            <path d="M52 74 V52 H74" />
+            <path d="M326 52 H348 V74" />
+            <path d="M52 326 V348 H74" />
+            <path d="M326 348 H348 V326" />
+          </g>
+        </svg>
         <Stage
           width={canvasWidth}
           height={canvasHeight}
@@ -254,7 +271,7 @@ const PracticeKonvaCanvas = forwardRef<Konva.Stage, PracticeKonvaCanvasProps>(
           onTouchStart={handleStageMouseDown}
           onTouchMove={handleStageMouseMove}
           onTouchEnd={handleStageMouseUp}
-          className="bg-white"
+          className="relative z-10 block bg-transparent"
         >
           <Layer>
             {/* Animated Gesture Paths (guidance and completed strokes) */}
@@ -262,7 +279,7 @@ const PracticeKonvaCanvas = forwardRef<Konva.Stage, PracticeKonvaCanvasProps>(
               <KonvaGestureStroke
                 key={`gesture-path-${line.index}-${index}`}
                 stroke={line}
-                color={line.color}
+                color={resolveStrokeColor(line.color, resolvedTheme)}
                 reveal={line.reveal}
               />
             ))}
@@ -275,7 +292,7 @@ const PracticeKonvaCanvas = forwardRef<Konva.Stage, PracticeKonvaCanvasProps>(
                   width: currentGesture.width || 6,
                   simulate_pressure: currentGesture.simulate_pressure
                 })}
-                fill={USER_GESTURE_COLOR}
+                fill={userInkColor}
                 strokeEnabled={false}
                 listening={false}
               />

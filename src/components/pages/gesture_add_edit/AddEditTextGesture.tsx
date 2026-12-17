@@ -47,6 +47,8 @@ import {
   MdSwapHoriz
 } from 'react-icons/md';
 import { toast } from 'sonner';
+import { Check } from 'lucide-react';
+import { STROKE_COLOR_PALETTE, findStrokeColorSwatch } from '~/tools/stroke_data/stroke_colors';
 import { cn } from '~/lib/utils';
 import {
   DndContext,
@@ -717,6 +719,8 @@ const SelectedGestureControls = ({
     clearGestureVisualization();
   };
 
+  const matchedSwatch = findStrokeColorSwatch(selectedGesture.color);
+
   return (
     <motion.div
       className="space-y-3 rounded-lg border bg-muted/30 p-3"
@@ -731,26 +735,65 @@ const SelectedGestureControls = ({
 
       {/* Gesture Settings */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        {/* Brush Color */}
+        {/* Brush Color — restricted to curated light/dark-compatible swatches */}
         <div className="space-y-2">
-          <Label className="text-sm font-medium">Brush Color</Label>
-          <div className="flex items-center gap-2">
-            <input
-              type="color"
-              value={selectedGesture.color}
-              onChange={(e) =>
-                setGestureData((prev: Gesture[]) =>
-                  prev.map((gesture) =>
-                    gesture.index === selectedGestureIndex
-                      ? { ...gesture, color: e.target.value }
-                      : gesture
-                  )
-                )
-              }
-              className="h-8 w-12 rounded border border-input"
-              disabled={isRecording || isPlaying}
-            />
-            <span className="text-xs text-muted-foreground">{selectedGesture.color}</span>
+          <div className="flex items-center justify-between gap-2">
+            <Label className="text-sm font-medium">Brush Color</Label>
+            <span className="text-xs text-muted-foreground">
+              {matchedSwatch?.label ?? selectedGesture.color}
+            </span>
+          </div>
+          <div
+            className="flex flex-wrap items-center gap-2"
+            role="radiogroup"
+            aria-label="Brush Color"
+          >
+            {STROKE_COLOR_PALETTE.map((swatch) => {
+              const isSelected = matchedSwatch?.id === swatch.id;
+              return (
+                <button
+                  key={swatch.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={isSelected}
+                  aria-label={swatch.label}
+                  title={`${swatch.label} (${swatch.canonical})`}
+                  disabled={isRecording || isPlaying}
+                  onClick={() =>
+                    setGestureData((prev: Gesture[]) =>
+                      prev.map((gesture) =>
+                        gesture.index === selectedGestureIndex
+                          ? { ...gesture, color: swatch.canonical }
+                          : gesture
+                      )
+                    )
+                  }
+                  className={cn(
+                    'flex size-8 items-center justify-center rounded-full border-2 transition-all outline-none',
+                    'hover:scale-105 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
+                    'disabled:pointer-events-none disabled:opacity-50',
+                    isSelected
+                      ? 'scale-105 border-foreground shadow-sm ring-2 ring-ring/30'
+                      : 'border-white/70 shadow-xs dark:border-slate-800'
+                  )}
+                  style={{ backgroundColor: swatch.canonical }}
+                >
+                  {isSelected ? <Check className="size-4 stroke-[2.75] text-white" /> : null}
+                </button>
+              );
+            })}
+            {!matchedSwatch ? (
+              <span
+                title={`Legacy color (${selectedGesture.color})`}
+                className="inline-flex items-center gap-1.5 rounded-full border border-border px-2 py-1 text-xs text-muted-foreground"
+              >
+                <span
+                  className="size-3 rounded-full border border-border"
+                  style={{ backgroundColor: selectedGesture.color }}
+                />
+                Legacy
+              </span>
+            ) : null}
           </div>
         </div>
         {/* Animation Timing Function */}

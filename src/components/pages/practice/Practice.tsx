@@ -63,7 +63,7 @@ const SCALING_FACTOR_FOR_WIDTH = 0.85;
 const PracticeKonvaCanvas = lazy(() => import('./PracticeCanvas'));
 
 const practiceCanvasFallback = (
-  <div className="flex h-[400px] w-[400px] max-w-[90vw] items-center justify-center rounded-lg border-2 bg-gray-50" />
+  <div className="flex h-[400px] w-[400px] max-w-[90vw] items-center justify-center rounded-[18.5px] bg-white dark:bg-slate-950" />
 );
 
 type text_data_type = {
@@ -616,10 +616,13 @@ function Practice({ text_data, play_gesture_on_mount, sandbox, children }: Props
               </div>
             )}
 
+            {/* Option 4: Top-lit metallic glass bevel frame (satin light pad / obsidian-indigo bevel in dark) */}
             <div
               className={cn(
-                'rounded-lg border-2 transition-colors',
-                isDrawing ? 'border-blue-500' : 'border-border'
+                'relative rounded-[20px] p-[1.5px] leading-none transition-all duration-300',
+                isDrawing
+                  ? 'bg-linear-to-b from-sky-400 via-indigo-500 to-sky-400/70 shadow-[0_14px_38px_-12px_rgba(59,130,246,0.4)] dark:from-sky-300/90 dark:via-indigo-400/70 dark:to-sky-400/50 dark:shadow-[0_18px_42px_-16px_rgba(56,189,248,0.45)]'
+                  : 'bg-linear-to-b from-slate-300/90 via-slate-200/80 to-slate-200/90 shadow-[0_14px_32px_-16px_rgba(15,23,42,0.18)] dark:from-indigo-300/55 dark:via-slate-400/18 dark:to-sky-400/25 dark:shadow-[0_18px_38px_-16px_rgba(2,6,23,0.85)]'
               )}
             >
               <Suspense fallback={practiceCanvasFallback}>
@@ -959,7 +962,7 @@ export const PracticeLoadingSkeleton = () => {
     <div className="space-y-4">
       <div className="flex justify-center">
         <div className="relative">
-          <Skeleton className="h-[400px] w-[400px] max-w-[90vw] rounded-lg border-2" />
+          <Skeleton className="h-[400px] w-[400px] max-w-[90vw] rounded-[20px] border border-border/70" />
           <Skeleton className="absolute top-3 left-3 h-8 w-8 rounded-full" />
           <Skeleton className="absolute top-3 right-3 h-8 w-8 rounded-full" />
         </div>

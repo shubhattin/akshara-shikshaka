@@ -12,7 +12,7 @@ import type { Gesture, GesturePoints } from './types';
 const gesture = (points: GesturePoints[], overrides: Partial<Gesture> = {}): Gesture => ({
   index: 0,
   width: 12,
-  color: '#000',
+  color: 'ink',
   duration: 600,
   anim_fn: 'linear',
   simulate_pressure: false,

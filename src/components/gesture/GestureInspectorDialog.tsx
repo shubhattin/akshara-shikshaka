@@ -19,6 +19,7 @@ import {
 import { cn } from '~/lib/utils';
 import { getGestureDuration } from '~/tools/stroke_data/animation';
 import type { Gesture } from '~/tools/stroke_data/types';
+import { resolveStrokeColor } from '~/tools/stroke_data/stroke_colors';
 import { GestureSvg } from './GestureSvg';
 import { orderedStrokes, useStrokePlayer } from './use_stroke_player';
 
@@ -134,7 +135,7 @@ function Pane({
               >
                 <span
                   className="size-2.5 rounded-full border border-black/10"
-                  style={{ backgroundColor: stroke.color }}
+                  style={{ backgroundColor: resolveStrokeColor(stroke.color, 'light') }}
                 />
                 {index + 1}
                 <span className="text-[10px] opacity-70">

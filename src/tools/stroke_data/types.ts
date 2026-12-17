@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { StrokeColorSchema } from './stroke_colors';
 
 /*
  * linear : Equal to cubic-bezier(0.0, 0.0, 1.0, 1.0), animates at an even speed.
@@ -26,7 +27,7 @@ export const StrokePathSchema = z.tuple([z.number(), z.number()]);
 export const GestureSchema = z.object({
   index: z.int(),
   width: z.number(),
-  color: z.string(),
+  color: StrokeColorSchema,
   duration: z.number(),
   anim_fn: AnimationsFunctionsEnumSchema,
   simulate_pressure: z.boolean(),

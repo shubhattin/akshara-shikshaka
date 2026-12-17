@@ -48,7 +48,11 @@ import {
 } from 'react-icons/md';
 import { toast } from 'sonner';
 import { Check } from 'lucide-react';
-import { STROKE_COLOR_PALETTE, findStrokeColorSwatch } from '~/tools/stroke_data/stroke_colors';
+import {
+  STROKE_COLOR_IDS,
+  STROKE_COLOR_LABELS,
+  STROKE_THEMES
+} from '~/tools/stroke_data/stroke_colors';
 import { cn } from '~/lib/utils';
 import {
   DndContext,
@@ -719,8 +723,6 @@ const SelectedGestureControls = ({
     clearGestureVisualization();
   };
 
-  const matchedSwatch = findStrokeColorSwatch(selectedGesture.color);
-
   return (
     <motion.div
       className="space-y-3 rounded-lg border bg-muted/30 p-3"
@@ -735,12 +737,12 @@ const SelectedGestureControls = ({
 
       {/* Gesture Settings */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        {/* Brush Color — restricted to curated light/dark-compatible swatches */}
+        {/* Brush Color — one of the stroke color ids, each themed for light and dark canvases */}
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
             <Label className="text-sm font-medium">Brush Color</Label>
             <span className="text-xs text-muted-foreground">
-              {matchedSwatch?.label ?? selectedGesture.color}
+              {STROKE_COLOR_LABELS[selectedGesture.color]}
             </span>
           </div>
           <div
@@ -748,23 +750,21 @@ const SelectedGestureControls = ({
             role="radiogroup"
             aria-label="Brush Color"
           >
-            {STROKE_COLOR_PALETTE.map((swatch) => {
-              const isSelected = matchedSwatch?.id === swatch.id;
+            {STROKE_COLOR_IDS.map((id) => {
+              const isSelected = selectedGesture.color === id;
               return (
                 <button
-                  key={swatch.id}
+                  key={id}
                   type="button"
                   role="radio"
                   aria-checked={isSelected}
-                  aria-label={swatch.label}
-                  title={`${swatch.label} (${swatch.canonical})`}
+                  aria-label={STROKE_COLOR_LABELS[id]}
+                  title={`${STROKE_COLOR_LABELS[id]} (light ${STROKE_THEMES.light[id]}, dark ${STROKE_THEMES.dark[id]})`}
                   disabled={isRecording || isPlaying}
                   onClick={() =>
                     setGestureData((prev: Gesture[]) =>
                       prev.map((gesture) =>
-                        gesture.index === selectedGestureIndex
-                          ? { ...gesture, color: swatch.canonical }
-                          : gesture
+                        gesture.index === selectedGestureIndex ? { ...gesture, color: id } : gesture
                       )
                     )
                   }
@@ -776,24 +776,17 @@ const SelectedGestureControls = ({
                       ? 'scale-105 border-foreground shadow-sm ring-2 ring-ring/30'
                       : 'border-white/70 shadow-xs dark:border-slate-800'
                   )}
-                  style={{ backgroundColor: swatch.canonical }}
+                  style={{
+                    // left half: light-canvas shade, right half: dark-canvas shade
+                    background: `linear-gradient(135deg, ${STROKE_THEMES.light[id]} 50%, ${STROKE_THEMES.dark[id]} 50%)`
+                  }}
                 >
-                  {isSelected ? <Check className="size-4 stroke-[2.75] text-white" /> : null}
+                  {isSelected ? (
+                    <Check className="size-4 stroke-[2.75] text-white drop-shadow" />
+                  ) : null}
                 </button>
               );
             })}
-            {!matchedSwatch ? (
-              <span
-                title={`Legacy color (${selectedGesture.color})`}
-                className="inline-flex items-center gap-1.5 rounded-full border border-border px-2 py-1 text-xs text-muted-foreground"
-              >
-                <span
-                  className="size-3 rounded-full border border-border"
-                  style={{ backgroundColor: selectedGesture.color }}
-                />
-                Legacy
-              </span>
-            ) : null}
           </div>
         </div>
         {/* Animation Timing Function */}

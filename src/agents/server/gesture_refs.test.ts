@@ -6,7 +6,7 @@ import { guidedScripts, renderReferencedGesture, withoutSavedStrokes } from './g
 const stroke: Gesture = {
   index: 0,
   width: 12,
-  color: '#000',
+  color: 'ink',
   duration: 600,
   anim_fn: 'linear',
   simulate_pressure: false,

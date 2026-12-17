@@ -2,6 +2,7 @@ import { useId } from 'react';
 import { cn } from '~/lib/utils';
 import { CANVAS_DIMS, type Gesture } from '~/tools/stroke_data/types';
 import { getRevealClipPath, getStrokeRender } from '~/tools/stroke_data/stroke_render';
+import { resolveStrokeColor } from '~/tools/stroke_data/stroke_colors';
 import type { Playback } from './use_stroke_player';
 
 /** Which strokes are drawn, dimmed, ghosted or being revealed, for one frame. */
@@ -38,7 +39,7 @@ function AnimatingStroke({ stroke, reveal }: { stroke: Gesture; reveal: number |
       ) : null}
       <path
         d={render.path}
-        fill={stroke.color}
+        fill={resolveStrokeColor(stroke.color, 'light')}
         clipPath={clip !== null ? `url(#${clipId})` : undefined}
       />
     </>
@@ -121,7 +122,7 @@ export function GestureSvg({
             <path
               key={`ghost-${gesture.index}`}
               d={getStrokeRender(gesture).path}
-              fill={gesture.color}
+              fill={resolveStrokeColor(gesture.color, 'light')}
               opacity={0.12}
             />
           ))
@@ -130,7 +131,7 @@ export function GestureSvg({
         <path
           key={gesture.index}
           d={getStrokeRender(gesture).path}
-          fill={gesture.color}
+          fill={resolveStrokeColor(gesture.color, 'light')}
           opacity={stepIndex !== null && order < stepIndex ? 0.45 : 1}
         />
       ))}

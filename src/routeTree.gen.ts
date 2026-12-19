@@ -21,6 +21,7 @@ import { Route as AdminAgentsIndexRouteImport } from './routes/admin/agents/inde
 import { Route as AdminAgentsChatIdRouteImport } from './routes/admin/agents/$chatId'
 import { Route as AdminAgentsQueueRouteImport } from './routes/admin/agents/queue'
 import { Route as ApiAgentsChatRouteImport } from './routes/api.agents.chat'
+import { Route as ApiAgentsTranscribeRouteImport } from './routes/api.agents.transcribe'
 import { Route as ApiTrpcSplatRouteImport } from './routes/api.trpc.$'
 import { Route as authAuthAnalyticsIndexRouteImport } from './routes/(auth)/_auth/analytics/index'
 import { Route as authAuthAudio_assetsIndexRouteImport } from './routes/(auth)/_auth/audio_assets/index'
@@ -94,6 +95,11 @@ const AdminAgentsQueueRoute = AdminAgentsQueueRouteImport.update({
 const ApiAgentsChatRoute = ApiAgentsChatRouteImport.update({
   id: '/api/agents/chat',
   path: '/api/agents/chat',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiAgentsTranscribeRoute = ApiAgentsTranscribeRouteImport.update({
+  id: '/api/agents/transcribe',
+  path: '/api/agents/transcribe',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiTrpcSplatRoute = ApiTrpcSplatRouteImport.update({
@@ -188,6 +194,7 @@ export interface FileRoutesByFullPath {
   '/admin/agents/$chatId': typeof AdminAgentsChatIdRoute
   '/admin/agents/queue': typeof AdminAgentsQueueRoute
   '/api/agents/chat': typeof ApiAgentsChatRoute
+  '/api/agents/transcribe': typeof ApiAgentsTranscribeRoute
   '/api/trpc/$': typeof ApiTrpcSplatRoute
   '/learn/': typeof publicLearnIndexRoute
   '/admin/agents/': typeof AdminAgentsIndexRoute
@@ -214,6 +221,7 @@ export interface FileRoutesByTo {
   '/admin/agents/$chatId': typeof AdminAgentsChatIdRoute
   '/admin/agents/queue': typeof AdminAgentsQueueRoute
   '/api/agents/chat': typeof ApiAgentsChatRoute
+  '/api/agents/transcribe': typeof ApiAgentsTranscribeRoute
   '/api/trpc/$': typeof ApiTrpcSplatRoute
   '/learn': typeof publicLearnIndexRoute
   '/admin/agents': typeof AdminAgentsIndexRoute
@@ -244,6 +252,7 @@ export interface FileRoutesById {
   '/admin/agents/$chatId': typeof AdminAgentsChatIdRoute
   '/admin/agents/queue': typeof AdminAgentsQueueRoute
   '/api/agents/chat': typeof ApiAgentsChatRoute
+  '/api/agents/transcribe': typeof ApiAgentsTranscribeRoute
   '/api/trpc/$': typeof ApiTrpcSplatRoute
   '/(public)/learn/': typeof publicLearnIndexRoute
   '/admin/agents/': typeof AdminAgentsIndexRoute
@@ -274,6 +283,7 @@ export interface FileRouteTypes {
     | '/admin/agents/$chatId'
     | '/admin/agents/queue'
     | '/api/agents/chat'
+    | '/api/agents/transcribe'
     | '/api/trpc/$'
     | '/learn/'
     | '/admin/agents/'
@@ -300,6 +310,7 @@ export interface FileRouteTypes {
     | '/admin/agents/$chatId'
     | '/admin/agents/queue'
     | '/api/agents/chat'
+    | '/api/agents/transcribe'
     | '/api/trpc/$'
     | '/learn'
     | '/admin/agents'
@@ -329,6 +340,7 @@ export interface FileRouteTypes {
     | '/admin/agents/$chatId'
     | '/admin/agents/queue'
     | '/api/agents/chat'
+    | '/api/agents/transcribe'
     | '/api/trpc/$'
     | '/(public)/learn/'
     | '/admin/agents/'
@@ -355,6 +367,7 @@ export interface RootRouteChildren {
   AuthPopupDoneRoute: typeof AuthPopupDoneRoute
   publicIndexRoute: typeof publicIndexRoute
   ApiAgentsChatRoute: typeof ApiAgentsChatRoute
+  ApiAgentsTranscribeRoute: typeof ApiAgentsTranscribeRoute
   ApiTrpcSplatRoute: typeof ApiTrpcSplatRoute
   publicLearnIndexRoute: typeof publicLearnIndexRoute
   ApiAgentsBatchFailedRoute: typeof ApiAgentsBatchFailedRoute
@@ -445,6 +458,13 @@ declare module '@tanstack/react-router' {
       path: '/api/agents/chat'
       fullPath: '/api/agents/chat'
       preLoaderRoute: typeof ApiAgentsChatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/agents/transcribe': {
+      id: '/api/agents/transcribe'
+      path: '/api/agents/transcribe'
+      fullPath: '/api/agents/transcribe'
+      preLoaderRoute: typeof ApiAgentsTranscribeRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/trpc/$': {
@@ -625,6 +645,7 @@ const rootRouteChildren: RootRouteChildren = {
   AuthPopupDoneRoute: AuthPopupDoneRoute,
   publicIndexRoute: publicIndexRoute,
   ApiAgentsChatRoute: ApiAgentsChatRoute,
+  ApiAgentsTranscribeRoute: ApiAgentsTranscribeRoute,
   ApiTrpcSplatRoute: ApiTrpcSplatRoute,
   publicLearnIndexRoute: publicLearnIndexRoute,
   ApiAgentsBatchFailedRoute: ApiAgentsBatchFailedRoute,

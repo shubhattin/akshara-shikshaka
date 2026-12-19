@@ -1,4 +1,4 @@
-import { useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react';
+import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react';
 import { ArrowUpIcon, AtSignIcon, ListPlusIcon, SquareIcon } from 'lucide-react';
 import type { GestureRefData } from '~/agents/ui_message';
 import {
@@ -8,6 +8,13 @@ import {
   InputGroupTextarea
 } from '~/components/ui/input-group';
 import { Tooltip, TooltipContent, TooltipTrigger } from '~/components/ui/tooltip';
+import { useVoiceInput } from '~/components/voice/use_voice_input';
+import {
+  useVoiceAutoSend,
+  VoiceMicButton,
+  VoiceRecordingActions,
+  VoiceRecordingArea
+} from '~/components/voice/VoiceControls';
 import { GestureMentionMenu } from '../mentions/GestureMentionMenu';
 import { GestureRefChips } from '../mentions/GestureRefChips';
 import { useGestureMentions } from '../mentions/use_gesture_mentions';
@@ -23,6 +30,8 @@ export type ComposerHandle = {
  * Message field: Enter sends, Shift+Enter adds a line, Stop while the agent replies.
  * With `canQueue`, sending while busy still goes through `onSend` (the chat queues it).
  * `@` mentions a gesture (any script), attaching it as context.
+ * The mic records speech and transcribes it: auto-send sends it straight away (after any
+ * draft), otherwise the text lands in the field for editing.
  */
 export function ChatComposer({
   onSend,
@@ -61,6 +70,43 @@ export function ChatComposer({
   });
   const canSend = text.trim().length > 0 && (!busy || canQueue);
   const queueing = busy && canQueue;
+  const [autoSend, setAutoSend] = useVoiceAutoSend();
+  const voice = useVoiceInput({
+    onTranscript: (spoken) => {
+      const draft = text.trim();
+      const combined = draft ? `${draft} ${spoken}` : spoken;
+      if (autoSend && (!busy || canQueue)) {
+        onSend({ text: combined, refs: mentions.refs });
+        setText('');
+        mentions.clear();
+        return;
+      }
+      setText(combined);
+      requestAnimationFrame(() => {
+        const field = textareaRef.current;
+        field?.focus();
+        field?.setSelectionRange(combined.length, combined.length);
+      });
+    }
+  });
+  const voiceActive = voice.status === 'recording' || voice.status === 'transcribing';
+
+  // While recording: Enter finishes the take, Escape throws it away.
+  const { stop: stopVoice, cancel: cancelVoice } = voice;
+  useEffect(() => {
+    if (!voiceActive) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        cancelVoice();
+      } else if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+        event.preventDefault();
+        stopVoice();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [voiceActive, stopVoice, cancelVoice]);
 
   useImperativeHandle(ref, () => ({
     restore: (message) => {
@@ -96,8 +142,17 @@ export function ChatComposer({
             <GestureRefChips refs={mentions.refs} onRemove={mentions.removeRef} />
           </InputGroupAddon>
         ) : null}
+        {voiceActive ? (
+          <VoiceRecordingArea
+            status={voice.status}
+            elapsed={voice.elapsed}
+            maxSeconds={voice.maxSeconds}
+            analyser={voice.analyser}
+          />
+        ) : null}
         <InputGroupTextarea
           ref={textareaRef}
+          hidden={voiceActive}
           value={text}
           onChange={(event) => {
             setText(event.currentTarget.value);
@@ -121,7 +176,23 @@ export function ChatComposer({
         />
         <InputGroupAddon align="block-end" className="gap-1 px-2 pb-2">
           {toolbar}
-          {mentionsEnabled ? (
+          {voiceActive ? (
+            <VoiceRecordingActions
+              status={voice.status}
+              autoSend={autoSend}
+              onAutoSendChange={setAutoSend}
+              onCancel={voice.cancel}
+              onFinish={voice.stop}
+            />
+          ) : null}
+          {voiceActive ? null : (
+            <VoiceMicButton
+              status={voice.status}
+              onStart={() => void voice.start()}
+              className="ml-auto"
+            />
+          )}
+          {voiceActive ? null : mentionsEnabled ? (
             <Tooltip>
               <TooltipTrigger
                 render={
@@ -129,7 +200,7 @@ export function ChatComposer({
                     type="button"
                     variant="ghost"
                     size="icon-sm"
-                    className="ml-auto rounded-full text-muted-foreground"
+                    className="rounded-full text-muted-foreground"
                     aria-label="Mention a gesture"
                     onClick={mentions.startMention}
                   />
@@ -139,10 +210,8 @@ export function ChatComposer({
               </TooltipTrigger>
               <TooltipContent>Mention a gesture (@)</TooltipContent>
             </Tooltip>
-          ) : (
-            <span className="ml-auto" />
-          )}
-          {queueing ? (
+          ) : null}
+          {queueing && !voiceActive ? (
             <Tooltip>
               <TooltipTrigger
                 render={
@@ -161,7 +230,7 @@ export function ChatComposer({
               <TooltipContent>Queue — sends when the reply ends (Enter)</TooltipContent>
             </Tooltip>
           ) : null}
-          {busy && onStop ? (
+          {voiceActive ? null : busy && onStop ? (
             <InputGroupButton
               type="button"
               variant="outline"

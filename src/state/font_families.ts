@@ -36,6 +36,17 @@ export const FONT_SCRIPTS = [
   'Gujarati'
 ] as const satisfies readonly FontScript[];
 
+/**
+ * The scripts learners can pick on /learn: the ones whose lessons and gestures are ready. The
+ * rest of `FONT_SCRIPTS` are still seeded and edited by admins, and the public APIs hide their
+ * gestures from everyone else (`isScriptDisplayed`).
+ */
+export const DISPLAYED_SCRIPTS = [
+  'Devanagari',
+  'Telugu',
+  'Kannada'
+] as const satisfies readonly (typeof FONT_SCRIPTS)[number][];
+
 export const DEFAULT_FONT_SIZE = 15 as const;
 
 /**

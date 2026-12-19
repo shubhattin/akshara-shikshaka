@@ -1,6 +1,6 @@
 /*
- * Seed for #67: the Sanskrit alphabet as lessons, with their gestures in every script that has a
- * Gesture Creator style guide.
+ * Seed for #67: the Sanskrit curriculum (`SANSKRIT_CURRICULUM` in `~/state/curriculum`) as
+ * lessons, with their gestures in every script that has a Gesture Creator style guide.
  *
  * Run from this folder (`--prod` must come first):
  *   bun seed_sanskrit_alphabet.ts                              # local, dry run
@@ -8,6 +8,12 @@
  *   bun seed_sanskrit_alphabet.ts --prod                       # prod, dry run
  *   bun seed_sanskrit_alphabet.ts --prod --apply               # prod, write (asks first)
  *   ... --apply --clear-cache                                  # also delete the stale Redis keys
+ *   ... --reset                                                # start the categories afresh
+ *
+ * With `--reset`, every Sanskrit lesson category is first deleted (its lessons become
+ * uncategorized and unordered), so only the curriculum's categories exist afterwards. Keys put in
+ * a category without a Sanskrit lesson (e.g. Telugu/Kannada short e, o) go back into the new
+ * category of the same name.
  *
  * In one transaction (rolled back on a dry run), only adding or fixing the items of `ALPHABET`:
  * 0. stored keys of its lessons/gestures that differ from today's `Normal` transliteration are
@@ -26,7 +32,7 @@
  * Before writing, the touched tables are saved to `../out/seed_sanskrit_alphabet_<mode>_<time>.json`.
  */
 import chalk from 'chalk';
-import { eq, sql } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import { writeFile } from 'fs/promises';
 import { fileURLToPath } from 'url';
 import { transliterate } from 'lipilekhika';
@@ -43,33 +49,22 @@ import { dbMode, make_dir, take_input } from '~/tools/kry.server';
 import { lang_list_obj, script_list_obj, type script_list_type } from '~/state/lang_list';
 import { FONT_SCRIPTS } from '~/state/font_families';
 import { newGlyphForScript } from '~/state/font_scripts';
+import { curriculumLetters, SANSKRIT_CURRICULUM } from '~/state/curriculum';
 
 const apply = process.argv.includes('--apply');
 const clearCache = process.argv.includes('--clear-cache');
+const reset = process.argv.includes('--reset');
 const LANG_ID = lang_list_obj['Sanskrit'];
 const BASE_SCRIPT = 'Devanagari' satisfies script_list_type;
 
 /**
- * The alphabet in Devanagari, in order. Keys are not stored here: like the app, the key of a
+ * The curriculum in Devanagari, in order. Keys are not stored here: like the app, the key of a
  * text is its `Normal` transliteration.
  */
-const ALPHABET = [
-  { category: 'Svara', letters: 'अ आ इ ई उ ऊ ऋ ॠ ऌ ॡ ए ऐ ओ औ अं अः' },
-  {
-    category: 'Vyanjana',
-    letters: `
-      क ख ग घ ङ
-      च छ ज झ ञ
-      ट ठ ड ढ ण
-      त थ द ध न
-      प फ ब भ म
-      य र ल व
-      श ष स ह`
-  },
-  { category: 'Samyuktakshara', letters: 'क्ष त्र ज्ञ' },
-  { category: 'Special Symbols', letters: 'ॐ ळ' },
-  { category: 'Sankhya', letters: '० १ २ ३ ४ ५ ६ ७ ८ ९' }
-];
+const ALPHABET = SANSKRIT_CURRICULUM.map((category) => ({
+  category: category.name,
+  letters: curriculumLetters(category)
+}));
 
 /** The scripts offered in the app (each has fonts and a Gesture Creator style guide). */
 const GESTURE_SCRIPTS: readonly script_list_type[] = FONT_SCRIPTS;
@@ -89,18 +84,28 @@ type Tx = Parameters<Parameters<typeof dbClient_ext.transaction>[0]>[0];
 
 const ITEMS = await Promise.all(
   ALPHABET.flatMap(({ category, letters }) =>
-    letters
-      .trim()
-      .split(/\s+/)
-      .map(async (text, i) => ({
-        category,
-        text,
-        key: await transliterate(text, BASE_SCRIPT, 'Normal'),
-        rank: i + 1
-      }))
+    letters.map(async (text, i) => ({
+      category,
+      text,
+      key: await transliterate(text, BASE_SCRIPT, 'Normal'),
+      rank: i + 1
+    }))
   )
 );
 const ITEM_KEYS = ITEMS.map((item) => item.key);
+{
+  const seen = new Map<string, string>();
+  for (const { text, key } of ITEMS) {
+    if (seen.has(key)) throw new Error(`${text} and ${seen.get(key)} share the key "${key}"`);
+    seen.set(key, text);
+  }
+}
+
+/** Inserts many rows in chunks, to stay well under Postgres' 65535 bind parameters. */
+const chunks = <T>(rows: T[], size = 500) =>
+  Array.from({ length: Math.ceil(rows.length / size) }, (_, i) =>
+    rows.slice(i * size, (i + 1) * size)
+  );
 
 type ScriptText = { text: string } | { skip: string };
 
@@ -142,9 +147,18 @@ const readState = async (tx: Tx) => ({
 });
 type State = Awaited<ReturnType<typeof readState>>;
 
-const printTable = (title: string, rows: object[]) => {
+/** Lookups by text: the arrays are thousands of rows long. */
+const indexState = (state: State) => ({
+  lessonByText: new Map(state.lessons.map((l) => [l.text, l])),
+  lessonByKey: new Map(state.lessons.map((l) => [l.text_key, l])),
+  gestureByScriptText: new Map(state.gestures.map((g) => [`${g.script_id}:${g.text}`, g]))
+});
+
+/** Long tables (the Expansions chapter has hundreds of rows) show their first rows only. */
+const printTable = (title: string, rows: object[], limit = 30) => {
   console.log(chalk.bold(`\n${title} (${rows.length})`));
-  if (rows.length > 0) console.table(rows);
+  if (rows.length > 0) console.table(rows.slice(0, limit));
+  if (rows.length > limit) console.log(chalk.dim(`… and ${rows.length - limit} more`));
 };
 
 /** Per Sanskrit category: lessons, keys, and gestures (empty ones) in each script. */
@@ -196,15 +210,14 @@ const fixKeys = async (
   scriptTexts: Map<script_list_type, Map<string, ScriptText>>
 ) => {
   const renames = new Map<string, string>();
+  const { lessonByText, gestureByScriptText } = indexState(state);
   for (const item of ITEMS) {
-    const lesson = state.lessons.find((l) => l.text === item.text);
+    const lesson = lessonByText.get(item.text);
     if (lesson && lesson.text_key !== item.key) renames.set(lesson.text_key, item.key);
     for (const script of GESTURE_SCRIPTS) {
       const result = scriptTexts.get(script)!.get(item.key)!;
       if ('skip' in result) continue;
-      const gesture = state.gestures.find(
-        (g) => g.script_id === script_list_obj[script] && g.text === result.text
-      );
+      const gesture = gestureByScriptText.get(`${script_list_obj[script]}:${result.text}`);
       if (gesture && gesture.text_key !== item.key) renames.set(gesture.text_key, item.key);
     }
   }
@@ -236,6 +249,60 @@ const fixKeys = async (
     changes.push({ from, to, gestures: gestures.length, lessons: lessons.length });
   }
   printTable('Key renames', changes);
+};
+
+type OrphanKey = { key: string; category: string };
+
+/**
+ * `--reset`: deletes every Sanskrit category, so its lessons become uncategorized (and unordered)
+ * and its keys lose their category. Returns the keys that were in a category without a Sanskrit
+ * lesson, to put back afterwards.
+ */
+const resetCategories = async (tx: Tx, state: State): Promise<OrphanKey[]> => {
+  const lessonKeys = new Set(state.lessons.map((l) => l.text_key));
+  const categoryName = new Map(state.categories.map((c) => [c.id, c.name]));
+  const orphans = state.joins
+    .filter((j) => !lessonKeys.has(j.gesture_text_key))
+    .map((j) => ({
+      key: j.gesture_text_key,
+      category: categoryName.get(j.lesson_category_id) ?? ''
+    }));
+  await tx
+    .update(text_lessons)
+    .set({ category_id: null, order: null })
+    .where(eq(text_lessons.lang_id, LANG_ID));
+  // the keys' rows go with their category (on delete cascade)
+  await tx.delete(lesson_categories).where(eq(lesson_categories.lang_id, LANG_ID));
+  printTable(
+    'Reset: deleted categories',
+    state.categories.map((c) => ({ id: c.id, name: c.name, order: c.order }))
+  );
+  return orphans;
+};
+
+/** After `--reset`: keys without a lesson go back into the new category of the same name. */
+const restoreOrphanKeys = async (
+  tx: Tx,
+  orphans: OrphanKey[],
+  categoryId: Map<string, number>,
+  notes: string[]
+) => {
+  const rows = [];
+  for (const { key, category } of orphans) {
+    const id = [...categoryId].find(([name]) => name.toLowerCase() === category.toLowerCase())?.[1];
+    if (id === undefined) {
+      notes.push(`key ${key} was in ${category}, which no longer exists; now uncategorized`);
+      continue;
+    }
+    rows.push({ gesture_text_key: key, lesson_category_id: id, lang_id: LANG_ID });
+  }
+  if (rows.length > 0) {
+    await tx.insert(gesture_text_key_lesson_category_join).values(rows).onConflictDoNothing();
+  }
+  printTable(
+    'Keys without a lesson put back',
+    rows.map((r) => ({ key: r.gesture_text_key, category_id: r.lesson_category_id }))
+  );
 };
 
 /** 1. Returns the id of every `ALPHABET` category, creating the missing ones. */
@@ -283,11 +350,11 @@ const seedLessons = async (
   // rows are written in batches: every round trip to a remote database costs ~100-200 ms
   const changes = [];
   const newLessons: (typeof text_lessons.$inferInsert)[] = [];
+  const moves = new Map<number, number[]>();
+  const { lessonByText, lessonByKey } = indexState(before);
   for (const item of ITEMS) {
     const category_id = categoryId.get(item.category)!;
-    const lesson =
-      before.lessons.find((l) => l.text === item.text) ??
-      before.lessons.find((l) => l.text_key === item.key);
+    const lesson = lessonByText.get(item.text) ?? lessonByKey.get(item.key);
     if (!lesson) {
       newLessons.push({
         lang_id: LANG_ID,
@@ -306,11 +373,14 @@ const seedLessons = async (
       );
     }
     if (lesson.category_id !== category_id) {
-      await tx.update(text_lessons).set({ category_id }).where(eq(text_lessons.id, lesson.id));
+      moves.set(category_id, [...(moves.get(category_id) ?? []), lesson.id]);
       changes.push({ text: item.text, key: item.key, change: 'moved', category: item.category });
     }
   }
-  if (newLessons.length > 0) await tx.insert(text_lessons).values(newLessons);
+  for (const [category_id, ids] of moves) {
+    await tx.update(text_lessons).set({ category_id }).where(inArray(text_lessons.id, ids));
+  }
+  for (const rows of chunks(newLessons)) await tx.insert(text_lessons).values(rows);
   printTable('New or moved lessons', changes);
 
   // positions: the items first, then the other lessons of the category in their current order
@@ -336,8 +406,7 @@ const seedLessons = async (
       }
       if (lesson.order === i + 1) continue;
       newOrders.push({ id: lesson.id, order: i + 1 });
-      const existed = before.lessons.some((l) => l.id === lesson.id);
-      if (existed)
+      if (before.lessons.some((l) => l.id === lesson.id))
         orderChanges.push({ text: lesson.text, category, from: lesson.order, to: i + 1 });
     }
   }
@@ -361,6 +430,7 @@ const seedGestures = async (
 ) => {
   const rows = [];
   const newGestures: (typeof text_gestures.$inferInsert)[] = [];
+  const { gestureByScriptText } = indexState(before);
   for (const script of GESTURE_SCRIPTS) {
     const script_id = script_list_obj[script];
     const added: string[] = [];
@@ -372,7 +442,7 @@ const seedGestures = async (
         continue;
       }
       const { text } = result;
-      const existing = before.gestures.find((g) => g.script_id === script_id && g.text === text);
+      const existing = gestureByScriptText.get(`${script_id}:${text}`);
       if (existing) {
         if (existing.text_key !== item.key) {
           notes.push(
@@ -391,9 +461,14 @@ const seedGestures = async (
       });
       added.push(text);
     }
-    rows.push({ script, added: added.length, new: added.join(' '), skipped: skipped.join(', ') });
+    rows.push({
+      script,
+      added: added.length,
+      new: added.length > 40 ? `${added.slice(0, 40).join(' ')} …` : added.join(' '),
+      skipped: skipped.join(', ')
+    });
   }
-  if (newGestures.length > 0) await tx.insert(text_gestures).values(newGestures);
+  for (const chunk of chunks(newGestures)) await tx.insert(text_gestures).values(chunk);
   console.log(chalk.bold('\nNew gestures (no strokes yet)'));
   console.table(rows);
 };
@@ -402,17 +477,18 @@ const seedGestures = async (
 const linkGestures = async (tx: Tx, before: State, categoryId: Map<string, number>) => {
   const joinChanges = [];
   const joins: (typeof gesture_text_key_lesson_category_join.$inferInsert)[] = [];
+  const prevJoin = new Map(before.joins.map((j) => [j.gesture_text_key, j]));
   for (const item of ITEMS) {
     const lesson_category_id = categoryId.get(item.category)!;
-    const prev = before.joins.find((j) => j.gesture_text_key === item.key);
+    const prev = prevJoin.get(item.key);
     if (prev?.lesson_category_id === lesson_category_id) continue;
     joins.push({ gesture_text_key: item.key, lesson_category_id, lang_id: LANG_ID });
     joinChanges.push({ key: item.key, category: item.category, change: prev ? 'moved' : 'added' });
   }
-  if (joins.length > 0) {
+  for (const chunk of chunks(joins)) {
     await tx
       .insert(gesture_text_key_lesson_category_join)
-      .values(joins)
+      .values(chunk)
       .onConflictDoUpdate({
         target: [
           gesture_text_key_lesson_category_join.gesture_text_key,
@@ -463,6 +539,7 @@ const reportAfter = (after: State, categoryIds: number[], notes: string[]) => {
 
 /** The cached category list, category lesson lists and lesson infos the seed can change. */
 const staleCacheKeys = async (categoryIds: number[]) => {
+  // with --reset these include the deleted categories
   const lessons = await dbClient_ext.query.text_lessons.findMany({
     columns: { id: true },
     where: (tbl, { and, eq, inArray }) =>
@@ -477,7 +554,8 @@ const staleCacheKeys = async (categoryIds: number[]) => {
 
 const main = async () => {
   console.log(
-    chalk.bold(`Seeding the Sanskrit alphabet into the ${dbMode} database`) +
+    chalk.bold(`Seeding the Sanskrit curriculum into the ${dbMode} database`) +
+      (reset ? chalk.red(' (reset categories)') : '') +
       (apply ? '' : chalk.yellow(' (dry run)'))
   );
   if (apply && dbMode !== 'LOCAL') {
@@ -493,6 +571,7 @@ const main = async () => {
   }
 
   let categoryIds: number[] = [];
+  let staleCategoryIds: number[] = [];
   try {
     await dbClient_ext.transaction(async (tx) => {
       const original = await readState(tx);
@@ -500,14 +579,18 @@ const main = async () => {
       if (apply) await writeBackup(original);
 
       await fixKeys(tx, original, scriptTexts);
-      const before = await readState(tx);
+      const fixed = await readState(tx);
+      const orphans = reset ? await resetCategories(tx, fixed) : [];
+      const before = reset ? await readState(tx) : fixed;
 
       const notes: string[] = [];
       const categoryId = await seedCategories(tx, before);
       categoryIds = [...categoryId.values()];
+      staleCategoryIds = original.categories.map((c) => c.id);
       await seedLessons(tx, before, categoryId, notes);
       await seedGestures(tx, before, scriptTexts, notes);
       await linkGestures(tx, before, categoryId);
+      if (reset) await restoreOrphanKeys(tx, orphans, categoryId, notes);
       reportAfter(await readState(tx), categoryIds, notes);
 
       if (!apply) throw new DryRun();
@@ -521,7 +604,7 @@ const main = async () => {
   }
   console.log(chalk.green('\n✓ Seed applied.'));
 
-  const cacheKeys = await staleCacheKeys(categoryIds);
+  const cacheKeys = await staleCacheKeys([...new Set([...categoryIds, ...staleCategoryIds])]);
   if (!clearCache) {
     console.log(
       chalk.yellow(`Stale Redis keys (re-run with --clear-cache to delete): ${cacheKeys.join(' ')}`)

@@ -9,6 +9,7 @@ import { t, protectedAdminProcedure, publicProcedure } from '../trpc_init';
 import { runTrpcEffect } from '~/effect/run';
 import { TextLessonsSchemaZod, TextLessonWordsSchemaZod } from '~/db/schema_zod';
 import { z } from 'zod';
+import { isScriptDisplayed } from '~/state/font_scripts';
 
 const connect_gestures_to_text_lessons = async (
   textKey: string,
@@ -316,6 +317,24 @@ export const getTextLessonInfo = Effect.fn('getTextLessonInfo')(function* (input
   return yield* CACHE.lessons.text_lesson_info.get({ lesson_id: input.lesson_id });
 });
 
+/** A lesson with only the gestures of the scripts shown to `user` (admins see every script). */
+const getVisibleTextLessonInfo = (
+  input: { lesson_id: number },
+  user: { role?: string | null } | null | undefined
+) =>
+  getTextLessonInfo(input).pipe(
+    Effect.map((lesson) =>
+      lesson
+        ? {
+            ...lesson,
+            gestures: lesson.gestures.filter(({ text_gesture }) =>
+              isScriptDisplayed(text_gesture.script_id, user)
+            )
+          }
+        : lesson
+    )
+  );
+
 const add_text_lesson_route = protectedAdminProcedure
   .input(
     z.object({
@@ -380,7 +399,7 @@ const get_text_lesson_optional_audio_data_route = protectedAdminProcedure
 
 const get_text_lesson_info_route = publicProcedure
   .input(z.object({ lesson_id: z.int() }))
-  .query(async ({ input }) => runTrpcEffect(getTextLessonInfo(input)));
+  .query(async ({ input, ctx }) => runTrpcEffect(getVisibleTextLessonInfo(input, ctx.user)));
 
 export const text_lessons_router = t.router({
   add_text_lesson: add_text_lesson_route,

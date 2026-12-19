@@ -11,6 +11,7 @@ import type { GesturePoints } from '~/tools/stroke_data/types';
 import { optional_turnstile_token_schema, requireTurnstileIfGuest } from './turnstile_guard';
 import { sessionUserFields } from './user/session_user';
 import { CACHE, invalidateAndRefreshCache } from '~/util/cache.server/cache_loaders';
+import { isScriptDisplayed } from '~/state/font_scripts';
 
 const submit_user_gesture_recording_route = publicProcedure
   .input(
@@ -56,7 +57,8 @@ const submit_user_gesture_recording_route = publicProcedure
           })
         );
 
-        if (!gesture) {
+        // gestures of scripts not shown to learners can't be practiced (admins see every script)
+        if (!gesture || !isScriptDisplayed(gesture.script_id, ctx.user)) {
           return yield* Effect.fail(
             NotFoundError.make({ resource: 'text_gesture', message: 'Text gesture not found' })
           );

@@ -1,11 +1,21 @@
 import {
   DEFAULT_FONT_SIZE,
+  DISPLAYED_SCRIPTS,
   FONT_FAMILIES,
   SCRIPT_FONT_FAMILIES,
   SCRIPT_FONT_SIZES,
   type FontFamily
 } from './font_families';
-import { get_script_from_id } from './lang_list';
+import { get_script_from_id, script_list_obj } from './lang_list';
+
+/** Ids of `DISPLAYED_SCRIPTS`, the scripts shown to learners. */
+export const DISPLAYED_SCRIPT_IDS: readonly number[] = DISPLAYED_SCRIPTS.map(
+  (script) => script_list_obj[script]
+);
+
+/** Is the script shown to learners? Admins see every script. */
+export const isScriptDisplayed = (scriptId: number, user?: { role?: string | null } | null) =>
+  user?.role === 'admin' || DISPLAYED_SCRIPT_IDS.includes(scriptId);
 
 /** The gesture font of a script, or null for a script without one (e.g. Sinhala). */
 export function fontForScript(scriptId: number): FontFamily | null {

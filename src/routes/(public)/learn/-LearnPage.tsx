@@ -15,7 +15,7 @@ import { useTRPC } from '~/api/client';
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { Popover, PopoverContent, PopoverTrigger } from '~/components/ui/popover';
 import { Button } from '~/components/ui/button';
-import { ChevronLeft, ChevronRight, ChevronsUpDown, LayoutGrid } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ChevronsUpDown } from 'lucide-react';
 import { ScriptSelector } from '~/components/pages/learn/ScriptSelector';
 import { getScriptFontClass } from '~/components/fonts';
 import {
@@ -41,16 +41,10 @@ import {
   CarouselPrevious
 } from '~/components/ui/carousel';
 import { HiSpeakerWave } from 'react-icons/hi2';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger
-} from '~/components/ui/dialog';
 import { motion } from 'framer-motion';
 import { TiTick } from 'react-icons/ti';
+import { layoutLessons } from '~/state/curriculum';
+import { AksharaIndexDialog } from '~/components/pages/learn/AksharaIndexDialog';
 
 type Props = {
   init_lang_id: number;
@@ -196,6 +190,13 @@ const LessonsList = (props: Props & { scriptSelect: React.ReactNode }) => {
   const lessons =
     lessonsData && sameLessonIds(lessonsTransliterated, lessonsData) ? lessonsTransliterated : null;
 
+  // layout of the akshara index (sections, e.g. one varga a line), from the texts before transliteration
+  const lessonLayout = useMemo(() => {
+    if (!lessons || !lessonsData) return null;
+    const baseText = new Map(lessonsData.map((lesson) => [lesson.id, lesson.text]));
+    return layoutLessons(lessons, (lesson) => baseText.get(lesson.id) ?? '', selectedLanguageId);
+  }, [lessons, lessonsData, selectedLanguageId]);
+
   useEffect(() => {
     if (!lessonsData || lessonsData.some((lesson) => lesson.id === selectedLessonId)) return;
     const landOn = landOnRef.current === 'last' ? lessonsData.at(-1) : lessonsData[0];
@@ -336,6 +337,10 @@ const LessonsList = (props: Props & { scriptSelect: React.ReactNode }) => {
       open={indexOpen}
       onOpenChange={setIndexOpen}
       lessons={lessons}
+      layout={lessonLayout}
+      chapterName={categoryIndex >= 0 ? activeCategoryName : null}
+      langName={get_lang_from_id(selectedLanguageId)}
+      scriptName={selectedScriptName}
       selectedLessonId={selectedLessonId}
       scriptFontClass={scriptFontClass}
       onSelect={(lesson_id) => {
@@ -568,85 +573,6 @@ const LessonStepBar = ({
     </Button>
   </div>
 );
-
-/** Every akshara of the category at once, to jump straight to one */
-const AksharaIndexDialog = ({
-  open,
-  onOpenChange,
-  lessons,
-  selectedLessonId,
-  scriptFontClass,
-  onSelect
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  lessons: text_lesson_type[] | null;
-  selectedLessonId: number | null;
-  scriptFontClass: string;
-  onSelect: (lesson_id: number) => void;
-}) => {
-  const currentIndex = lessons?.findIndex((l) => l.id === selectedLessonId) ?? -1;
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogTrigger
-        render={
-          <Button
-            variant="outline"
-            className="h-10 gap-2 rounded-full border-border/70 bg-background/90 px-3.5 font-semibold shadow-2xs hover:border-indigo-400/60"
-            disabled={!lessons || lessons.length === 0}
-            aria-label="Show all aksharas"
-          />
-        }
-      >
-        <LayoutGrid className="size-4 text-muted-foreground" />
-        {lessons && currentIndex >= 0 ? (
-          <span className="text-sm text-foreground tabular-nums">
-            {currentIndex + 1}
-            <span className="text-muted-foreground">/{lessons.length}</span>
-          </span>
-        ) : null}
-      </DialogTrigger>
-      <DialogContent className="flex max-h-[85vh] flex-col gap-4 sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>All aksharas</DialogTitle>
-          <DialogDescription>Pick one to jump straight to it.</DialogDescription>
-        </DialogHeader>
-        <div className="-mx-1 grid min-h-0 grid-cols-[repeat(auto-fill,minmax(4.5rem,1fr))] gap-2 overflow-y-auto px-1 py-1">
-          {lessons?.map((lesson, index) => {
-            const selected = lesson.id === selectedLessonId;
-            return (
-              <button
-                key={lesson.id}
-                type="button"
-                autoFocus={selected}
-                aria-current={selected ? 'true' : undefined}
-                onClick={() => onSelect(lesson.id)}
-                className={cn(
-                  'relative flex aspect-square items-center justify-center rounded-xl border text-2xl font-semibold transition-all outline-none',
-                  scriptFontClass,
-                  'hover:-translate-y-0.5 hover:border-indigo-500/60 hover:bg-accent hover:shadow-sm',
-                  'focus-visible:ring-2 focus-visible:ring-indigo-500',
-                  selected &&
-                    'border-transparent bg-linear-to-br from-blue-600 to-indigo-600 text-white shadow-md hover:from-blue-700 hover:to-indigo-700'
-                )}
-              >
-                <span
-                  className={cn(
-                    'absolute top-1 left-1.5 font-sans text-[10px] font-medium tabular-nums',
-                    selected ? 'text-white/80' : 'text-muted-foreground'
-                  )}
-                >
-                  {index + 1}
-                </span>
-                {lesson.text}
-              </button>
-            );
-          })}
-        </div>
-      </DialogContent>
-    </Dialog>
-  );
-};
 
 /** Renders a lesson word's illustration and collapses if the CDN image fails. Keyed by imageKey at call site. */
 const WordIllustration = ({ src, alt }: { src: string; alt: string }) => {

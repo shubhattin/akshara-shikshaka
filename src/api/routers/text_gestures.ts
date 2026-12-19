@@ -14,7 +14,7 @@ import { type FontFamily } from '~/state/font_list';
 import { GestureSchema } from '~/tools/stroke_data/types';
 import { t, protectedAdminProcedure, publicProcedure } from '~/api/trpc_init';
 import { runTrpcEffect } from '~/effect/run';
-import { fontAllowedForScript, parseFontFamily } from '~/state/font_scripts';
+import { fontAllowedForScript, isScriptDisplayed, parseFontFamily } from '~/state/font_scripts';
 import {
   attach_text_key_to_lesson_categories,
   gesture_categories_router
@@ -418,7 +418,16 @@ const get_gesture_previews_route = protectedAdminProcedure
 
 const get_text_gesture_data_route = publicProcedure
   .input(z.object({ id: z.int(), uuid: z.uuid() }))
-  .query(async ({ input }) => runTrpcEffect(getTextGestureData(input)));
+  .query(async ({ input, ctx }) =>
+    runTrpcEffect(
+      // a gesture of a script not shown to learners reads as missing (admins see every script)
+      getTextGestureData(input).pipe(
+        Effect.map((gesture) =>
+          gesture && !isScriptDisplayed(gesture.script_id, ctx.user) ? null : gesture
+        )
+      )
+    )
+  );
 
 export const text_gestures_router = t.router({
   add_text_gesture_data: add_text_gesture_data_route,

@@ -13,13 +13,19 @@ Order
   Default: the body first, the headline last, left → right, once for the akṣara;
   when the admin prefers it first, do that for the rest of the chat.
   (In the Commons animations অ draws it first, ই last.)
+- Draw the mātrā ONLY over the part that actually has one in the glyph:
+  half-mātrā letters (খ, গ, ণ, থ, ধ, প, শ) have a headline only over the right stem,
+  and no-mātrā letters (এ, ঐ, ও, ঔ, ঙ, ঞ) have none — never bridge across a gap.
 - A vertical bar on the right (আ, the stem of অ) comes after the body, top → bottom.
-- A conjunct is written as its letters in reading order: the left or upper letter first.
+- A conjunct is written as its letters in reading order: the left or upper letter first;
+  subscript pholā (্য, ্র, ্ব) come after the base consonant.
 
 Vowel signs (kār) — default, no primer source; the admin's corrections settle it
 - Signs joined to the letter come after the whole consonant or conjunct:
   া ী on the right, ি on the left (write the consonant, then go back for ি),
   ু ূ ৃ below.
+- ি: left vertical stem top → bottom, then the top arch left → right over to the consonant.
+- ী: start at the left of the top arch, sweep over to the right and straight down the right stem.
 - ে and ৈ stand apart on the left: write them first, then the consonant.
 - ো ৌ are two parts around the consonant:
   the left part (ে), the consonant, then the right part (া, or ৗ for ৌ).
@@ -31,5 +37,5 @@ Strokes
 - The body usually starts in its inner curl — the small hook or loop inside the letter (অ, এ, ন) —
   and winds outward from it.
   A knot at a stroke's end is that curl: start the stroke there with a small loop.
-- Curves mostly turn clockwise (ত, ড, ভ, হ, অ, এ); চ turns anticlockwise.
+- Loops and curves mostly turn clockwise (ত, ড, ভ, হ, অ, এ); চ turns anticlockwise.
 `;

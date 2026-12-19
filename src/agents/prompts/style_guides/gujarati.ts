@@ -7,19 +7,32 @@
  */
 export const GUJARATI_GUIDE = `
 Order (letters: weak default — no primer source found; the admin's corrections settle it)
-- Gujarati has no headline. Write left to right:
+- Gujarati has no headline. Write in Z-order (left → right, top → bottom):
   the rounded body first, then a vertical bar on the right (ખ ગ ણ શ …), top → bottom.
-- A conjunct is written as its letters in reading order: the half letter on the left first.
+- A conjunct is written as its letters in reading order:
+  horizontal half-letters left → right, stacked conjuncts top → bottom.
+  Subscript rakāra (્ર) comes after the consonant, slanting top-right → bottom-left.
 
-Vowel signs (mātrā)
+Vowel signs (mātrā) & marks
 - The base comes first: the whole consonant or conjunct, then its vowel sign.
 - This holds for every sign, even િ on the left: write the consonant, then go back for િ.
-- ા િ ી ુ ૂ ે ૈ ો ૌ all come after the consonant; anusvāra (ં) and visarga (ઃ) last.
+- ા: vertical bar on the right, top → bottom.
+- િ: left vertical stem top → bottom, then the top arch left → right over to the consonant.
+- ી: start at the left end of the arch, go over the top to the right, then down the right stem.
+- ુ: one stroke turning clockwise below the letter.
+- ૂ: one stroke starting at the small left loop (anticlockwise) and sweeping down-right.
+- ૃ: C-curve below the letter, top → bottom.
+- ે / ૈ: upper-left → lower-right above the letter (for ૈ, left flag then right flag).
+- ો / ૌ: vertical bar (ા) first, then the top flag(s).
+- ્ (halanta): slants top-left → bottom-right below the letter.
+- Anusvāra (ં) and visarga (ઃ: top dot then bottom dot) last.
 - So કેમકે is written ક, ે, મ, ક, ે.
 
-Strokes
+Strokes & loops
 - Keep the body — its curls, loops and bowls — in one continuous stroke;
-  lift only before the vertical bar.
+  lift only before the vertical bar or inner diagonal slashes (બ, ષ: top-left → bottom-right).
+- Loops and starting curls turn clockwise by default (matching Devanagari), turning anticlockwise
+  only where the stroke flows into it without reversing.
 - Like Devanagari, a curl at the start of a letter that the font fills in is a knot at a stroke end:
   start the stroke there with a small loop.
 `;

@@ -185,14 +185,14 @@ export default function Home() {
             </motion.div>
 
             <h1 className="mb-5 bg-linear-to-r from-amber-600 via-orange-500 to-rose-500 bg-clip-text text-4xl font-bold text-transparent md:text-5xl lg:text-6xl">
-              Learn Scripts, The Interactive Way
+              Learn Sanskrit in any Script, from Scratch
             </h1>
 
             <p className="mx-auto mb-6 max-w-2xl text-base text-slate-600 md:text-lg dark:text-slate-300">
               Master{' '}
               <span className="font-semibold text-amber-600 dark:text-amber-400">Sanskrit</span> and
-              Indian scripts through an immersive, hands-on experience. Write, practice, and perfect
-              your skills in{' '}
+              Indian scripts simultaneously, from scratch, through an immersive, hands-on
+              experience. Write, practice, and perfect your skills in{' '}
               <span className="font-semibold text-orange-600 dark:text-orange-400">
                 Devanagari, Telugu, Kannada, Malayalam
               </span>

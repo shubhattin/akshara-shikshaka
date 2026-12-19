@@ -19,7 +19,7 @@ export function routeHeadFromPageMeta({ title, description = null }: Props) {
       ...(desc ? ([{ name: 'description', content: desc }] as const) : []),
       { property: 'og:title', content: title },
       ...(desc ? ([{ property: 'og:description', content: desc }] as const) : []),
-      { property: 'og:site_name', content: 'Padavali' },
+      { property: 'og:site_name', content: 'Akshara' },
       { property: 'og:type', content: 'website' },
       { name: 'twitter:card', content: 'summary_large_image' },
       { name: 'twitter:title', content: title },
@@ -36,7 +36,7 @@ export function getMetadata({ title, description = null }: Props) {
     openGraph: {
       title,
       description: description || undefined,
-      siteName: 'Padavali',
+      siteName: 'Akshara',
       type: 'website' as const
     },
     twitter: {

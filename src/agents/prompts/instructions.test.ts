@@ -33,8 +33,22 @@ describe('system cache breakpoints', () => {
   const marked = (messages: ReturnType<typeof toSystemMessages>) =>
     messages.map((message) => message.providerOptions !== undefined);
 
+  it('omits database, languages, and site sections for the Gesture Creator', () => {
+    expect(agentInstructionSections('gesture_creator').map((section) => section.id)).toEqual([
+      'system_prompt'
+    ]);
+    expect(agentInstructionSections('general').map((section) => section.id)).toEqual([
+      'system_prompt',
+      'database_schema',
+      'languages',
+      'site'
+    ]);
+  });
+
   it('marks the last section of a free chat', () => {
-    expect(marked(toSystemMessages(agentInstructionSections('gesture_creator')))).toEqual([
+    expect(marked(toSystemMessages(agentInstructionSections('gesture_creator')))).toEqual([true]);
+    expect(marked(toSystemMessages(agentInstructionSections('general')))).toEqual([
+      false,
       false,
       false,
       true
@@ -46,6 +60,6 @@ describe('system cache breakpoints', () => {
       ...agentInstructionSections('gesture_creator'),
       { id: 'focus' as const, title: 'Focused gesture', content: '<focus/>' }
     ];
-    expect(marked(toSystemMessages(sections))).toEqual([false, false, true, true]);
+    expect(marked(toSystemMessages(sections))).toEqual([true, true]);
   });
 });

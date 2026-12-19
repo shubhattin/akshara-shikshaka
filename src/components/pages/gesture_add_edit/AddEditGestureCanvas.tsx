@@ -25,7 +25,8 @@ import {
   canvas_text_center_offset_atoms
 } from './gesture_add_edit_state';
 import { cn } from '~/lib/utils';
-import { resolveStrokeColor } from '~/tools/stroke_data/stroke_colors';
+import { resolveStrokeColor, STROKE_THEMES } from '~/tools/stroke_data/stroke_colors';
+import { useCanvasTheme } from './canvas_theme';
 
 const KonvaCanvas = forwardRef<Konva.Stage>((_, ref) => {
   // Canvas state from atoms
@@ -39,6 +40,7 @@ const KonvaCanvas = forwardRef<Konva.Stage>((_, ref) => {
   const [isDrawing, setIsDrawing] = useAtom(is_drawing_atom);
   const [currentRecording, setCurrentRecording] = useAtom(current_gesture_recording_atom);
   const setNotToClearGesturesIndex = useSetAtom(not_to_clear_gestures_index_atom);
+  const canvasTheme = useCanvasTheme();
 
   // Get selected gesture for drawing style
   const selectedGesture = gestureData.find((g) => g.index === selectedGestureIndex);
@@ -283,7 +285,7 @@ const KonvaCanvas = forwardRef<Konva.Stage>((_, ref) => {
         onTouchStart={onMouseDown}
         onTouchMove={onMouseMove}
         onTouchEnd={onMouseUp}
-        className="bg-white"
+        className={canvasTheme === 'dark' ? 'bg-slate-950' : 'bg-white'}
       >
         <Layer>
           {/* Character Text */}
@@ -294,7 +296,7 @@ const KonvaCanvas = forwardRef<Konva.Stage>((_, ref) => {
             text={text}
             fontSize={fontSize * GLYPH_FONT_SCALE}
             fontFamily={currentFontLoaded ? fontFamily : 'Arial'}
-            fill="black"
+            fill={STROKE_THEMES[canvasTheme].ink}
             visible={mainTextPathVisible}
             // offsetX={textBox.width / 2}
             // offsetY={textBox.height / 2 - textBox.height * 0.06}
@@ -317,7 +319,7 @@ const KonvaCanvas = forwardRef<Konva.Stage>((_, ref) => {
               <KonvaGestureStroke
                 key={`animated-${gesture.index}`}
                 stroke={gesture}
-                color={resolveStrokeColor(gesture.color, 'light')}
+                color={resolveStrokeColor(gesture.color, canvasTheme)}
                 reveal={gesture.reveal}
               />
             ))}
@@ -330,7 +332,7 @@ const KonvaCanvas = forwardRef<Konva.Stage>((_, ref) => {
                 width: selectedGesture.width,
                 simulate_pressure: selectedGesture.simulate_pressure
               })}
-              fill={resolveStrokeColor(selectedGesture.color, 'light')}
+              fill={resolveStrokeColor(selectedGesture.color, canvasTheme)}
               strokeEnabled={false}
               listening={false}
             />

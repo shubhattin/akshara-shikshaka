@@ -15,7 +15,7 @@ const floatingChars = [
 export default function NotFound() {
   return (
     <div className="relative flex min-h-[70vh] items-center justify-center overflow-hidden px-4 py-16">
-      <title>Page Not Found | Akshara Shikshaka</title>
+      <title>Page Not Found | Akshara</title>
 
       <div
         aria-hidden

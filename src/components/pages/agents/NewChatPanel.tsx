@@ -93,9 +93,7 @@ export function NewChatPanel({ initialFocusId }: { initialFocusId?: number }) {
         <div className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-4 py-8 md:py-14">
           <div className="flex flex-col gap-1 text-center">
             <h1 className="text-2xl font-black tracking-tight">Agents</h1>
-            <p className="text-sm text-muted-foreground">
-              Internal AI helpers for Akshara Shikshaka.
-            </p>
+            <p className="text-sm text-muted-foreground">Internal AI helpers for Akshara.</p>
           </div>
 
           <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Chat mode">

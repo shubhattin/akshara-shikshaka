@@ -13,7 +13,7 @@ export const Route = createFileRoute('/(public)/dashboard')({
   },
   head: () =>
     routeHeadFromPageMeta({
-      title: 'Dashboard | Akshara Shikshaka',
+      title: 'Dashboard | Akshara',
       description: 'Your gesture practice stats, accuracy, and recent recordings.'
     }),
   component: DashboardPage

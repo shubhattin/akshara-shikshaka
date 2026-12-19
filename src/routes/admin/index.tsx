@@ -5,7 +5,7 @@ import AdminPage from './-AdminPage';
 export const Route = createFileRoute('/admin/')({
   head: () =>
     routeHeadFromPageMeta({
-      title: 'Admin | Akshara Shikshaka',
+      title: 'Admin | Akshara',
       description: 'Manage lessons, gestures, analytics, images, and audio.'
     }),
   component: AdminPage

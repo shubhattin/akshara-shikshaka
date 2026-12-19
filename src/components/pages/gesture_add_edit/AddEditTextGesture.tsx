@@ -1,6 +1,6 @@
 'use client';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { useNavigate, useRouter } from '@tanstack/react-router';
+import { Link, useNavigate, useRouter } from '@tanstack/react-router';
 import { Button } from '~/components/ui/button';
 import { Input } from '~/components/ui/input';
 import { Label } from '~/components/ui/label';
@@ -47,7 +47,7 @@ import {
   MdSwapHoriz
 } from 'react-icons/md';
 import { toast } from 'sonner';
-import { Check } from 'lucide-react';
+import { ArrowUpRight, Check } from 'lucide-react';
 import {
   STROKE_COLOR_IDS,
   STROKE_COLOR_LABELS,
@@ -128,16 +128,17 @@ import {
   useHistoryTextField
 } from '~/hooks/useEditorHistory';
 import { EditorActionDock } from '~/components/editor/EditorActionDock';
+import { CanvasThemeToggle } from './canvas_theme';
 
 // Lazy-load the heavy Konva bundle; SSR is blocked at the render site.
 const KonvaCanvas = lazy(() => import('./AddEditGestureCanvas'));
 
 const konvaCanvasFallback = (
   <div
-    className="flex items-center justify-center rounded-lg border-2 bg-gray-50"
+    className="flex items-center justify-center rounded-lg border-2 bg-muted"
     style={{ width: CANVAS_DIMS.width, height: CANVAS_DIMS.height }}
   >
-    <div className="text-gray-500">Loading...</div>
+    <div className="text-muted-foreground">Loading...</div>
   </div>
 );
 
@@ -172,6 +173,8 @@ export type text_data_type = Omit<
   font_family: FontFamily;
   /** Lesson categories of its text_key, at most one per language */
   categories?: GestureCategoryInfo[];
+  /** Lessons that link this gesture, at most one per language */
+  lessons?: GestureLessonInfo[];
 };
 
 type Props = {
@@ -183,6 +186,7 @@ type Props = {
 };
 
 type GestureCategoryInfo = { id: number; name: string; lang_id: number };
+type GestureLessonInfo = { id: number; text: string; lang_id: number };
 
 const GESTURE_HISTORY_ATOMS = {
   text: text_atom,
@@ -485,6 +489,32 @@ function AddEditTextData({
             onCategoriesChanged={setCategories}
           />
         </div>
+        <div className="flex items-center gap-2">
+          <Label className="font-bold">Lesson</Label>
+          {text_data.lessons && text_data.lessons.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {text_data.lessons.map((lesson) => (
+                <Link
+                  key={lesson.id}
+                  to="/lessons/edit/$id"
+                  params={{ id: String(lesson.id) }}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="Open lesson in a new tab"
+                  className="inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-sm transition-colors hover:bg-accent hover:text-primary"
+                >
+                  <span className="font-semibold">{lesson.text}</span>
+                  <span className="text-xs text-muted-foreground">
+                    ({get_lang_from_id(lesson.lang_id)})
+                  </span>
+                  <ArrowUpRight className="size-3.5" />
+                </Link>
+              ))}
+            </div>
+          ) : (
+            <span className="text-sm text-muted-foreground">Not in any lesson</span>
+          )}
+        </div>
       </div>
       <div className="flex items-center gap-5">
         <Label className="font-bold">Text</Label>
@@ -593,7 +623,8 @@ function AddEditTextData({
           />
         )}
       </div>
-      <div className="flex justify-center">
+      <div className="flex flex-col items-center gap-2">
+        <CanvasThemeToggle />
         <div
           className={cn(
             'rounded-lg border-2 transition-colors',
@@ -1408,39 +1439,51 @@ const SaveEditMode = ({
 };
 
 const PracticeSection = ({ text_data }: { text_data: text_data_type }) => {
-  const [displayPractice, setDisplayPractice] = useState(false);
+  const [open, setOpen] = useState(false);
   const gestures = useAtomValue(gesture_data_atom);
 
   return (
-    <div className="mt-8 space-y-4">
-      <div className="flex items-center justify-center">
-        <Button
-          className={cn(
-            'font-semibold',
-            displayPractice
-              ? 'text-yellow-600 hover:text-yellow-700 dark:text-yellow-400 dark:hover:text-yellow-300'
-              : 'text-sky-600 hover:text-sky-700 dark:text-sky-300 dark:hover:text-sky-400'
+    <div className="mt-8 flex items-center justify-center">
+      <Button
+        className="font-semibold text-sky-600 hover:text-sky-700 dark:text-sky-300 dark:hover:text-sky-400"
+        variant="outline"
+        onClick={() => setOpen(true)}
+      >
+        Try Gesture Practice
+      </Button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Gesture Practice</DialogTitle>
+            <DialogDescription>
+              Try the current strokes (unsaved changes included) as a learner would. Nothing is
+              recorded.
+            </DialogDescription>
+          </DialogHeader>
+          {open && (
+            <JotaiProvider key={`practice_dialog_edit_page-${text_data.id}`}>
+              <Suspense
+                fallback={
+                  <div className="flex h-[400px] items-center justify-center text-sm text-muted-foreground">
+                    Loading…
+                  </div>
+                }
+              >
+                <PracticeComponent
+                  sandbox
+                  text_data={{
+                    id: text_data.id!,
+                    uuid: text_data.uuid!,
+                    text: text_data.text,
+                    gestures: gestures,
+                    script_id: text_data.script_id
+                  }}
+                />
+              </Suspense>
+            </JotaiProvider>
           )}
-          variant={displayPractice ? 'ghost' : 'outline'}
-          onClick={() => setDisplayPractice(!displayPractice)}
-        >
-          {displayPractice ? 'Hide Gesture Practice' : 'Try Gesture Practice'}
-        </Button>
-      </div>
-      {displayPractice && (
-        <JotaiProvider key={`practice_section_edit_page-${text_data.id}`}>
-          <PracticeComponent
-            sandbox
-            text_data={{
-              id: text_data.id!,
-              uuid: text_data.uuid!,
-              text: text_data.text,
-              gestures: gestures,
-              script_id: text_data.script_id
-            }}
-          />
-        </JotaiProvider>
-      )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };

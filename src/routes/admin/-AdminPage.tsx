@@ -87,7 +87,7 @@ export default function AdminPage() {
             Admin
           </h1>
           <p className="max-w-2xl text-sm text-slate-600 dark:text-slate-300">
-            Manage lessons, gestures, analytics, and media for Akshara Shikshaka.
+            Manage lessons, gestures, analytics, and media for Akshara.
           </p>
         </div>
 

@@ -21,14 +21,6 @@
         "@fontsource-variable/noto-sans-oriya": "^5.3.0",
         "@fontsource-variable/noto-sans-tamil": "^5.3.0",
         "@fontsource-variable/noto-sans-telugu": "^5.3.0",
-        "@fontsource-variable/noto-serif-bengali": "^5.3.0",
-        "@fontsource-variable/noto-serif-devanagari": "^5.3.0",
-        "@fontsource-variable/noto-serif-gujarati": "^5.3.0",
-        "@fontsource-variable/noto-serif-kannada": "^5.3.0",
-        "@fontsource-variable/noto-serif-malayalam": "^5.3.0",
-        "@fontsource-variable/noto-serif-oriya": "^5.3.0",
-        "@fontsource-variable/noto-serif-tamil": "^5.3.0",
-        "@fontsource-variable/noto-serif-telugu": "^5.3.0",
         "@fontsource/roboto": "^5.3.0",
         "@napi-rs/canvas": "^1.0.13",
         "@neondatabase/serverless": "^1.1.0",
@@ -384,22 +376,6 @@
     "@fontsource-variable/noto-sans-tamil": ["@fontsource-variable/noto-sans-tamil@5.3.0", "", {}, "sha512-zyyajkRVJb7Uy6T2+ws2hR+0U7FnJqMfzakls3WgWNZ4ia0EFHLyFAHLZdUV5yiFzHufc701KOxktrwrI3J7FQ=="],
 
     "@fontsource-variable/noto-sans-telugu": ["@fontsource-variable/noto-sans-telugu@5.3.0", "", {}, "sha512-dxmjmdqbAeRYppM94/3zJLQm1sT88n6N56JKMMpxlEobrbv7SmIjnAzMF0LOge5+iVcInqmdQLuJQwiWT1YBcg=="],
-
-    "@fontsource-variable/noto-serif-bengali": ["@fontsource-variable/noto-serif-bengali@5.3.0", "", {}, "sha512-YD4G49G5tXgNLbiKB/kQ6d3UJG9J64X5xFI2GozQUNBTqTo5r7NyIxoN7lU/GeKIU2j55lQefnvLvT3Pw7Yqfg=="],
-
-    "@fontsource-variable/noto-serif-devanagari": ["@fontsource-variable/noto-serif-devanagari@5.3.0", "", {}, "sha512-84YrMomsQD13XgFj2fzFUthEI7v1gfzY7zABt61TF7lmkVg+w6ej8LznaDhS3P+ZisBHNhzE3xuvkGhFhWh53w=="],
-
-    "@fontsource-variable/noto-serif-gujarati": ["@fontsource-variable/noto-serif-gujarati@5.3.0", "", {}, "sha512-iNeP8M9I1Ygk3luK8sC6eS7vTLdE5qKuen/kQBCE4bv7PCR6kOg4Be750ZSp7Tk6gCRHpj+HfiUNPUJWSvYOmQ=="],
-
-    "@fontsource-variable/noto-serif-kannada": ["@fontsource-variable/noto-serif-kannada@5.3.0", "", {}, "sha512-9VMDPkDcbS49t7fy1aFa0ft/eYIz+gGUYWXv/q9d5u+70CN7iBoze1EKrq3A4bs403XeeqJus9gX9JZutQPtNQ=="],
-
-    "@fontsource-variable/noto-serif-malayalam": ["@fontsource-variable/noto-serif-malayalam@5.3.0", "", {}, "sha512-EKfxZzHZqn0XeHEdi9KSxKU3xSnfn8dWSZAGcWXaaVci8i22XN1b6lShVJEhJD9J0VuuXQkHMUgdgI6a4Jg84w=="],
-
-    "@fontsource-variable/noto-serif-oriya": ["@fontsource-variable/noto-serif-oriya@5.3.0", "", {}, "sha512-pMDnUiq1Hg/LVTwNQ4wR6rtAIn3IPAvRva178+y1JD0Z5V2yKfHHuP3UFXsmtqJOdlC1h5+H4tdAs6jzu+Fq/g=="],
-
-    "@fontsource-variable/noto-serif-tamil": ["@fontsource-variable/noto-serif-tamil@5.3.0", "", {}, "sha512-zo7vizxKzSX8TB1ln2Oql1j2W2S+3W33G24fgYIyOB5vNkl30F0GrX5b/KHCAMjC5+wOq1i1vC7OjtN3uOOR7A=="],
-
-    "@fontsource-variable/noto-serif-telugu": ["@fontsource-variable/noto-serif-telugu@5.3.0", "", {}, "sha512-01G9m9a8xIShMpHVgwYC5/L24msIpNmuOTqSJrYQzS1FfnfvOoz6BrJ533dXno8r90A+EEKdJP9zWeEiPSXuwQ=="],
 
     "@fontsource/roboto": ["@fontsource/roboto@5.3.0", "", {}, "sha512-BapRJOWYP+LZ21zp+wBQjfpPYKRoxc4LspJ/RLuI+HSMBD5u/X4O+ESDrSvEqDSy0rAl7GwBJ+09mdc16cVQ1Q=="],
 

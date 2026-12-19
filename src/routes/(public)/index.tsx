@@ -6,12 +6,12 @@ export const Route = createFileRoute('/(public)/')({
   head: () => ({
     meta: [
       {
-        title: 'Akshara - Master Sanskrit in Multiple Indian Scripts'
+        title: 'Akshara - Learn Sanskrit in any Script, from Scratch'
       },
       {
         name: 'description',
         content:
-          'Learn to write and read Sanskrit across multiple Indian scripts including Devanagari, Telugu, Kannada, Malayalam, and more. Interactive lessons with authentic pronunciations and guided hand gestures.'
+          'Master Sanskrit and Indian scripts simultaneously, from scratch, through an immersive, hands-on experience. Write, practice, and perfect your skills in Devanagari, Telugu, Kannada, Malayalam, and more—with guided gestures, authentic pronunciations, and real-time feedback.'
       },
       {
         name: 'keywords',

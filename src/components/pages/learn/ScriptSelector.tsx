@@ -10,7 +10,7 @@ import {
   SelectValue
 } from '~/components/ui/select';
 import { getScriptFontClass } from '~/components/fonts';
-import { FONT_SCRIPTS } from '~/state/font_list';
+import { DISPLAYED_SCRIPTS, FONT_SCRIPTS } from '~/state/font_list';
 import { script_list_obj, type script_list_type } from '~/state/lang_list';
 import { cn } from '~/lib/utils';
 
@@ -43,7 +43,8 @@ const ScriptAvatar = ({ script, className }: { script: FontScript; className?: s
 // SAFETY: enum lookup validated - every FONT_SCRIPTS entry is a key of script_list_obj.
 const scriptIdOf = (script: FontScript) => script_list_obj[script as script_list_type];
 
-const SCRIPT_ITEMS = FONT_SCRIPTS.map((script) => ({
+// only the scripts that are ready for learners
+const SCRIPT_ITEMS = DISPLAYED_SCRIPTS.map((script) => ({
   label: script,
   value: String(scriptIdOf(script))
 }));
@@ -71,7 +72,8 @@ export const ScriptSelector = ({
   align = 'start',
   className
 }: Props) => {
-  const current = FONT_SCRIPTS.find((script) => scriptIdOf(script) === value) ?? FONT_SCRIPTS[0];
+  const current =
+    DISPLAYED_SCRIPTS.find((script) => scriptIdOf(script) === value) ?? DISPLAYED_SCRIPTS[0];
   return (
     <Select
       items={SCRIPT_ITEMS}
@@ -96,7 +98,7 @@ export const ScriptSelector = ({
         <SelectValue />
       </SelectTrigger>
       <SelectContent alignItemWithTrigger={false} align={align} className="max-h-96 w-56">
-        {FONT_SCRIPTS.map((script) => (
+        {DISPLAYED_SCRIPTS.map((script) => (
           <SelectItem
             key={script}
             value={String(scriptIdOf(script))}

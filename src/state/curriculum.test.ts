@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { groupLessonsByRow, SANSKRIT_CURRICULUM } from './curriculum';
+import { curriculumLetters, layoutLessons, SANSKRIT_CURRICULUM } from './curriculum';
 import { lang_list_obj } from './lang_list';
 
 const SANSKRIT = lang_list_obj.Sanskrit;
 const chapter = (name: string) => SANSKRIT_CURRICULUM.find((c) => c.name === name)!;
+const series = () => chapter('Expansions').sections.flatMap((s) => s.rows);
+const words = (letters: string) => letters.split(' ');
 
 describe('SANSKRIT_CURRICULUM', () => {
   it('has the four chapters in order', () => {
@@ -16,38 +18,63 @@ describe('SANSKRIT_CURRICULUM', () => {
   });
 
   it('teaches 16 svaras, 40 vyanjanas and 10 numbers', () => {
-    expect(chapter('Svara').rows.flat()).toHaveLength(16);
-    expect(chapter('Vyanjana').rows.flat()).toHaveLength(40);
-    expect(chapter('Sankhya').rows.flat()).toHaveLength(10);
+    expect(curriculumLetters(chapter('Svara'))).toHaveLength(16);
+    expect(curriculumLetters(chapter('Vyanjana'))).toHaveLength(40);
+    expect(curriculumLetters(chapter('Sankhya'))).toHaveLength(10);
   });
 
-  it('expands every consonant and conjunct but not the special symbols', () => {
-    const rows = chapter('Expansions').rows;
+  it('keeps the vyanjana sections apart: vargas, antaḥstha, ūṣma, conjuncts, symbols', () => {
+    expect(
+      chapter('Vyanjana').sections.map((s) => s.rows.flatMap((r) => r.letters).length)
+    ).toEqual([25, 4, 4, 4, 3]);
+  });
+
+  it('expands every consonant and conjunct but not the symbols', () => {
+    const rows = series();
     expect(rows).toHaveLength(37);
-    expect(rows[0]).toEqual('का कि की कु कू कृ कॄ कॢ कॣ के कै को कौ कं कः'.split(' '));
-    expect(rows[1]).toEqual('खा खि खी खु खू खृ खे खै खो खौ खं खः'.split(' '));
-    expect(rows.at(-1)).toEqual('श्रा श्रि श्री श्रु श्रू श्रृ श्रे श्रै श्रो श्रौ श्रं श्रः'.split(' '));
-    expect(rows.flat()).toHaveLength(15 + 36 * 12);
+    expect(rows[0]).toMatchObject({
+      base: 'क',
+      title: 'Ka-varga',
+      letters: words('का कि की कु कू कृ के कै को कौ कं कः')
+    });
+    expect(rows[1]!.letters).toEqual(words('खा खि खी खु खू खृ खे खै खो खौ खं खः'));
+    expect(rows.at(-1)!.letters).toEqual(words('श्रा श्रि श्री श्रु श्रू श्रृ श्रे श्रै श्रो श्रौ श्रं श्रः'));
+    expect(curriculumLetters(chapter('Expansions'))).toHaveLength(37 * 12);
   });
 
   it('has no lesson twice', () => {
-    const all = SANSKRIT_CURRICULUM.flatMap((c) => c.rows.flat());
+    const all = SANSKRIT_CURRICULUM.flatMap(curriculumLetters);
     expect(new Set(all).size).toBe(all.length);
   });
 });
 
-describe('groupLessonsByRow', () => {
-  it('splits a chapter into its rows, keeping unknown lessons in place', () => {
-    const texts = ['क', 'ख', 'च', 'छ', 'X', 'Y', 'ळ', 'ॐ'];
-    expect(groupLessonsByRow(texts, (t) => t, SANSKRIT)).toEqual([
-      ['क', 'ख'],
-      ['च', 'छ'],
-      ['X', 'Y'],
-      ['ळ', 'ॐ']
+describe('layoutLessons', () => {
+  const text = (t: string) => t;
+
+  it('splits a chapter into its sections and rows, keeping unknown lessons in place', () => {
+    const { layout, sections } = layoutLessons(words('क ख च छ य र X Y ळ ॐ'), text, SANSKRIT);
+    expect(layout).toBe('grid');
+    expect(sections.map((s) => s.rows.map((r) => r.lessons))).toEqual([
+      [words('क ख'), words('च छ')],
+      [words('य र')],
+      [words('X Y')],
+      [words('ळ ॐ')]
+    ]);
+    expect(sections[0]!.rows[0]).toMatchObject({ title: 'Ka-varga', hint: 'velar' });
+    expect(sections[1]).toMatchObject({ title: 'Antaḥstha', tone: 'rose' });
+  });
+
+  it('lays Expansions out as series', () => {
+    const { layout, sections } = layoutLessons(words('का कि खा'), text, SANSKRIT);
+    expect(layout).toBe('series');
+    expect(sections[0]!.rows.map((r) => [r.base, r.lessons])).toEqual([
+      ['क', words('का कि')],
+      ['ख', words('खा')]
     ]);
   });
 
   it('keeps a language without a curriculum in one row', () => {
-    expect(groupLessonsByRow(['a', 'b'], (t) => t, lang_list_obj.Hindi)).toEqual([['a', 'b']]);
+    const { sections } = layoutLessons(['a', 'b'], text, lang_list_obj.Hindi);
+    expect(sections.map((s) => s.rows.map((r) => r.lessons))).toEqual([[['a', 'b']]]);
   });
 });

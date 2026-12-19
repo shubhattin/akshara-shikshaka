@@ -15,7 +15,7 @@ import { useTRPC } from '~/api/client';
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { Popover, PopoverContent, PopoverTrigger } from '~/components/ui/popover';
 import { Button } from '~/components/ui/button';
-import { ChevronLeft, ChevronRight, ChevronsUpDown, LayoutGrid } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ChevronsUpDown } from 'lucide-react';
 import { ScriptSelector } from '~/components/pages/learn/ScriptSelector';
 import { getScriptFontClass } from '~/components/fonts';
 import {
@@ -41,17 +41,10 @@ import {
   CarouselPrevious
 } from '~/components/ui/carousel';
 import { HiSpeakerWave } from 'react-icons/hi2';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger
-} from '~/components/ui/dialog';
 import { motion } from 'framer-motion';
 import { TiTick } from 'react-icons/ti';
-import { groupLessonsByRow } from '~/state/curriculum';
+import { layoutLessons } from '~/state/curriculum';
+import { AksharaIndexDialog } from '~/components/pages/learn/AksharaIndexDialog';
 
 type Props = {
   init_lang_id: number;
@@ -197,15 +190,11 @@ const LessonsList = (props: Props & { scriptSelect: React.ReactNode }) => {
   const lessons =
     lessonsData && sameLessonIds(lessonsTransliterated, lessonsData) ? lessonsTransliterated : null;
 
-  // rows of the akshara index (e.g. one varga per row), from the texts before transliteration
-  const lessonRows = useMemo(() => {
+  // layout of the akshara index (sections, e.g. one varga a line), from the texts before transliteration
+  const lessonLayout = useMemo(() => {
     if (!lessons || !lessonsData) return null;
     const baseText = new Map(lessonsData.map((lesson) => [lesson.id, lesson.text]));
-    return groupLessonsByRow(
-      lessons,
-      (lesson) => baseText.get(lesson.id) ?? '',
-      selectedLanguageId
-    );
+    return layoutLessons(lessons, (lesson) => baseText.get(lesson.id) ?? '', selectedLanguageId);
   }, [lessons, lessonsData, selectedLanguageId]);
 
   useEffect(() => {
@@ -348,8 +337,10 @@ const LessonsList = (props: Props & { scriptSelect: React.ReactNode }) => {
       open={indexOpen}
       onOpenChange={setIndexOpen}
       lessons={lessons}
-      rows={lessonRows}
+      layout={lessonLayout}
       chapterName={categoryIndex >= 0 ? activeCategoryName : null}
+      langName={get_lang_from_id(selectedLanguageId)}
+      scriptName={selectedScriptName}
       selectedLessonId={selectedLessonId}
       scriptFontClass={scriptFontClass}
       onSelect={(lesson_id) => {
@@ -582,96 +573,6 @@ const LessonStepBar = ({
     </Button>
   </div>
 );
-
-/** Every akshara of the category at once, a row per group (e.g. varga), to jump straight to one */
-const AksharaIndexDialog = ({
-  open,
-  onOpenChange,
-  lessons,
-  rows,
-  chapterName,
-  selectedLessonId,
-  scriptFontClass,
-  onSelect
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  lessons: text_lesson_type[] | null;
-  rows: text_lesson_type[][] | null;
-  chapterName: string | null;
-  selectedLessonId: number | null;
-  scriptFontClass: string;
-  onSelect: (lesson_id: number) => void;
-}) => {
-  const currentIndex = lessons?.findIndex((l) => l.id === selectedLessonId) ?? -1;
-  const position = new Map(lessons?.map((lesson, index) => [lesson.id, index + 1]));
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogTrigger
-        render={
-          <Button
-            variant="outline"
-            className="h-10 gap-2 rounded-full border-border/70 bg-background/90 px-3.5 font-semibold shadow-2xs hover:border-indigo-400/60"
-            disabled={!lessons || lessons.length === 0}
-            aria-label="Show all aksharas"
-          />
-        }
-      >
-        <LayoutGrid className="size-4 text-muted-foreground" />
-        {lessons && currentIndex >= 0 ? (
-          <span className="text-sm text-foreground tabular-nums">
-            {currentIndex + 1}
-            <span className="text-muted-foreground">/{lessons.length}</span>
-          </span>
-        ) : null}
-      </DialogTrigger>
-      <DialogContent className="flex max-h-[85vh] flex-col gap-3 p-4 sm:max-w-176 sm:p-5">
-        <DialogHeader className="gap-0.5 pr-8">
-          <DialogTitle className="text-base">{chapterName ?? 'All aksharas'}</DialogTitle>
-          <DialogDescription className="text-xs">
-            {lessons?.length ?? 0} aksharas · pick one to jump straight to it
-          </DialogDescription>
-        </DialogHeader>
-        <div className="-mx-1 min-h-0 space-y-3 overflow-y-auto px-1 py-1">
-          {(rows ?? (lessons ? [lessons] : [])).map((row) => (
-            <div key={row[0]?.id} className="flex flex-wrap gap-1.5">
-              {row.map((lesson) => {
-                const selected = lesson.id === selectedLessonId;
-                return (
-                  <button
-                    key={lesson.id}
-                    type="button"
-                    autoFocus={selected}
-                    aria-current={selected ? 'true' : undefined}
-                    onClick={() => onSelect(lesson.id)}
-                    className={cn(
-                      'relative flex size-12 shrink-0 items-center justify-center rounded-lg border text-xl font-semibold transition-all outline-none',
-                      scriptFontClass,
-                      'hover:-translate-y-0.5 hover:border-indigo-500/60 hover:bg-accent hover:shadow-sm',
-                      'focus-visible:ring-2 focus-visible:ring-indigo-500',
-                      selected &&
-                        'border-transparent bg-linear-to-br from-blue-600 to-indigo-600 text-white shadow-md hover:from-blue-700 hover:to-indigo-700'
-                    )}
-                  >
-                    <span
-                      className={cn(
-                        'absolute top-0.5 left-1 font-sans text-[9px] leading-none font-medium tabular-nums',
-                        selected ? 'text-white/80' : 'text-muted-foreground'
-                      )}
-                    >
-                      {position.get(lesson.id)}
-                    </span>
-                    {lesson.text}
-                  </button>
-                );
-              })}
-            </div>
-          ))}
-        </div>
-      </DialogContent>
-    </Dialog>
-  );
-};
 
 /** Renders a lesson word's illustration and collapses if the CDN image fails. Keyed by imageKey at call site. */
 const WordIllustration = ({ src, alt }: { src: string; alt: string }) => {

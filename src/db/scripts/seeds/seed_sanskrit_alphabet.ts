@@ -49,7 +49,7 @@ import { dbMode, make_dir, take_input } from '~/tools/kry.server';
 import { lang_list_obj, script_list_obj, type script_list_type } from '~/state/lang_list';
 import { FONT_SCRIPTS } from '~/state/font_families';
 import { newGlyphForScript } from '~/state/font_scripts';
-import { SANSKRIT_CURRICULUM } from '~/state/curriculum';
+import { curriculumLetters, SANSKRIT_CURRICULUM } from '~/state/curriculum';
 
 const apply = process.argv.includes('--apply');
 const clearCache = process.argv.includes('--clear-cache');
@@ -61,9 +61,9 @@ const BASE_SCRIPT = 'Devanagari' satisfies script_list_type;
  * The curriculum in Devanagari, in order. Keys are not stored here: like the app, the key of a
  * text is its `Normal` transliteration.
  */
-const ALPHABET = SANSKRIT_CURRICULUM.map(({ name, rows }) => ({
-  category: name,
-  letters: rows.flat()
+const ALPHABET = SANSKRIT_CURRICULUM.map((category) => ({
+  category: category.name,
+  letters: curriculumLetters(category)
 }));
 
 /** The scripts offered in the app (each has fonts and a Gesture Creator style guide). */

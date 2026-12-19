@@ -25,8 +25,7 @@ import type { lesson_categories } from '~/db/schema';
 import type { InferSelectModel } from 'drizzle-orm';
 import { useHydrateAtoms } from 'jotai/react/utils';
 import { atom, useAtom } from 'jotai';
-import { ChevronsUpDown, TypeIcon } from 'lucide-react';
-import { FontToolsDialog } from '~/components/pages/gesture_fonts/FontToolsDialog';
+import { ChevronsUpDown, SplineIcon, TypeIcon, type LucideIcon } from 'lucide-react';
 import {
   Command,
   CommandEmpty,
@@ -40,7 +39,7 @@ import { TiEdit } from 'react-icons/ti';
 import { atomWithStorage } from 'jotai/utils';
 import { cn } from '~/lib/utils';
 import { buttonVariants } from '~/components/ui/button';
-import { GestureCard, GestureCardSkeleton } from './-GestureCard';
+import { GestureCard, GestureCardSkeleton, type CardLayers } from './-GestureCard';
 
 type CategoryModel = Pick<InferSelectModel<typeof lesson_categories>, 'id' | 'name' | 'order'>;
 
@@ -79,7 +78,6 @@ function ListGestures({
   const trpc = useTRPC();
   const [scriptId, setScriptId] = useAtom(script_id_atom);
   const [langId, setLangId] = useAtom(lang_id_atom);
-  const [fontsOpen, setFontsOpen] = useState(false);
   const [open, setOpen] = useState(false);
   const [selectedCategoryID, setSelectedCategoryID] = useAtom(selected_category_id_atom);
   useCategorySearchParam({
@@ -139,11 +137,6 @@ function ListGestures({
       { enabled: selectedCategoryID !== null }
     )
   );
-
-  const categoryName =
-    selectedCategoryID === 0
-      ? 'Uncategorized'
-      : (categories.find((c) => c.id === selectedCategoryID)?.name ?? 'Category');
 
   return (
     <div className="flex flex-col gap-6">
@@ -250,17 +243,6 @@ function ListGestures({
         </div>
       </div>
 
-      {selectedCategoryID !== null && fontsOpen ? (
-        <FontToolsDialog
-          open
-          onOpenChange={setFontsOpen}
-          categoryId={selectedCategoryID}
-          categoryName={categoryName}
-          scriptId={scriptId}
-          langId={langId}
-        />
-      ) : null}
-
       {selectedCategoryID === null ? (
         <div className="mx-auto w-full max-w-5xl text-center font-semibold text-muted-foreground">
           Please select a category to view gestures.
@@ -274,19 +256,7 @@ function ListGestures({
               ))}
             </div>
           ) : category_gestures_q.data ? (
-            <DisplayGesturesSection
-              data={category_gestures_q.data}
-              actions={
-                <Button
-                  variant="outline"
-                  onClick={() => setFontsOpen(true)}
-                  title="Inspect and change the glyph fonts of this category"
-                >
-                  <TypeIcon data-icon="inline-start" />
-                  Fonts
-                </Button>
-              }
-            />
+            <DisplayGesturesSection data={category_gestures_q.data} />
           ) : null}
         </div>
       )}
@@ -322,14 +292,27 @@ const STROKE_FILTERS: { value: StrokeFilter; label: string }[] = [
 
 const GESTURE_GRID_CLASS = 'grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-3';
 
-function DisplayGesturesSection({
-  data,
-  actions
-}: {
-  data: { type: string; gestures: GestureItem[] };
-  actions: React.ReactNode;
-}) {
+/** What the cards draw at first: the recorded strokes only. */
+const DEFAULT_CARD_LAYERS: CardLayers = { glyph: false, strokes: true };
+
+const CARD_LAYERS = [
+  {
+    key: 'glyph',
+    label: 'Glyph',
+    icon: TypeIcon,
+    hint: 'Draw each gesture’s glyph, as the editor shows it'
+  },
+  { key: 'strokes', label: 'Strokes', icon: SplineIcon, hint: 'Draw the recorded strokes' }
+] as const satisfies readonly {
+  key: keyof CardLayers;
+  label: string;
+  icon: LucideIcon;
+  hint: string;
+}[];
+
+function DisplayGesturesSection({ data }: { data: { type: string; gestures: GestureItem[] } }) {
   const [filter, setFilter] = useState<StrokeFilter>('all');
+  const [layers, setLayers] = useState<CardLayers>(DEFAULT_CARD_LAYERS);
   const total = data.gestures.length;
   const recorded = data.gestures.filter((g) => g.stroke_count > 0).length;
   const matches = (g: GestureItem) =>
@@ -380,7 +363,22 @@ function DisplayGesturesSection({
             </Button>
           ))}
         </div>
-        {actions}
+        <div className="flex items-center rounded-lg border bg-background p-0.5" role="group">
+          {CARD_LAYERS.map(({ key, label, icon: Icon, hint }) => (
+            <Button
+              key={key}
+              size="sm"
+              variant={layers[key] ? 'secondary' : 'ghost'}
+              aria-pressed={layers[key]}
+              title={hint}
+              onClick={() => setLayers({ ...layers, [key]: !layers[key] })}
+              className={cn('h-7', !layers[key] && 'text-muted-foreground')}
+            >
+              <Icon data-icon="inline-start" />
+              {label}
+            </Button>
+          ))}
+        </div>
       </div>
 
       {sections.map((sec) => {
@@ -403,7 +401,7 @@ function DisplayGesturesSection({
             {items.length > 0 ? (
               <div className={GESTURE_GRID_CLASS}>
                 {items.map((g) => (
-                  <GestureCard key={g.id} item={g} />
+                  <GestureCard key={g.id} item={g} layers={layers} />
                 ))}
               </div>
             ) : (

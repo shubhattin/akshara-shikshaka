@@ -104,7 +104,8 @@ import {
 } from './gesture_add_edit_state';
 import { Checkbox } from '~/components/ui/checkbox';
 import { transliterate } from 'lipilekhika';
-import { FONT_LIST, LANGUAGES_ADDED, type FontFamily } from '~/state/font_list';
+import { LANGUAGES_ADDED, loadGestureFont, type FontFamily } from '~/state/font_list';
+import { fontForScript, fontLabel } from '~/state/font_scripts';
 import {
   get_lang_from_id,
   get_script_from_id,
@@ -117,11 +118,7 @@ import type { InferSelectModel } from 'drizzle-orm';
 import type { text_gestures } from '~/db/schema';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Cookie from 'js-cookie';
-import {
-  FONT_FAMILY_COOKIE_KEY,
-  get_lesson_lang_id_from_cookie,
-  LESSON_LANG_ID_COOKIE_KEY
-} from '~/state/cookie';
+import { get_lesson_lang_id_from_cookie, LESSON_LANG_ID_COOKIE_KEY } from '~/state/cookie';
 import { Provider as JotaiProvider } from 'jotai';
 import { buttonVariants } from '~/components/ui/button';
 import {
@@ -207,7 +204,8 @@ export default function AddEditTextDataWrapper(props: Props) {
     [is_playing_atom, false],
     [is_drawing_atom, false],
     [current_gesture_recording_atom, EMPTY_RECORDING],
-    [font_family_atom, props.text_data.font_family],
+    // the script's font: a gesture saved in another font moves to it on its next save
+    [font_family_atom, fontForScript(props.text_data.script_id) ?? props.text_data.font_family],
     [font_loaded_atom, new Map<FontFamily, boolean>()],
     [font_size_atom, props.text_data.font_size],
     [canvas_text_center_offset_atoms, props.text_data.text_center_offset],
@@ -413,20 +411,12 @@ function AddEditTextData({
   const selectedGesture = gestureData.find((g) => g.index === selectedGestureIndex);
 
   const script = useAtomValue(script_atom);
-  const [fontFamily, setFontFamily] = useAtom(font_family_atom);
-
-  const currentScriptFontList = FONT_LIST[script]!;
+  const fontFamily = useAtomValue(font_family_atom);
 
   useEffect(() => {
     if (fontLoaded.get(fontFamily)) return;
-    const font_info = FONT_LIST[script]!.find((f) => f.font_family === fontFamily);
-    if (!font_info) return;
-    const font = new FontFace(fontFamily, `url(${font_info.url})`);
-
-    font
-      .load()
-      .then((loadedFont) => {
-        document.fonts.add(loadedFont);
+    loadGestureFont(fontFamily)
+      .then(() => {
         setFontLoaded((prev) => {
           const newMap = new Map(prev);
           newMap.set(fontFamily, true);
@@ -436,7 +426,7 @@ function AddEditTextData({
       .catch((err) => {
         console.error('Font loading failed:', err);
       });
-  }, [fontFamily, script, fontLoaded, setFontLoaded]);
+  }, [fontFamily, fontLoaded, setFontLoaded]);
 
   // repaint canvas on change of notToClearGesturesIndex
   useEffect(() => {
@@ -471,35 +461,8 @@ function AddEditTextData({
           <span className="text-sm">{script}</span>
         </div>
         <div className="flex items-center gap-2">
-          <Label className="font-bold">Font Family</Label>
-          <Select
-            items={[
-              { label: 'Font Family', value: null },
-              ...currentScriptFontList.map((f) => ({
-                label: f.font_family.split('_').join(' '),
-                value: f.font_family
-              }))
-            ]}
-            value={fontFamily}
-            onValueChange={(v) => {
-              if (!v) return;
-              // SAFETY: enum lookup validated - key is from controlled enum list.
-              setFontFamily(v as FontFamily);
-              // SAFETY: enum lookup validated - key is from controlled enum list.
-              Cookie.set(FONT_FAMILY_COOKIE_KEY, v as FontFamily, { expires: 30 });
-            }}
-          >
-            <SelectTrigger className="w-40 text-xs">
-              <SelectValue placeholder="Font Family" />
-            </SelectTrigger>
-            <SelectContent>
-              {currentScriptFontList.map((font) => (
-                <SelectItem key={font.font_family} value={font.font_family}>
-                  {font.font_family.split('_').join(' ')}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <Label className="font-bold">Font</Label>
+          <span className="text-sm">{fontLabel(fontFamily)}</span>
         </div>
         <div className="flex items-center gap-2">
           <Label className="font-bold">Category</Label>

@@ -41,7 +41,8 @@ import {
 } from '../../schema';
 import { dbMode, make_dir, take_input } from '~/tools/kry.server';
 import { lang_list_obj, script_list_obj, type script_list_type } from '~/state/lang_list';
-import { DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE, FONT_SCRIPTS } from '~/state/font_families';
+import { FONT_SCRIPTS } from '~/state/font_families';
+import { newGlyphForScript } from '~/state/font_scripts';
 
 const apply = process.argv.includes('--apply');
 const clearCache = process.argv.includes('--clear-cache');
@@ -385,8 +386,7 @@ const seedGestures = async (
         text_key: item.key,
         script_id,
         gestures: [],
-        font_family: DEFAULT_FONT_FAMILY,
-        font_size: DEFAULT_FONT_SIZE,
+        ...newGlyphForScript(script_id)!,
         text_center_offset: [0, 0]
       });
       added.push(text);

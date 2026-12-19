@@ -1,23 +1,11 @@
-import { FONT_LIST } from '~/state/font_list';
+import { loadGestureFont } from '~/state/font_list';
+import { parseFontFamily } from '~/state/font_scripts';
 import type { CanvasEnv } from './canvas_env';
-
-const fontLoads = new Map<string, Promise<void>>();
 
 /** Load a gesture font as a FontFace under its family key, like the editor does. */
 function loadGlyphFont(family: string): Promise<void> {
-  let load = fontLoads.get(family);
-  if (!load) {
-    const entry = Object.values(FONT_LIST)
-      .flat()
-      .find((font) => font?.font_family === family);
-    if (!entry) return Promise.reject(new Error(`Unknown font family ${family}`));
-    load = new FontFace(family, `url(${entry.url})`).load().then((face) => {
-      document.fonts.add(face);
-    });
-    load.catch(() => fontLoads.delete(family));
-    fontLoads.set(family, load);
-  }
-  return load;
+  const font = parseFontFamily(family);
+  return font ? loadGestureFont(font) : Promise.reject(new Error(`Unknown font family ${family}`));
 }
 
 export const browserCanvasEnv: CanvasEnv = {

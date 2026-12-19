@@ -529,9 +529,20 @@ export function renderCloseups(
   return el.toDataURL('image/png');
 }
 
-/** The glyph alone in light grey on a transparent canvas, to sit under stroke previews. */
-export function renderGlyphBackground(env: CanvasEnv, mask: GlyphMask): string {
+/** Glyph colours: a light grey guide under strokes, or dark ink as the editor draws it. */
+export const GLYPH_TONES = {
+  guide: [215, 215, 215, 255],
+  ink: [24, 24, 27, 255]
+} as const satisfies Record<string, readonly [number, number, number, number]>;
+export type GlyphTone = keyof typeof GLYPH_TONES;
+
+/** The glyph alone on a transparent canvas, to sit under stroke previews. */
+export function renderGlyphBackground(
+  env: CanvasEnv,
+  mask: GlyphMask,
+  tone: GlyphTone = 'guide'
+): string {
   const el = env.createCanvas(SIZE, SIZE);
-  context2d(el).drawImage(glyphLayer(env, mask, [215, 215, 215, 255]), 0, 0, SIZE, SIZE);
+  context2d(el).drawImage(glyphLayer(env, mask, [...GLYPH_TONES[tone]]), 0, 0, SIZE, SIZE);
   return el.toDataURL('image/png');
 }

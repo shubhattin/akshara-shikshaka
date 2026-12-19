@@ -294,7 +294,7 @@ export function walkPath(graph: SkeletonGraph, rawSteps: readonly string[]): Wal
 }
 
 /**
- * A straight stroke whose glyph end is cut at an angle (serif fonts) gets a centreline that
+ * A straight stroke whose glyph end is cut at an angle (some fonts) gets a centreline that
  * bends towards the cut's sharp corner over its last stroke-width: a headline comes out tilted
  * up at one end and down at the other. When the stroke runs straight for two to three
  * stroke-widths before its end and the end bends off that line by a little, a kink sharper than

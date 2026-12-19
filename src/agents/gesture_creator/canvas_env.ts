@@ -6,7 +6,7 @@
 export type CanvasEnv = {
   createCanvas(width: number, height: number): HTMLCanvasElement;
   createPath(svgPath: string): Path2D;
-  /** Make a gesture font drawable under its family key (e.g. `Nirmala_UI`). */
+  /** Make a gesture font drawable under its family key (e.g. `Noto_Sans_Devanagari`). */
   loadGlyphFont(family: string): Promise<void>;
   /** CSS font-family list for the labels, grid numbers and ids on the harness images. */
   labelFamily: string;

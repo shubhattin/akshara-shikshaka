@@ -39,15 +39,16 @@ function topOfLoop(points: Pt[], knot: { x: number; y: number; r: number }): 'le
   return dx < 0 ? 'left' : 'right';
 }
 
-describe('knots and crossings on क्ष (Noto Serif)', () => {
-  const KSHA = glyph(71, 'क्ष', 'Noto_Serif_Devanagari');
+describe('knots and crossings on क्ष', () => {
+  const KSHA = glyph(71, 'क्ष', 'Noto_Sans_Devanagari');
 
   it('finds the filled lower loop and the crossing at the neck', async () => {
     const out = await harnessFor(KSHA).inspect({ gesture_id: 71 }, signal);
     expect(out.knots).toHaveLength(1);
     const knot = out.knots![0]!;
-    expect(knot.at).toBe('through');
-    expect(Math.hypot(knot.x - 200, knot.y - 223)).toBeLessThan(6);
+    // the lower loop closes the stroke: Noto Sans fills it in where the stroke ends
+    expect(knot.at).toBe('end');
+    expect(Math.hypot(knot.x - 199, knot.y - 239)).toBeLessThan(6);
     // the neck of the upper loop: two junctions joined by a short connector
     const neck = out.straight_through!.find((s) => s.via);
     expect(neck).toBeDefined();
@@ -60,36 +61,6 @@ describe('knots and crossings on क्ष (Noto Serif)', () => {
     );
     expect(partners).toHaveLength(2);
     expect(out.images.skeleton).toMatch(/^data:image\/png/);
-  });
-
-  it('draws a small anticlockwise loop inside the knot and shows it close up', async () => {
-    const harness = harnessFor(KSHA);
-    const out = await harness.inspect({ gesture_id: 71 }, signal);
-    const knot = out.knots![0]!;
-    // the long lower curve that runs past the knot to the tail
-    const curve = out.edges.reduce((a, b) => (b.length > a.length && !b.closed ? b : a));
-    const plain = await harness.trace(
-      { gesture_id: 71, strokes: [{ path: [curve.from, curve.id, curve.to] }] },
-      signal
-    );
-    const looped = await harness.trace(
-      { gesture_id: 71, strokes: [{ path: [curve.from, curve.id, knot.id, curve.to] }] },
-      signal
-    );
-    const before = plain.strokes[0]!;
-    const after = looped.strokes[0]!;
-    // one extra turn of roughly 2π·r more ink, kept on the glyph
-    expect(after.length - before.length).toBeGreaterThan(knot.r * 3);
-    expect(after.off_ink).toBeLessThan(0.08);
-    // the stroke runs right along the bottom of the knot, so the loop flows on anticlockwise
-    expect(topOfLoop(after.points, knot)).toBe('left');
-    expect(looped.images.closeups).toMatch(/^data:image\/png/);
-
-    const forced = await harness.trace(
-      { gesture_id: 71, strokes: [{ path: [curve.from, curve.id, `${knot.id}:cw`, curve.to] }] },
-      signal
-    );
-    expect(topOfLoop(forced.strokes[0]!.points, knot)).toBe('right');
   });
 
   it('refuses a knot the stroke does not pass', async () => {
@@ -105,17 +76,49 @@ describe('knots and crossings on क्ष (Noto Serif)', () => {
   });
 });
 
-describe('knots at the start of Devanagari curls', () => {
-  it('marks the starting curl of म as a knot at a stroke end', async () => {
-    const out = await harnessFor(glyph(62, 'म', 'Noto_Serif_Devanagari')).inspect(
-      { gesture_id: 62 },
+describe('knots on filled Devanagari curls', () => {
+  const KHA = glyph(41, 'ख', 'Noto_Sans_Devanagari');
+
+  it('marks the starting curl of न as a knot at a stroke end', async () => {
+    const out = await harnessFor(glyph(57, 'न', 'Noto_Sans_Devanagari')).inspect(
+      { gesture_id: 57 },
       signal
     );
     expect(out.knots!.some((k) => k.at === 'end')).toBe(true);
   });
 
+  it('draws a small loop inside the knot, flowing on with the stroke, and shows it close up', async () => {
+    const harness = harnessFor(KHA);
+    const out = await harness.inspect({ gesture_id: 41 }, signal);
+    const knot = out.knots![0]!;
+    // the long lower curve that runs past the knot to the tail
+    const curve = out.edges.reduce((a, b) => (b.length > a.length && !b.closed ? b : a));
+    const plain = await harness.trace(
+      { gesture_id: 41, strokes: [{ path: [curve.from, curve.id, curve.to] }] },
+      signal
+    );
+    const looped = await harness.trace(
+      { gesture_id: 41, strokes: [{ path: [curve.from, curve.id, knot.id, curve.to] }] },
+      signal
+    );
+    const before = plain.strokes[0]!;
+    const after = looped.strokes[0]!;
+    // one extra turn of roughly 2π·r more ink, kept on the glyph
+    expect(after.length - before.length).toBeGreaterThan(knot.r * 3);
+    expect(after.off_ink).toBeLessThan(0.08);
+    // the stroke comes up out of the curl of ख, so the loop flows on clockwise
+    expect(topOfLoop(after.points, knot)).toBe('right');
+    expect(looped.images.closeups).toMatch(/^data:image\/png/);
+
+    const forced = await harness.trace(
+      { gesture_id: 41, strokes: [{ path: [curve.from, curve.id, `${knot.id}:ccw`, curve.to] }] },
+      signal
+    );
+    expect(topOfLoop(forced.strokes[0]!.points, knot)).toBe('left');
+  });
+
   it('does not take the thick bottom of a Telugu bowl for a knot', async () => {
-    const TELUGU_A = { ...glyph(8, 'అ', 'Noto_Serif_Telugu'), script_id: 2 };
+    const TELUGU_A = { ...glyph(8, 'అ', 'Noto_Sans_Telugu'), script_id: 2 };
     const out = await harnessFor(TELUGU_A).inspect({ gesture_id: 8 }, signal);
     expect(out.knots!.filter((k) => k.y > 230)).toHaveLength(0);
   });

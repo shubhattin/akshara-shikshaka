@@ -29,7 +29,7 @@ const proposal = (gestureId: number, ok = true): Part => ({
           uuid: '00000000-0000-0000-0000-000000000000',
           text: 'क',
           script_id: 1,
-          font_family: 'Nirmala_UI',
+          font_family: 'Noto_Sans_Devanagari',
           font_size: 200,
           text_center_offset: [0, 0],
           gestures: [],

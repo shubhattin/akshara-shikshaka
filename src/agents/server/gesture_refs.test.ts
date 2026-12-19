@@ -20,7 +20,7 @@ const KSHA = {
   id: 71,
   text: 'क्ष',
   script_id: 1,
-  font_family: 'Noto_Serif_Devanagari',
+  font_family: 'Noto_Sans_Devanagari',
   font_size: 15,
   // SAFETY: literal pair matches the fixed 2-tuple shape of text_center_offset.
   text_center_offset: [0, 0] as [number, number],
@@ -61,7 +61,7 @@ describe('mentions in the Gesture Creator', () => {
     const part = message!.parts[0]!;
     const context = part.type === 'data-gesture_ref' ? part.data.context! : '';
     expect(context).not.toMatch(/saved strokes|100,100/);
-    expect(context).toContain('glyph: font Noto_Serif_Devanagari');
+    expect(context).toContain('glyph: font Noto_Sans_Devanagari');
     expect(context.trim().endsWith('</referenced_gesture>')).toBe(true);
   });
 });

@@ -10,26 +10,18 @@ import {
 import { dbRun, dbTransaction, type DbTransaction } from '~/effect/database';
 import { NotFoundError, BadRequestError, ConflictError } from '~/effect/errors';
 import { CACHE, invalidateAndRefreshCache } from '~/util/cache.server/cache_loaders';
-import { FONT_FAMILIES, type FontFamily } from '~/state/font_list';
+import { type FontFamily } from '~/state/font_list';
 import { GestureSchema } from '~/tools/stroke_data/types';
 import { t, protectedAdminProcedure, publicProcedure } from '~/api/trpc_init';
 import { runTrpcEffect } from '~/effect/run';
-import { fontAllowedForScript } from '~/state/font_scripts';
+import { fontAllowedForScript, parseFontFamily } from '~/state/font_scripts';
 import {
   attach_text_key_to_lesson_categories,
-  gesture_categories_router,
-  getGesturesByCategory
+  gesture_categories_router
 } from './gesture_categories';
 import { settleBatchItemsOnSave } from '~/agents/server/batch_settle';
 
 type Gesture = z.infer<typeof GestureSchema>;
-
-const parseFontFamily = (value: string): FontFamily | undefined => {
-  for (const family of FONT_FAMILIES) {
-    if (family === value) return family;
-  }
-  return undefined;
-};
 
 const connect_gestures_to_text_lessons = async (
   textKey: string,
@@ -60,9 +52,9 @@ export const addTextGestureData = Effect.fn('addTextGestureData')(function* (inp
   userId: string;
 }) {
   const fontFamily = parseFontFamily(input.fontFamily);
-  if (!fontFamily) {
+  if (!fontFamily || !fontAllowedForScript(fontFamily, input.scriptID)) {
     return yield* Effect.fail(
-      BadRequestError.make({ message: `Invalid font family: ${input.fontFamily}` })
+      BadRequestError.make({ message: `Invalid font family for this script: ${input.fontFamily}` })
     );
   }
 
@@ -125,9 +117,7 @@ export type GestureSaveProvenance =
   | { source: 'manual'; userId: string }
   // a batch proposal whose chat was deleted since still records where it came from: nowhere
   | { source: 'agent'; userId: string; chatId: string | null; toolCallId: string | null }
-  | { source: 'revert'; userId: string; revertedFrom: number }
-  // only the glyph's font / size changed (bulk font tools)
-  | { source: 'font'; userId: string };
+  | { source: 'revert'; userId: string; revertedFrom: number };
 
 type GestureSaveInput = {
   id: number;
@@ -143,21 +133,15 @@ type GestureSaveInput = {
 type GestureSaveOutcome =
   | { ok: true; revision: number }
   | { ok: false; reason: 'conflict'; revision: number }
-  | { ok: false; reason: 'missing' };
+  | { ok: false; reason: 'missing' }
+  | { ok: false; reason: 'font' };
 
-const hasStrokes = (gestures: Gesture[]) => gestures.some((g) => g.points.length > 0);
-
-/**
- * Review state after a save: the admin's own edits keep it; strokes they did not draw wait for a
- * review; a font change waits too when there are strokes (they were traced on the old glyph).
- */
+/** Review state after a save: the admin's own edits keep it; strokes they did not draw wait for a review. */
 function reviewStatusAfterSave(input: GestureSaveInput) {
   const keep = sql`${text_gestures.review_status}`;
   switch (input.provenance.source) {
     case 'manual':
       return keep;
-    case 'font':
-      return hasStrokes(input.gestures) ? 'unreviewed' : keep;
     default:
       return 'unreviewed';
   }
@@ -173,6 +157,15 @@ async function saveGestureInTx(
 ): Promise<GestureSaveOutcome> {
   const { provenance } = input;
   const match = and(eq(text_gestures.uuid, input.uuid), eq(text_gestures.id, input.id));
+  const [gesture] = await tx
+    .select({ script_id: text_gestures.script_id })
+    .from(text_gestures)
+    .where(match)
+    .limit(1);
+  if (!gesture) return { ok: false, reason: 'missing' };
+  // a stale client or an old proposal may still carry another script's font
+  if (!fontAllowedForScript(input.fontFamily, gesture.script_id))
+    return { ok: false, reason: 'font' };
   const [row] = await tx
     .update(text_gestures)
     .set({
@@ -253,152 +246,28 @@ export const editTextGestureData = Effect.fn('editTextGestureData')(function* (
   );
 
   if (!outcome.ok) {
-    return yield* outcome.reason === 'conflict'
-      ? Effect.fail(
+    switch (outcome.reason) {
+      case 'conflict':
+        return yield* Effect.fail(
           ConflictError.make({
             message: `This gesture was saved again since you opened it (now version ${outcome.revision}). Reload to see the latest version.`
           })
-        )
-      : Effect.fail(
-          NotFoundError.make({ resource: 'text_gesture', message: 'Text gesture not found' })
-        );
-  }
-
-  yield* refreshGestureCache(input);
-  return { updated: true as const, revision: outcome.revision };
-});
-
-// ---------------------------------------------------------------- fonts
-
-/** Most gestures one font save may change (a lesson category is far smaller). */
-export const MAX_FONT_CHANGES = 300;
-
-/**
- * Every gesture of a script in one lesson category (0: uncategorized), in lesson order, with its
- * glyph settings and strokes: what the font tools show and change.
- */
-export const listCategoryGestureFonts = Effect.fn('listCategoryGestureFonts')(function* (input: {
-  category_id: number;
-  script_id: number;
-  lang_id: number;
-}) {
-  const listed = yield* getGesturesByCategory(input);
-  const ids = listed.gestures.map((g) => g.id);
-  if (ids.length === 0) return [];
-  const rows = yield* dbRun('text_gestures.category_fonts', (client) =>
-    client
-      .select({
-        id: text_gestures.id,
-        uuid: text_gestures.uuid,
-        text: text_gestures.text,
-        script_id: text_gestures.script_id,
-        gestures: text_gestures.gestures,
-        font_family: text_gestures.font_family,
-        font_size: text_gestures.font_size,
-        text_center_offset: text_gestures.text_center_offset,
-        revision: text_gestures.revision,
-        review_status: text_gestures.review_status
-      })
-      .from(text_gestures)
-      .where(inArray(text_gestures.id, ids))
-  );
-  const byId = new Map(rows.map((row) => [row.id, row]));
-  return listed.gestures.flatMap((g) => {
-    const row = byId.get(g.id);
-    return row ? [{ ...row, order: g.order }] : [];
-  });
-});
-
-/**
- * Change the glyph font (and size) of many gestures at once, all or nothing: each change names
- * the revision it was made on, and if any gesture was saved since, nothing is written and the
- * conflicting ids come back. Each change is a new version (`source = 'font'`); gestures with
- * strokes go back to Unreviewed, as their strokes were traced on the old glyph.
- */
-export const applyGestureFonts = Effect.fn('applyGestureFonts')(function* (input: {
-  changes: { id: number; expected_revision: number; font_family: string; font_size: number }[];
-  userId: string;
-}) {
-  const changes = new Map(input.changes.map((change) => [change.id, change]));
-  if (changes.size !== input.changes.length) {
-    return yield* Effect.fail(BadRequestError.make({ message: 'A gesture is listed twice' }));
-  }
-  const fonts = new Map<number, FontFamily>();
-  for (const change of input.changes) {
-    const font = parseFontFamily(change.font_family);
-    if (!font) {
-      return yield* Effect.fail(
-        BadRequestError.make({ message: `Invalid font family: ${change.font_family}` })
-      );
-    }
-    fonts.set(change.id, font);
-  }
-
-  const outcome = yield* dbTransaction('apply_gesture_fonts', async (tx) => {
-    const current = await tx
-      .select({
-        id: text_gestures.id,
-        uuid: text_gestures.uuid,
-        script_id: text_gestures.script_id,
-        gestures: text_gestures.gestures,
-        text_center_offset: text_gestures.text_center_offset,
-        revision: text_gestures.revision
-      })
-      .from(text_gestures)
-      .where(inArray(text_gestures.id, [...changes.keys()]));
-    if (current.length !== changes.size) return { ok: false, reason: 'missing' } as const;
-    const conflicts = current
-      .filter((row) => row.revision !== changes.get(row.id)!.expected_revision)
-      .map((row) => row.id);
-    if (conflicts.length > 0) return { ok: false, reason: 'conflict', conflicts } as const;
-    const wrongScript = current.find(
-      (row) => !fontAllowedForScript(fonts.get(row.id)!, row.script_id)
-    );
-    if (wrongScript) return { ok: false, reason: 'font', id: wrongScript.id } as const;
-
-    const saved: { id: number; uuid: string; revision: number }[] = [];
-    for (const row of current) {
-      const change = changes.get(row.id)!;
-      const result = await saveGestureInTx(tx, {
-        id: row.id,
-        uuid: row.uuid,
-        gestures: row.gestures,
-        fontFamily: fonts.get(row.id)!,
-        fontSize: change.font_size,
-        textCenterOffset: row.text_center_offset,
-        expectedRevision: change.expected_revision,
-        provenance: { source: 'font', userId: input.userId }
-      });
-      // saved by someone else between the check and here: undo everything
-      if (!result.ok) throw new Error(`Gesture ${row.id} was saved meanwhile; nothing was changed`);
-      saved.push({ id: row.id, uuid: row.uuid, revision: result.revision });
-    }
-    return { ok: true, saved } as const;
-  });
-
-  if (!outcome.ok) {
-    switch (outcome.reason) {
-      case 'missing':
-        return yield* Effect.fail(
-          NotFoundError.make({ resource: 'text_gesture', message: 'A gesture no longer exists' })
         );
       case 'font':
         return yield* Effect.fail(
           BadRequestError.make({
-            message: `Gesture #${outcome.id}: this font has no glyphs for its script`
+            message: `${input.fontFamily} is not this gesture's script font. Reload the page and save again.`
           })
         );
-      case 'conflict':
+      case 'missing':
         return yield* Effect.fail(
-          ConflictError.make({
-            message: `Saved again since you opened the font tools: ${outcome.conflicts.map((id) => `#${id}`).join(', ')}. Reload them and try again; your other changes are kept.`
-          })
+          NotFoundError.make({ resource: 'text_gesture', message: 'Text gesture not found' })
         );
     }
   }
 
-  yield* Effect.forEach(outcome.saved, refreshGestureCache, { concurrency: 8, discard: true });
-  return { saved: outcome.saved };
+  yield* refreshGestureCache(input);
+  return { updated: true as const, revision: outcome.revision };
 });
 
 export const deleteTextGestureData = Effect.fn('deleteTextGestureData')(function* (input: {
@@ -517,30 +386,6 @@ const edit_text_gesture_data_route = protectedAdminProcedure
     )
   );
 
-const list_category_fonts_route = protectedAdminProcedure
-  .input(z.object({ category_id: z.int(), script_id: z.int(), lang_id: z.int() }))
-  .query(({ input }) => runTrpcEffect(listCategoryGestureFonts(input)));
-
-const save_fonts_route = protectedAdminProcedure
-  .input(
-    z.object({
-      changes: z
-        .array(
-          z.object({
-            id: z.int().positive(),
-            expected_revision: z.int().positive(),
-            font_family: z.string().min(1),
-            font_size: z.int().min(1).max(100)
-          })
-        )
-        .min(1)
-        .max(MAX_FONT_CHANGES)
-    })
-  )
-  .mutation(({ input, ctx }) =>
-    runTrpcEffect(applyGestureFonts({ changes: input.changes, userId: ctx.user.id }))
-  );
-
 const delete_text_gesture_data_route = protectedAdminProcedure
   .input(z.object({ id: z.number(), uuid: z.uuid(), script_id: z.int() }))
   .mutation(async ({ input }) => runTrpcEffect(deleteTextGestureData(input)));
@@ -581,9 +426,5 @@ export const text_gestures_router = t.router({
   delete_text_gesture_data: delete_text_gesture_data_route,
   categories: gesture_categories_router,
   get_text_gesture_data: get_text_gesture_data_route,
-  get_gesture_previews: get_gesture_previews_route,
-  fonts: t.router({
-    list: list_category_fonts_route,
-    save: save_fonts_route
-  })
+  get_gesture_previews: get_gesture_previews_route
 });

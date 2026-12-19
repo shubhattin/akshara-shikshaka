@@ -8,7 +8,7 @@ const KA = {
   uuid: '00000000-0000-0000-0000-000000000001',
   text: 'क',
   script_id: 1,
-  font_family: 'Nirmala_UI',
+  font_family: 'Noto_Sans_Devanagari',
   font_size: 18,
   // SAFETY: literal pair matches the fixed 2-tuple shape of text_center_offset.
   text_center_offset: [0, 0] as [number, number],

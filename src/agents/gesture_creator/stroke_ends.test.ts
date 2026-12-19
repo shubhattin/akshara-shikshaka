@@ -67,14 +67,14 @@ describe('straightenStrokeEnd', () => {
   });
 });
 
-describe('straight strokes on a serif glyph', () => {
-  it('draws the headline of क्ष (Noto Serif) level from end to end', async () => {
+describe('straight strokes on a glyph', () => {
+  it('draws the headline of क्ष level from end to end', async () => {
     const KSHA = {
       id: 71,
       uuid: '00000000-0000-0000-0000-000000000071',
       text: 'क्ष',
       script_id: 1,
-      font_family: 'Noto_Serif_Devanagari',
+      font_family: 'Noto_Sans_Devanagari',
       font_size: 15,
       // SAFETY: literal pair matches the fixed 2-tuple shape of text_center_offset.
       text_center_offset: [0, 0] as [number, number],

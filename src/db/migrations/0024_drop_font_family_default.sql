@@ -1,0 +1,1 @@
+ALTER TABLE "text_gestures" ALTER COLUMN "font_family" DROP DEFAULT;

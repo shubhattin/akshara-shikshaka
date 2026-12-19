@@ -1,6 +1,7 @@
 import { Link } from '@tanstack/react-router';
 import { AlertCircleIcon, ArrowUpRight, PenLineIcon } from 'lucide-react';
 import { GesturePreview } from '~/components/gesture/GesturePreview';
+import { useGlyphBackgroundQuery } from '~/components/pages/agents/gesture/use_glyph_background';
 import { useGesturePreviewById, useInViewOnce } from '~/components/gesture/useGesturePreviewById';
 import { Skeleton } from '~/components/ui/skeleton';
 import { cn } from '~/lib/utils';
@@ -14,14 +15,26 @@ export type GestureCardItem = {
   stroke_count: number;
 };
 
+/** What the cards draw: the glyph (as the editor shows it), the recorded strokes, or both. */
+export type CardLayers = { glyph: boolean; strokes: boolean };
+
 /**
- * A gesture in the admin list: its strokes drawn (loaded once the card scrolls into view, with a
- * play button), or an empty box when nothing is recorded yet.
+ * A gesture in the admin list, loaded once the card scrolls into view: its recorded strokes (with
+ * a play button) and/or its glyph, as `layers` asks; an empty box when there is nothing to draw.
  */
-export function GestureCard({ item }: { item: GestureCardItem }) {
+export function GestureCard({ item, layers }: { item: GestureCardItem; layers: CardLayers }) {
   const hasStrokes = item.stroke_count > 0;
+  const strokesShown = hasStrokes && layers.strokes;
   const [ref, inView] = useInViewOnce<HTMLDivElement>();
-  const preview_q = useGesturePreviewById(item.id, item.updated_at, inView && hasStrokes);
+  const preview_q = useGesturePreviewById(
+    item.id,
+    item.updated_at,
+    inView && (strokesShown || layers.glyph)
+  );
+  const glyph_q = useGlyphBackgroundQuery(layers.glyph ? (preview_q.data ?? null) : null, 'ink');
+  const glyph = glyph_q.data;
+  /** The glyph can't be drawn: the preview failed or is gone, or its font won't load */
+  const glyphFailed = preview_q.isError || preview_q.data === null || glyph_q.isError;
 
   return (
     <div
@@ -33,31 +46,23 @@ export function GestureCard({ item }: { item: GestureCardItem }) {
       )}
     >
       <div className="relative p-2 pb-0">
-        {!hasStrokes ? (
-          <Link
-            to="/gestures/edit/$id"
-            params={{ id: String(item.id) }}
-            className="flex aspect-square w-full flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-amber-500/40 bg-amber-500/5 text-amber-700 transition-colors hover:bg-amber-500/10 dark:text-amber-400"
-          >
-            <span className="text-4xl leading-none font-semibold opacity-40">{item.text}</span>
-            <span className="mt-2 flex items-center gap-1 text-[11px] font-medium">
-              <PenLineIcon className="size-3" />
-              Record strokes
-            </span>
-          </Link>
-        ) : preview_q.data ? (
-          <GesturePreview
-            gestures={preview_q.data.gestures}
-            showStrokeOrder={false}
-            inspect={{ title: `${item.text} — saved strokes`, label: 'Saved' }}
-          />
-        ) : preview_q.isError ? (
-          <div className="flex aspect-square w-full flex-col items-center justify-center gap-1 rounded-lg border border-destructive/40 text-xs text-destructive">
-            <AlertCircleIcon className="size-4" />
-            Failed to load
-          </div>
+        {strokesShown ? (
+          preview_q.data ? (
+            <GesturePreview
+              gestures={preview_q.data.gestures}
+              backgroundSrc={layers.glyph ? glyph : undefined}
+              showStrokeOrder={false}
+              inspect={{ title: `${item.text} — saved strokes`, label: 'Saved' }}
+            />
+          ) : preview_q.isError || preview_q.data === null ? (
+            <LoadFailed />
+          ) : (
+            <Skeleton className="aspect-square w-full rounded-lg" />
+          )
+        ) : layers.glyph ? (
+          <GlyphOnly item={item} glyph={glyph} failed={glyphFailed} />
         ) : (
-          <Skeleton className="aspect-square w-full rounded-lg" />
+          <TextOnly item={item} />
         )}
       </div>
       <div className="flex min-w-0 items-center gap-1 px-2.5 py-2">
@@ -101,6 +106,80 @@ export function GestureCard({ item }: { item: GestureCardItem }) {
           </Link>
         ) : null}
       </div>
+    </div>
+  );
+}
+
+/** The glyph alone (strokes hidden or none recorded); a click opens the editor. */
+function GlyphOnly({
+  item,
+  glyph,
+  failed
+}: {
+  item: GestureCardItem;
+  glyph: string | undefined;
+  failed: boolean;
+}) {
+  const hasStrokes = item.stroke_count > 0;
+  return (
+    <Link
+      to="/gestures/edit/$id"
+      params={{ id: String(item.id) }}
+      title={hasStrokes ? 'Edit gesture' : 'Record strokes'}
+      className={cn(
+        'relative block aspect-square w-full overflow-hidden rounded-lg border bg-white transition-shadow hover:ring-2',
+        hasStrokes
+          ? 'border-border/70 hover:ring-primary/40'
+          : 'border-dashed border-amber-500/60 hover:ring-amber-500/40'
+      )}
+    >
+      {glyph ? (
+        <img src={glyph} alt={item.text} className="absolute inset-0 size-full" />
+      ) : failed ? (
+        <LoadFailed />
+      ) : (
+        <Skeleton className="absolute inset-0 rounded-none" />
+      )}
+      {!hasStrokes ? (
+        <span className="absolute bottom-1.5 left-1.5 flex items-center gap-1 rounded-md bg-amber-500/90 px-1.5 py-0.5 text-[10px] font-medium text-white">
+          <PenLineIcon className="size-3" />
+          Record
+        </span>
+      ) : null}
+    </Link>
+  );
+}
+
+/** Nothing drawn: the akṣara as text; a click opens the editor. */
+function TextOnly({ item }: { item: GestureCardItem }) {
+  const hasStrokes = item.stroke_count > 0;
+  return (
+    <Link
+      to="/gestures/edit/$id"
+      params={{ id: String(item.id) }}
+      className={cn(
+        'flex aspect-square w-full flex-col items-center justify-center gap-1 rounded-lg border transition-colors',
+        hasStrokes
+          ? 'border-border/70 text-muted-foreground hover:bg-accent'
+          : 'border-dashed border-amber-500/40 bg-amber-500/5 text-amber-700 hover:bg-amber-500/10 dark:text-amber-400'
+      )}
+    >
+      <span className="text-4xl leading-none font-semibold opacity-40">{item.text}</span>
+      {!hasStrokes ? (
+        <span className="mt-2 flex items-center gap-1 text-[11px] font-medium">
+          <PenLineIcon className="size-3" />
+          Record strokes
+        </span>
+      ) : null}
+    </Link>
+  );
+}
+
+function LoadFailed() {
+  return (
+    <div className="flex aspect-square w-full flex-col items-center justify-center gap-1 rounded-lg border border-destructive/40 text-xs text-destructive">
+      <AlertCircleIcon className="size-4" />
+      Failed to load
     </div>
   );
 }

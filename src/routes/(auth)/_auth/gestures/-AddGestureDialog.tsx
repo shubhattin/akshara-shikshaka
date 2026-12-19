@@ -40,7 +40,8 @@ import {
   SelectTrigger,
   SelectValue
 } from '~/components/ui/select';
-import { DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE, FONT_SCRIPTS } from '~/state/font_list';
+import { FONT_SCRIPTS } from '~/state/font_list';
+import { newGlyphForScript } from '~/state/font_scripts';
 import { SCRIPT_ID_COOKIE_KEY } from '~/state/cookie';
 import { get_script_from_id, script_list_obj, type script_list_type } from '~/state/lang_list';
 
@@ -110,14 +111,16 @@ export default function AddGestureDialog({ open, onOpenChange, init_script_id }:
     submittingRef.current = true;
     try {
       const textKey = await transliterate(trimmed, script, 'Normal');
+      const glyph = newGlyphForScript(script_list_obj[script]);
+      if (!glyph) throw new Error(`No gesture font for ${script}`);
       add_mut.mutate(
         {
           text: trimmed,
           textKey,
           gestures: [],
           scriptID: script_list_obj[script],
-          fontFamily: DEFAULT_FONT_FAMILY,
-          fontSize: DEFAULT_FONT_SIZE,
+          fontFamily: glyph.font_family,
+          fontSize: glyph.font_size,
           textCenterOffset: [0, 0]
         },
         {

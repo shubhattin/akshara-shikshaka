@@ -150,7 +150,7 @@ export const Route = createFileRoute('/(public)/learn/')({
   },
   head: () =>
     routeHeadFromPageMeta({
-      title: 'Learn Scripts the Interactive way | Akshara Shikshaka',
+      title: 'Learn Scripts the Interactive way | Akshara',
       description:
         'Interactive Sanskrit and script learning with lessons, audio, and gesture practice.'
     }),

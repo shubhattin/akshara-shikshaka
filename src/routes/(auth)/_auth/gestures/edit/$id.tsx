@@ -3,7 +3,12 @@ import { routeHeadFromPageMeta } from '~/components/tags/getPageMetaTags';
 import GestureEditClient from './-GestureEditClient';
 import type { AgentPanelView } from '~/components/pages/agents/gesture_hub/GestureAgentPanel';
 import { z } from 'zod';
-import { gesture_text_key_lesson_category_join, lesson_categories } from '@/db/schema';
+import {
+  gesture_text_key_lesson_category_join,
+  lesson_categories,
+  lesson_gestures,
+  text_lessons
+} from '@/db/schema';
 import { eq } from 'drizzle-orm';
 import { createServerFn } from '@tanstack/react-start';
 import { adminServerFnMiddleware } from '@/lib/adminServerFn';
@@ -32,7 +37,15 @@ const getTextGestureForEdit = Effect.fn('getTextGestureForEdit')(function* (id: 
       )
       .where(eq(gesture_text_key_lesson_category_join.gesture_text_key, text_data.text_key));
 
-    return { ...text_data, categories };
+    // the lessons that link this gesture (at most one per language)
+    const lessons = await db
+      .select({ id: text_lessons.id, text: text_lessons.text, lang_id: text_lessons.lang_id })
+      .from(lesson_gestures)
+      .innerJoin(text_lessons, eq(lesson_gestures.text_lesson_id, text_lessons.id))
+      .where(eq(lesson_gestures.text_gesture_id, text_data.id))
+      .orderBy(text_lessons.lang_id);
+
+    return { ...text_data, categories, lessons };
   });
 });
 

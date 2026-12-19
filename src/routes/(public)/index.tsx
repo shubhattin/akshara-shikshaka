@@ -6,7 +6,7 @@ export const Route = createFileRoute('/(public)/')({
   head: () => ({
     meta: [
       {
-        title: 'Akshara Shikshaka - Master Sanskrit in Multiple Indian Scripts'
+        title: 'Akshara - Master Sanskrit in Multiple Indian Scripts'
       },
       {
         name: 'description',

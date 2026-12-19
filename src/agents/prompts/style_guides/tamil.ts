@@ -16,7 +16,8 @@ Vowel signs
 - A sign that stands apart from the consonant is written where it stands:
   on the left before the consonant, on the right after it.
 - ெ ே ை stand apart on the left: write them first, then the consonant.
-- ா stands apart on the right: after the consonant.
+  Start at the small inner loop on the left, curl clockwise and sweep over the top/right.
+- ா stands apart on the right: after the consonant (top horizontal left → right, then down).
 - ொ ோ ௌ are two parts around the consonant:
   the left part (ெ / ே), the consonant, then the right part (ா, or ௗ for ௌ).
   So கொ is ெ, க, ா.
@@ -28,4 +29,5 @@ Vowel signs
 Strokes
 - Most letters are one continuous stroke; even க is one stroke in native writers' traces.
   Lift the pen only where the letter is truly in separate pieces.
+- Loops and starting curls mostly turn clockwise (e.g. அ, ஆ, எ, ஒ, ெ, ே, ை).
 `;

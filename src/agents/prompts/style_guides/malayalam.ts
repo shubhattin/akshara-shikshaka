@@ -9,7 +9,8 @@
 export const MALAYALAM_GUIDE = `
 Order
 - Write left to right, as the parts stand on the line.
-- A conjunct is written as its letters in reading order: the left or upper letter first.
+- A conjunct is written as its letters in reading order:
+  horizontal conjuncts left → right, stacked vertical conjuncts (ക്ക, ത്ത, ന്ന, പ്പ) top → bottom.
 
 Vowel signs
 - A sign that stands apart from the consonant is written where it stands:
@@ -24,7 +25,8 @@ Vowel signs
   In many letters they fuse with the consonant into one shape (കു രു ക്കു …):
   write that as one letter, the consonant's part first, running on into the curl
   where the ink is unbroken.
-- Chandrakkala (്), anusvāra (ം) and visarga (ഃ) come last.
+- Chandrakkala (്: small hook at top-right, drawn top-left → bottom-right),
+  anusvāra (ം) and visarga (ഃ: top dot then bottom dot) come last.
 
 Strokes
 - Most letters are ONE long continuous stroke: about 4 in 5 basic letters in a native writer's data.

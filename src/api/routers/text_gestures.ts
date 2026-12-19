@@ -423,7 +423,7 @@ const get_text_gesture_data_route = publicProcedure
       // a gesture of a script not shown to learners reads as missing (admins see every script)
       getTextGestureData(input).pipe(
         Effect.map((gesture) =>
-          gesture && !isScriptDisplayed(gesture.script_id, ctx.user) ? undefined : gesture
+          gesture && !isScriptDisplayed(gesture.script_id, ctx.user) ? null : gesture
         )
       )
     )

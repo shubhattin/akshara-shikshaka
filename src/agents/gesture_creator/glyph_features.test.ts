@@ -79,6 +79,15 @@ describe('knots and crossings on क्ष', () => {
 describe('knots on filled Devanagari curls', () => {
   const KHA = glyph(41, 'ख', 'Noto_Sans_Devanagari');
 
+  it('marks the filled curl of म, which the stroke runs through, as a through knot', async () => {
+    const out = await harnessFor(glyph(62, 'म', 'Noto_Sans_Devanagari')).inspect(
+      { gesture_id: 62 },
+      signal
+    );
+    expect(out.knots).toHaveLength(1);
+    expect(out.knots![0]!.at).toBe('through');
+  });
+
   it('marks the starting curl of न as a knot at a stroke end', async () => {
     const out = await harnessFor(glyph(57, 'न', 'Noto_Sans_Devanagari')).inspect(
       { gesture_id: 57 },

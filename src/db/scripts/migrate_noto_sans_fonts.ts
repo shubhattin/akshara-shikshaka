@@ -12,13 +12,21 @@
  * font that exists). The old fonts are read from their files here only; the app no longer has
  * them.
  *
+ * Each gesture gets a new 'font' version (its revision goes up), so an editor opened before the
+ * migration gets a conflict instead of saving the old font back. Writes check that each row is
+ * still as planned; if anything was saved meanwhile, nothing is written and it can be re-run.
+ *
+ * Production order: run this (--prod --apply) and deploy right after; then run it again as a
+ * dry run to catch gestures the old code added or changed in between (apply if any), and only
+ * then apply migration 0024 and remove the old font files.
+ *
  * Run from this folder (the mode flag must come first):
  *   bun migrate_noto_sans_fonts.ts                  # local: dry run, prints the plan
  *   bun migrate_noto_sans_fonts.ts --apply          # local: back up, then write in one transaction
  *   bun migrate_noto_sans_fonts.ts --prod --apply   # prod
  */
 import chalk from 'chalk';
-import { eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { writeFile } from 'fs/promises';
 import { fileURLToPath } from 'url';
 import { createCanvas, GlobalFonts } from '@napi-rs/canvas';
@@ -100,6 +108,8 @@ type Row = {
   font_family: string;
   font_size: number;
   text_center_offset: [number, number];
+  /** The gesture's revision when read (`text_gestures` rows): a save since aborts the write */
+  revision?: number;
 };
 type Plan = Row & {
   to: { font_family: FontFamily; font_size: number; text_center_offset: [number, number] };
@@ -116,7 +126,8 @@ async function loadRows(): Promise<Row[]> {
       script_id: text_gestures.script_id,
       font_family: text_gestures.font_family,
       font_size: text_gestures.font_size,
-      text_center_offset: text_gestures.text_center_offset
+      text_center_offset: text_gestures.text_center_offset,
+      revision: text_gestures.revision
     })
     .from(text_gestures);
   const byId = new Map(gestures.map((g) => [g.id, g]));
@@ -134,18 +145,26 @@ async function loadRows(): Promise<Row[]> {
     ...revisions.flatMap((r) => {
       const g = byId.get(r.gesture_id);
       return g
-        ? [{ ...r, table: 'text_gesture_revisions' as const, text: g.text, script_id: g.script_id }]
+        ? [
+            {
+              ...r,
+              table: 'text_gesture_revisions' as const,
+              text: g.text,
+              script_id: g.script_id,
+              revision: undefined
+            }
+          ]
         : [];
     })
   ];
 }
 
-/** Median old/new glyph size of each (old font, script) pair, over the current gestures. */
+/** Median old/new glyph size of each (old font, script) pair, over gestures and their revisions. */
 async function measureRatios(rows: Row[]) {
   const samples = new Map<string, number[]>();
   for (const row of rows) {
     const target = fontForScript(row.script_id);
-    if (row.table !== 'text_gestures' || !target || row.font_family === target) continue;
+    if (!target || row.font_family === target) continue;
     const old = await inkBox(row);
     const now = await inkBox({ ...row, font_family: target });
     if (!old || !now) continue;
@@ -206,9 +225,14 @@ async function main() {
   if (rows.length === 0) return console.log(chalk.green('Nothing to migrate.'));
 
   const ratios = await measureRatios(rows);
-  /** A pair without gestures to measure (only in old revisions): the script's typical ratio */
-  const scriptRatio = (scriptId: number) =>
-    median([...ratios].filter(([k]) => k.startsWith(`${scriptId}|`)).map(([, v]) => v.ratio));
+  /** A pair with no glyph to measure: the script's typical ratio, else all fonts', else 1 */
+  const fallbackRatio = (scriptId: number) => {
+    const own = median(
+      [...ratios].filter(([k]) => k.startsWith(`${scriptId}|`)).map(([, v]) => v.ratio)
+    );
+    const all = median([...ratios.values()].map((v) => v.ratio));
+    return Number.isFinite(own) ? own : Number.isFinite(all) ? all : 1;
+  };
   console.log(chalk.bold('Size ratios (old glyph / Noto Sans glyph at the same font_size):'));
   for (const [key, v] of [...ratios].sort()) {
     const [sid, font] = key.split('|');
@@ -222,20 +246,22 @@ async function main() {
     const target = fontForScript(row.script_id)!;
     // a font that cannot write the script (rendered with a fallback) sizes like the script's others
     const own = ratios.get(`${row.script_id}|${row.font_family}`)?.ratio;
-    plans.push(await planRow(row, own ?? scriptRatio(row.script_id), target));
+    plans.push(await planRow(row, own ?? fallbackRatio(row.script_id), target));
   }
 
   const byTable = new Map<string, number>();
   for (const p of plans) byTable.set(p.table, (byTable.get(p.table) ?? 0) + 1);
   for (const [table, n] of byTable) console.log(`  ${table}: ${n} rows`);
   const placed = plans.filter((p) => p.sizeRatio !== null);
-  const sizes = placed.map((p) => p.sizeRatio!);
-  const errors = placed.map((p) => p.centreError!);
-  console.log(
-    `Fit after migration (${placed.length} rows): size new/old median ${median(sizes).toFixed(3)}, ` +
-      `p10–p90 ${[...sizes].sort((a, b) => a - b)[Math.floor(sizes.length * 0.1)]!.toFixed(2)}–${[...sizes].sort((a, b) => a - b)[Math.floor(sizes.length * 0.9)]!.toFixed(2)}; ` +
-      `centre off by median ${median(errors).toFixed(1)}, max ${Math.max(...errors).toFixed(1)} canvas units (of 400)`
-  );
+  if (placed.length > 0) {
+    const sizes = placed.map((p) => p.sizeRatio!).sort((a, b) => a - b);
+    const errors = placed.map((p) => p.centreError!);
+    console.log(
+      `Fit after migration (${placed.length} rows): size new/old median ${median(sizes).toFixed(3)}, ` +
+        `p10–p90 ${sizes[Math.floor(sizes.length * 0.1)]!.toFixed(2)}–${sizes[Math.floor(sizes.length * 0.9)]!.toFixed(2)}; ` +
+        `centre off by median ${median(errors).toFixed(1)}, max ${Math.max(...errors).toFixed(1)} canvas units (of 400)`
+    );
+  }
   const worst = [...placed]
     .filter((p) => p.table === 'text_gestures')
     .sort((a, b) => Math.abs(Math.log(b.sizeRatio!)) - Math.abs(Math.log(a.sizeRatio!)))
@@ -278,19 +304,42 @@ async function main() {
     if (answer.trim() !== 'yes') return console.log('Aborted.');
   }
   const now = new Date();
+  // Each write checks its row is still as planned (a save meanwhile aborts everything: re-run).
+  // A gesture's revision goes up with a 'font' version, so an editor opened before conflicts
+  // instead of saving the old font back.
   await db.transaction(async (tx) => {
     for (const p of plans) {
-      if (p.table === 'text_gestures')
-        // updated_at moves so cached previews of the gesture refetch
-        await tx
+      if (p.table === 'text_gestures') {
+        const [row] = await tx
           .update(text_gestures)
-          .set({ ...p.to, updated_at: now })
-          .where(eq(text_gestures.id, p.id));
-      else
-        await tx
+          // updated_at moves so cached previews of the gesture refetch
+          .set({ ...p.to, revision: sql`${text_gestures.revision} + 1`, updated_at: now })
+          .where(and(eq(text_gestures.id, p.id), eq(text_gestures.revision, p.revision!)))
+          .returning({ revision: text_gestures.revision, gestures: text_gestures.gestures });
+        if (!row) throw new Error(`Gesture #${p.id} was saved since the plan was made; re-run`);
+        await tx.insert(text_gesture_revisions).values({
+          text_gesture_id: p.id,
+          revision_no: row.revision,
+          gestures: row.gestures,
+          ...p.to,
+          source: 'font',
+          created_at: now
+        });
+      } else {
+        const [row] = await tx
           .update(text_gesture_revisions)
           .set(p.to)
-          .where(eq(text_gesture_revisions.id, p.id));
+          .where(
+            and(
+              eq(text_gesture_revisions.id, p.id),
+              // the stored name may be an old font outside `FontFamily`
+              sql`${text_gesture_revisions.font_family} = ${p.font_family}`,
+              eq(text_gesture_revisions.font_size, p.font_size)
+            )
+          )
+          .returning({ id: text_gesture_revisions.id });
+        if (!row) throw new Error(`Revision #${p.id} changed since the plan was made; re-run`);
+      }
     }
   });
   const left = (await loadRows()).filter((r) => {

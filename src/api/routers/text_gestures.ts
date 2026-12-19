@@ -133,7 +133,8 @@ type GestureSaveInput = {
 type GestureSaveOutcome =
   | { ok: true; revision: number }
   | { ok: false; reason: 'conflict'; revision: number }
-  | { ok: false; reason: 'missing' };
+  | { ok: false; reason: 'missing' }
+  | { ok: false; reason: 'font' };
 
 /** Review state after a save: the admin's own edits keep it; strokes they did not draw wait for a review. */
 function reviewStatusAfterSave(input: GestureSaveInput) {
@@ -156,6 +157,15 @@ async function saveGestureInTx(
 ): Promise<GestureSaveOutcome> {
   const { provenance } = input;
   const match = and(eq(text_gestures.uuid, input.uuid), eq(text_gestures.id, input.id));
+  const [gesture] = await tx
+    .select({ script_id: text_gestures.script_id })
+    .from(text_gestures)
+    .where(match)
+    .limit(1);
+  if (!gesture) return { ok: false, reason: 'missing' };
+  // a stale client or an old proposal may still carry another script's font
+  if (!fontAllowedForScript(input.fontFamily, gesture.script_id))
+    return { ok: false, reason: 'font' };
   const [row] = await tx
     .update(text_gestures)
     .set({
@@ -236,15 +246,24 @@ export const editTextGestureData = Effect.fn('editTextGestureData')(function* (
   );
 
   if (!outcome.ok) {
-    return yield* outcome.reason === 'conflict'
-      ? Effect.fail(
+    switch (outcome.reason) {
+      case 'conflict':
+        return yield* Effect.fail(
           ConflictError.make({
             message: `This gesture was saved again since you opened it (now version ${outcome.revision}). Reload to see the latest version.`
           })
-        )
-      : Effect.fail(
+        );
+      case 'font':
+        return yield* Effect.fail(
+          BadRequestError.make({
+            message: `${input.fontFamily} is not this gesture's script font. Reload the page and save again.`
+          })
+        );
+      case 'missing':
+        return yield* Effect.fail(
           NotFoundError.make({ resource: 'text_gesture', message: 'Text gesture not found' })
         );
+    }
   }
 
   yield* refreshGestureCache(input);

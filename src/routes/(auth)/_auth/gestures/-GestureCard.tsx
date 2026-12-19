@@ -1,7 +1,7 @@
 import { Link } from '@tanstack/react-router';
 import { AlertCircleIcon, ArrowUpRight, PenLineIcon } from 'lucide-react';
 import { GesturePreview } from '~/components/gesture/GesturePreview';
-import { useGlyphBackground } from '~/components/pages/agents/gesture/use_glyph_background';
+import { useGlyphBackgroundQuery } from '~/components/pages/agents/gesture/use_glyph_background';
 import { useGesturePreviewById, useInViewOnce } from '~/components/gesture/useGesturePreviewById';
 import { Skeleton } from '~/components/ui/skeleton';
 import { cn } from '~/lib/utils';
@@ -31,7 +31,10 @@ export function GestureCard({ item, layers }: { item: GestureCardItem; layers: C
     item.updated_at,
     inView && (strokesShown || layers.glyph)
   );
-  const glyph = useGlyphBackground(layers.glyph ? (preview_q.data ?? null) : null, 'ink');
+  const glyph_q = useGlyphBackgroundQuery(layers.glyph ? (preview_q.data ?? null) : null, 'ink');
+  const glyph = glyph_q.data;
+  /** The glyph can't be drawn: the preview failed or is gone, or its font won't load */
+  const glyphFailed = preview_q.isError || preview_q.data === null || glyph_q.isError;
 
   return (
     <div
@@ -51,13 +54,13 @@ export function GestureCard({ item, layers }: { item: GestureCardItem; layers: C
               showStrokeOrder={false}
               inspect={{ title: `${item.text} — saved strokes`, label: 'Saved' }}
             />
-          ) : preview_q.isError ? (
+          ) : preview_q.isError || preview_q.data === null ? (
             <LoadFailed />
           ) : (
             <Skeleton className="aspect-square w-full rounded-lg" />
           )
         ) : layers.glyph ? (
-          <GlyphOnly item={item} glyph={glyph} failed={preview_q.isError} />
+          <GlyphOnly item={item} glyph={glyph} failed={glyphFailed} />
         ) : (
           <TextOnly item={item} />
         )}

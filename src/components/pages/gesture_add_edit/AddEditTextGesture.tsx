@@ -463,6 +463,14 @@ function AddEditTextData({
         <div className="flex items-center gap-2">
           <Label className="font-bold">Font</Label>
           <span className="text-sm">{fontLabel(fontFamily)}</span>
+          {text_data.font_family !== fontFamily ? (
+            <span
+              className="rounded-md bg-amber-500/15 px-1.5 py-0.5 text-xs text-amber-700 dark:text-amber-400"
+              title="Saving moves it to this font: check the glyph size and position first"
+            >
+              saved in {fontLabel(text_data.font_family)}
+            </span>
+          ) : null}
         </div>
         <div className="flex items-center gap-2">
           <Label className="font-bold">Category</Label>
@@ -1306,7 +1314,7 @@ const SaveEditMode = ({
           });
           return;
         }
-        toast.error('Failed to update text');
+        toast.error(error.message || 'Failed to update text');
       }
     })
   );

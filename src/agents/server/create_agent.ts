@@ -39,6 +39,25 @@ export const proposedGesture = ({ steps }: { steps: readonly StepToolResults[] }
       (result.output as ProposeGestureOutput).ok
   ) ?? false;
 
+/**
+ * Tools exposed to the model: Gesture Creator never gets `sql_query` (it draws from the glyph
+ * alone), and batch runs (`endAtProposal`) omit `suggest_gesture_note` since no admin is in the
+ * loop to accept a note. All tools stay registered in `tools` so older or continued chats still
+ * validate.
+ */
+export function activeToolsForAgent(
+  tools: AgentTools,
+  kind: AgentKind,
+  endAtProposal: boolean
+): (keyof AgentTools)[] | undefined {
+  if (kind !== 'gesture_creator') return undefined;
+  const hidden = new Set<keyof AgentTools>(
+    endAtProposal ? ['sql_query', 'suggest_gesture_note'] : ['sql_query']
+  );
+  // SAFETY: Object.keys of the tools record yields exactly its tool names.
+  return (Object.keys(tools) as (keyof AgentTools)[]).filter((name) => !hidden.has(name));
+}
+
 export const resolveAgentModel = Effect.fn('agents.resolve_model')(function* (
   modelId: AgentModelId
 ) {
@@ -76,14 +95,7 @@ export const createAgent = Effect.fn('agents.create_agent')(function* (
       createGestureCreatorTools(history, focus?.gesture.id ?? null, AGENT_MODELS[modelId].imageView)
     );
   }
-  // The Gesture Creator draws from the glyph alone: no database reads, so it cannot look up the
-  // strokes saved for a gesture. sql_query stays registered so older chats that used it still
-  // validate.
-  const activeTools =
-    kind === 'gesture_creator'
-      ? // SAFETY: Object.keys of the tools record yields exactly its tool names.
-        (Object.keys(tools) as (keyof AgentTools)[]).filter((name) => name !== 'sql_query')
-      : undefined;
+  const activeTools = activeToolsForAgent(tools, kind, endAtProposal);
   // Tracing is spatial work: give the creator more room to think (per model: some trace as well
   // with less, and their reasoning tokens are most of the reply's output).
   const config: AgentModelConfig = AGENT_MODELS[modelId];

@@ -291,7 +291,9 @@ export function AgentChat({
   const panel = variant === 'panel';
   const trpc = useTRPC();
   const queryClient = useQueryClient();
-  const [model, setModel] = useState<AgentModelId>(() => coerceAgentModelId(chat.model));
+  const [model, setModel] = useState<AgentModelId>(() =>
+    coerceAgentModelId(chat.model, AGENT_KIND_META[chat.agent_kind].defaultModel)
+  );
   const [contextOpen, setContextOpen] = useState(false);
 
   const transport = useMemo(

@@ -9,7 +9,7 @@ export const AGENT_MODEL_IDS = [
   'gpt-6-luna',
   'claude-sonnet-5.5',
   'gemini-4-neon',
-  'gemini-4-hydrogen',
+  'gemini-4-helium',
   'gpt-6.3-astra',
   'claude-opus-5.5'
 ] as const;
@@ -46,11 +46,11 @@ export const AGENT_MODELS = {
     gestureEffort: 'medium',
     imageView: 'canvas'
   },
-  'gemini-4-hydrogen': {
-    label: 'Gemini 4 Hydrogen',
-    hint: 'Default for gestures — traces complex akṣaras about as well as Neon, ~30% cheaper',
-    providerModelId: 'google/gemini-4-hydrogen',
-    gestureEffort: 'high',
+  'gemini-4-helium': {
+    label: 'Gemini 4 Helium',
+    hint: 'Default for gestures — matches Hydrogen quality at ~45% lower cost and 2× speed',
+    providerModelId: 'google/gemini-helium',
+    gestureEffort: 'medium',
     imageView: 'canvas'
   },
   'gpt-6-luna': {
@@ -62,7 +62,7 @@ export const AGENT_MODELS = {
   },
   'gpt-6.3-astra': {
     label: 'GPT-6.3 Astra',
-    hint: "OpenAI's flagship — fastest gesture runs, but weaker stroke order than Hydrogen",
+    hint: "OpenAI's flagship — fastest gesture runs, but weaker stroke order than Helium",
     providerModelId: 'openai/gpt-6.3-astra',
     // High effort scored no better on the shared akṣara set and cost ~15% more.
     gestureEffort: 'medium',
@@ -87,9 +87,12 @@ export const AGENT_MODELS = {
 export const agent_model_id_schema = z.enum(AGENT_MODEL_IDS);
 
 /** Stored chats can name a model that no longer exists: fall back to the default instead of crashing. */
-export function coerceAgentModelId(id: string): AgentModelId {
+export function coerceAgentModelId(
+  id: string,
+  fallback: AgentModelId = AGENT_DEFAULT_MODEL
+): AgentModelId {
   const parsed = agent_model_id_schema.safeParse(id);
-  return parsed.success ? parsed.data : AGENT_DEFAULT_MODEL;
+  return parsed.success ? parsed.data : fallback;
 }
 
 /** Model a new chat starts with. */

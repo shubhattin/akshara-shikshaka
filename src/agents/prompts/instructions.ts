@@ -33,12 +33,11 @@ export function agentInstructionSections(
     title: 'Site links',
     content: `<site>\n${buildSiteContext()}\n</site>`
   };
-  // The Gesture Creator has no database access (see create_agent), so no schema either.
+  // The Gesture Creator has no database access (see create_agent), so no schema, SQL id tables
+  // (<languages>), or public site links (<site>).
   if (kind === 'gesture_creator') {
     return [
       { id: 'system_prompt', title: 'System prompt', content: GESTURE_CREATOR_SYSTEM_PROMPT },
-      languages,
-      site,
       ...(focus
         ? [{ id: 'focus' as const, title: 'Focused gesture', content: focusInstructions(focus) }]
         : [])

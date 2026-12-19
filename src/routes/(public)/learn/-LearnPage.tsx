@@ -10,7 +10,7 @@ import {
   type text_lesson_type
 } from './-learn_page_state';
 import { get_lang_from_id, get_script_from_id, script_list_obj } from '~/state/lang_list';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTRPC } from '~/api/client';
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { Popover, PopoverContent, PopoverTrigger } from '~/components/ui/popover';
@@ -332,13 +332,28 @@ const LessonsList = (props: Props & { scriptSelect: React.ReactNode }) => {
     </div>
   );
 
+  // with the index open, every chapter's lessons are fetched ahead, so changing chapters there is quick
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    if (!indexOpen || !categories_q.data) return;
+    for (const category of categories_q.data) {
+      void queryClient.prefetchQuery(
+        trpc.text_lessons.categories.get_category_text_lesson_list.queryOptions({
+          category_id: category.id
+        })
+      );
+    }
+  }, [indexOpen, categories_q.data, queryClient, trpc]);
+
   const indexDialog = (
     <AksharaIndexDialog
       open={indexOpen}
       onOpenChange={setIndexOpen}
       lessons={lessons}
       layout={lessonLayout}
-      chapterName={categoryIndex >= 0 ? activeCategoryName : null}
+      chapters={categories}
+      chapterId={selectedCategoryId}
+      onChapterChange={(category_id) => selectCategory(category_id)}
       langName={get_lang_from_id(selectedLanguageId)}
       scriptName={selectedScriptName}
       selectedLessonId={selectedLessonId}

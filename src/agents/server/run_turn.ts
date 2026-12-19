@@ -73,12 +73,13 @@ const chatForTurn = Effect.fn('agents.chat_for_turn')(function* (chatId: string)
 });
 
 const STOP_POLL_MS = 1_000;
+const BATCH_STOP_POLL_MS = 3_000;
 
 /**
  * Aborts the reply when an explicit Stop is recorded for the chat. The request may be served by
  * another instance than the Stop, so this polls the database rather than listening in memory.
  */
-function watchForStop(chatId: string, controller: AbortController) {
+function watchForStop(chatId: string, controller: AbortController, pollMs = STOP_POLL_MS) {
   const timer = setInterval(() => {
     void appRuntime
       .runPromise(isChatStopRequested(chatId))
@@ -86,7 +87,7 @@ function watchForStop(chatId: string, controller: AbortController) {
         if (stop) controller.abort();
       })
       .catch(() => undefined);
-  }, STOP_POLL_MS);
+  }, pollMs);
   const clear = () => clearInterval(timer);
   controller.signal.addEventListener('abort', clear, { once: true });
   return clear;
@@ -212,7 +213,11 @@ export const startAgentTurn = Effect.fn('agents.start_turn')(function* (input: {
   yield* setChatStreaming(id, true);
   // Only an explicit Stop ends the reply: closing or reloading the tab leaves it running.
   const stop = new AbortController();
-  const stopWatching = watchForStop(id, stop);
+  const stopWatching = watchForStop(
+    id,
+    stop,
+    input.withClientStream ? STOP_POLL_MS : BATCH_STOP_POLL_MS
+  );
   const result = yield* Effect.promise(async () =>
     agent.stream({
       prompt: withHistoryCacheBreakpoint(

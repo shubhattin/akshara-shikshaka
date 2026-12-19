@@ -29,6 +29,7 @@ import {
   type BatchItemStatus,
   type create_batch_input_schema
 } from '~/agents/batch';
+import { AGENT_KIND_META } from '~/agents/agent_kinds';
 import { agent_model_id_schema, coerceAgentModelId } from '~/agents/models';
 import { proposed_gesture_schema, type ProposedGesture } from '~/agents/gesture_creator/schemas';
 import type { AgentUIMessage } from '~/agents/ui_message';
@@ -37,7 +38,6 @@ import { createAgentChat, liveStreaming, loadAgentMessages, requestChatStop } fr
 import { getGestureForAgent, saveProposal } from './gestures';
 import { setGestureReview } from './gesture_review';
 import { startAgentTurn } from './run_turn';
-import { savedStrokeCount } from './stroke_count';
 
 type Batch = typeof agent_batches.$inferSelect;
 type BatchItem = typeof agent_batch_items.$inferSelect;
@@ -337,17 +337,11 @@ export const runBatchItem = Effect.fn('batches.run_item')(function* (
 
   return yield* Effect.gen(function* () {
     const gesture = yield* getGestureForAgent(item.text_gesture_id);
-    const [counted] = yield* dbRun('batches.stroke_count', (client) =>
-      client
-        .select({ strokes: savedStrokeCount })
-        .from(text_gestures)
-        .where(eq(text_gestures.id, gesture.id))
-    );
-    const strokes = counted?.strokes ?? 0;
+    const strokes = gesture.gestures.filter((stroke) => stroke.points.length > 0).length;
     yield* updateItem(item.id, { based_on_revision: gesture.revision });
 
-    // a batch started on a model since removed runs on the default one
-    const model = coerceAgentModelId(batch.model);
+    // a batch started on a model since removed runs on the Gesture Creator's default
+    const model = coerceAgentModelId(batch.model, AGENT_KIND_META.gesture_creator.defaultModel);
     let chatId = item.chat_id;
     if (!chatId) {
       const chat = yield* createAgentChat({

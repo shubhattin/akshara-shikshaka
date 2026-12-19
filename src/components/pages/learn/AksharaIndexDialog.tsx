@@ -1,5 +1,6 @@
 'use client';
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { motion, useReducedMotion } from 'framer-motion';
 import { ChevronLeft, ChevronRight, LayoutGrid } from 'lucide-react';
 import { transliterate } from 'lipilekhika';
 import { Button } from '~/components/ui/button';
@@ -99,11 +100,11 @@ const Chart = ({ sections, dense }: { sections: ChartSection[]; dense?: boolean 
             key={line.key}
             className={cn(
               'flex flex-col gap-1',
-              besideLabels && 'sm:flex-row sm:items-center sm:gap-3'
+              besideLabels && 'md:flex-row md:items-center md:gap-3'
             )}
           >
             {line.title ? (
-              <div className={cn(besideLabels && 'sm:w-24 sm:shrink-0')}>
+              <div className={cn(besideLabels && 'md:w-24 md:shrink-0')}>
                 <Label tone={section.tone} title={line.title} hint={line.hint} />
               </div>
             ) : null}
@@ -125,9 +126,9 @@ const Chart = ({ sections, dense }: { sections: ChartSection[]; dense?: boolean 
     );
   }
   return (
-    <div className="flex flex-col gap-5 sm:flex-row sm:gap-6">
+    <div className="flex flex-col gap-5 md:flex-row md:gap-6">
       {renderSection(first, true)}
-      <div className="flex flex-col gap-5 sm:border-l sm:border-border/60 sm:pl-6">
+      <div className="flex flex-col gap-5 md:border-l md:border-border/60 md:pl-6">
         {rest.map((s) => renderSection(s, false))}
       </div>
     </div>
@@ -183,7 +184,7 @@ type IndexProps<T extends Lesson> = {
 
 /** Every lesson at once, a line per row (e.g. varga), in labelled sections. */
 const GridIndex = <T extends Lesson>({ layout, position, ...props }: IndexProps<T>) => (
-  <div className="-mx-1 min-h-0 overflow-y-auto px-1 py-1">
+  <div className="py-1">
     <Chart
       sections={layout.sections.map((section) => ({
         ...section,
@@ -319,67 +320,70 @@ const SeriesIndex = <T extends Lesson>({
   });
 
   return (
-    <div className="flex min-h-0 flex-col gap-4">
-      <div className={cn('rounded-xl border p-2.5 sm:p-3', tone.panel)}>
-        <div className="mb-2.5 flex items-center gap-2">
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            disabled={activeIndex === 0}
-            onClick={() => step(-1)}
-            aria-label="Previous series"
-          >
-            <ChevronLeft />
-          </Button>
-          <div className="flex min-w-0 flex-1 items-center justify-center gap-2.5">
-            <span className={cn('text-2xl leading-none font-bold', tone.text, scriptFontClass)}>
-              {labelOf(active.row)}
-            </span>
-            <span className="flex min-w-0 flex-col leading-tight">
-              <span className="truncate text-[13px] font-semibold text-foreground">
-                {active.section.title ?? active.row.title ?? 'Series'}
-                {(active.section.title ? active.section.hint : active.row.hint) ? (
-                  <span className="ml-1.5 font-normal text-muted-foreground">
-                    {active.section.title ? active.section.hint : active.row.hint}
-                  </span>
-                ) : null}
+    <div className="flex flex-col gap-4">
+      {/* stays in view while the consonant chart below scrolls */}
+      <div className="sticky top-0 z-10 bg-popover pt-1">
+        <div className={cn('rounded-xl border p-2.5 sm:p-3', tone.panel)}>
+          <div className="mb-2.5 flex items-center gap-2">
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              disabled={activeIndex === 0}
+              onClick={() => step(-1)}
+              aria-label="Previous series"
+            >
+              <ChevronLeft />
+            </Button>
+            <div className="flex min-w-0 flex-1 items-center justify-center gap-2.5">
+              <span className={cn('text-2xl leading-none font-bold', tone.text, scriptFontClass)}>
+                {labelOf(active.row)}
               </span>
-              <span className="text-[11px] text-muted-foreground tabular-nums">
-                {activeIndex + 1} of {series.length} · {active.row.lessons.length} letters
+              <span className="flex min-w-0 flex-col leading-tight">
+                <span className="truncate text-[13px] font-semibold text-foreground">
+                  {active.section.title ?? active.row.title ?? 'Series'}
+                  {(active.section.title ? active.section.hint : active.row.hint) ? (
+                    <span className="ml-1.5 font-normal text-muted-foreground">
+                      {active.section.title ? active.section.hint : active.row.hint}
+                    </span>
+                  ) : null}
+                </span>
+                <span className="text-[11px] text-muted-foreground tabular-nums">
+                  {activeIndex + 1} of {series.length} · {active.row.lessons.length} letters
+                </span>
               </span>
-            </span>
+            </div>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              disabled={activeIndex === series.length - 1}
+              onClick={() => step(1)}
+              aria-label="Next series"
+            >
+              <ChevronRight />
+            </Button>
           </div>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            disabled={activeIndex === series.length - 1}
-            onClick={() => step(1)}
-            aria-label="Next series"
+          <div
+            style={lineWidth(active.row.columns)}
+            className={cn(
+              'mx-auto flex flex-wrap justify-center gap-1.5',
+              active.row.columns && 'sm:max-w-(--line-max)'
+            )}
           >
-            <ChevronRight />
-          </Button>
-        </div>
-        <div
-          style={lineWidth(active.row.columns)}
-          className={cn(
-            'mx-auto flex flex-wrap justify-center gap-1.5',
-            active.row.columns && 'sm:max-w-(--line-max)'
-          )}
-        >
-          {active.row.lessons.map((lesson) => (
-            <Cell
-              key={lesson.id}
-              lesson={lesson}
-              tone={active.section.tone}
-              position={position.get(lesson.id)}
-              selected={lesson.id === selectedLessonId}
-              scriptFontClass={scriptFontClass}
-              onSelect={onSelect}
-            />
-          ))}
+            {active.row.lessons.map((lesson) => (
+              <Cell
+                key={lesson.id}
+                lesson={lesson}
+                tone={active.section.tone}
+                position={position.get(lesson.id)}
+                selected={lesson.id === selectedLessonId}
+                scriptFontClass={scriptFontClass}
+                onSelect={onSelect}
+              />
+            ))}
+          </div>
         </div>
       </div>
-      <div className="-mx-1 min-h-0 overflow-y-auto px-1 pb-1">
+      <div className="pb-1">
         <p className="mb-2 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
           Pick a consonant
         </p>
@@ -389,13 +393,158 @@ const SeriesIndex = <T extends Lesson>({
   );
 };
 
-/** Every akshara of the chapter, laid out as in the curriculum, to jump straight to one. */
+/** The height of an element (via a callback ref), kept up to date as its content changes. */
+const useHeight = () => {
+  const [node, setNode] = useState<HTMLDivElement | null>(null);
+  const [height, setHeight] = useState<number | 'auto'>('auto');
+  useEffect(() => {
+    if (!node) return;
+    const observer = new ResizeObserver(() => setHeight(node.offsetHeight));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [node]);
+  return [setNode, height] as const;
+};
+
+type Chapter = { id: number; name: string };
+
+/** ‹ › and a pill per chapter, to change the chapter without leaving the index. */
+const ChapterNav = ({
+  chapters,
+  chapterId,
+  onChange
+}: {
+  chapters: Chapter[];
+  chapterId: number | null;
+  onChange: (chapter_id: number) => void;
+}) => {
+  const index = chapters.findIndex((c) => c.id === chapterId);
+  const prev = index > 0 ? chapters[index - 1] : undefined;
+  const next = index >= 0 ? chapters[index + 1] : undefined;
+  const listRef = useRef<HTMLDivElement>(null);
+  // keep the current pill in view when the pills scroll (phones)
+  useEffect(() => {
+    const list = listRef.current;
+    const pill = list?.querySelector<HTMLElement>('[aria-current="true"]');
+    if (!list || !pill) return;
+    const left = pill.offsetLeft - (list.clientWidth - pill.clientWidth) / 2;
+    list.scrollTo({ left, behavior: 'smooth' });
+  }, [chapterId]);
+  return (
+    <div className="flex items-center gap-1.5">
+      <Button
+        variant="outline"
+        size="icon-sm"
+        className="shrink-0 rounded-full"
+        disabled={!prev}
+        onClick={() => prev && onChange(prev.id)}
+        aria-label={prev ? `Previous chapter: ${prev.name}` : 'Previous chapter'}
+      >
+        <ChevronLeft />
+      </Button>
+      <div
+        ref={listRef}
+        className="flex min-w-0 flex-1 [scrollbar-width:none] gap-1 overflow-x-auto rounded-full bg-muted/70 p-1"
+      >
+        {chapters.map((chapter, i) => {
+          const current = chapter.id === chapterId;
+          return (
+            <button
+              key={chapter.id}
+              type="button"
+              aria-current={current ? 'true' : undefined}
+              onClick={() => onChange(chapter.id)}
+              className={cn(
+                'relative flex shrink-0 grow items-center justify-center gap-1.5 rounded-full px-3 py-1 text-[13px] font-semibold whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-indigo-500',
+                current ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'
+              )}
+            >
+              {current ? (
+                <motion.span
+                  layoutId="akshara-index-chapter"
+                  transition={{ type: 'spring', bounce: 0.15, duration: 0.35 }}
+                  className="absolute inset-0 rounded-full bg-background shadow-sm ring-1 ring-border/60"
+                />
+              ) : null}
+              <span className="relative text-[10px] text-indigo-600 tabular-nums dark:text-indigo-300">
+                {String(i + 1).padStart(2, '0')}
+              </span>
+              <span className="relative">{chapter.name}</span>
+            </button>
+          );
+        })}
+      </div>
+      <Button
+        variant="outline"
+        size="icon-sm"
+        className="shrink-0 rounded-full"
+        disabled={!next}
+        onClick={() => next && onChange(next.id)}
+        aria-label={next ? `Next chapter: ${next.name}` : 'Next chapter'}
+      >
+        <ChevronRight />
+      </Button>
+    </div>
+  );
+};
+
+/**
+ * The scrolling body of the index. Its height follows its content with an animation, and new
+ * content (another chapter) fades in; `stale` content is dimmed and can't be clicked.
+ */
+const AnimatedBody = ({
+  contentKey,
+  stale,
+  children
+}: {
+  contentKey: string | number;
+  stale: boolean;
+  children: ReactNode;
+}) => {
+  const [measureRef, height] = useHeight();
+  const reduceMotion = useReducedMotion();
+  return (
+    <motion.div
+      className="-mx-1 min-h-0 overflow-y-auto px-1"
+      initial={false}
+      animate={{ height }}
+      transition={reduceMotion ? { duration: 0 } : { type: 'spring', bounce: 0, duration: 0.32 }}
+    >
+      <div ref={measureRef}>
+        <motion.div
+          key={contentKey}
+          initial={reduceMotion ? false : { opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.2, ease: 'easeOut' }}
+          aria-busy={stale}
+          className={cn(
+            'mx-auto w-fit max-w-full transition-opacity duration-150',
+            stale && 'pointer-events-none opacity-40'
+          )}
+        >
+          {children}
+        </motion.div>
+      </div>
+    </motion.div>
+  );
+};
+
+/**
+ * Every akshara of the chapter, laid out as in the curriculum, to jump straight to one; the
+ * chapter can be changed from here too.
+ *
+ * The dialog keeps one width (from `sm`), so changing chapters only changes its height, which is
+ * animated. While the next chapter loads, the last one stays (dimmed) so the dialog never
+ * collapses; the new one then fades in.
+ */
 export const AksharaIndexDialog = <T extends Lesson>({
   open,
   onOpenChange,
   lessons,
   layout,
-  chapterName,
+  chapters,
+  chapterId,
+  onChapterChange,
   selectedLessonId,
   scriptFontClass,
   langName,
@@ -406,7 +555,9 @@ export const AksharaIndexDialog = <T extends Lesson>({
   onOpenChange: (open: boolean) => void;
   lessons: T[] | null;
   layout: LessonLayout<T> | null;
-  chapterName: string | null;
+  chapters: Chapter[];
+  chapterId: number | null;
+  onChapterChange: (chapter_id: number) => void;
   selectedLessonId: number | null;
   scriptFontClass: string;
   langName: script_and_lang_list_type;
@@ -414,8 +565,14 @@ export const AksharaIndexDialog = <T extends Lesson>({
   onSelect: (lesson_id: number) => void;
 }) => {
   const currentIndex = lessons?.findIndex((l) => l.id === selectedLessonId) ?? -1;
-  const position = new Map(lessons?.map((lesson, index) => [lesson.id, index + 1]));
+  // the last chapter laid out, kept while the next one loads (state adjusted during render)
+  const [shown, setShown] = useState(layout);
+  if (layout && layout !== shown) setShown(layout);
+  const stale = !layout;
+  const shownLessons = shown?.sections.flatMap((s) => s.rows.flatMap((r) => r.lessons)) ?? [];
+  const position = new Map(shownLessons.map((lesson, index) => [lesson.id, index + 1]));
   const props = { position, selectedLessonId, scriptFontClass, onSelect };
+  const chapterName = chapters.find((c) => c.id === chapterId)?.name ?? 'All aksharas';
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogTrigger
@@ -436,25 +593,31 @@ export const AksharaIndexDialog = <T extends Lesson>({
           </span>
         ) : null}
       </DialogTrigger>
-      <DialogContent className="flex max-h-[88vh] flex-col gap-4 p-4 sm:right-0 sm:left-0 sm:mx-auto sm:w-fit sm:max-w-[min(48rem,calc(100%-2rem))] sm:min-w-md sm:translate-x-0 sm:p-5">
+      <DialogContent className="flex max-h-[88vh] flex-col gap-3 p-4 sm:max-w-[min(42.5rem,calc(100%-2rem))] sm:p-5">
         <DialogHeader className="gap-0.5 pr-8">
-          <DialogTitle className="text-base">{chapterName ?? 'All aksharas'}</DialogTitle>
+          <DialogTitle className="text-base">{chapterName}</DialogTitle>
           <DialogDescription className="text-xs">
-            {lessons?.length ?? 0} aksharas · pick one to jump straight to it
+            {stale
+              ? 'Loading…'
+              : `${shownLessons.length} aksharas · pick one to jump straight to it`}
           </DialogDescription>
         </DialogHeader>
-        {/* w-fit: centred by left/right 0 + auto margins, so it can use the full width */}
-        {layout?.layout === 'series' ? (
-          <SeriesIndex
-            key={selectedLessonId}
-            layout={layout}
-            langName={langName}
-            scriptName={scriptName}
-            {...props}
-          />
-        ) : layout ? (
-          <GridIndex layout={layout} {...props} />
+        {chapters.length > 1 ? (
+          <ChapterNav chapters={chapters} chapterId={chapterId} onChange={onChapterChange} />
         ) : null}
+        <AnimatedBody contentKey={shownLessons[0]?.id ?? 'empty'} stale={stale}>
+          {shown?.layout === 'series' ? (
+            <SeriesIndex
+              key={selectedLessonId}
+              layout={shown}
+              langName={langName}
+              scriptName={scriptName}
+              {...props}
+            />
+          ) : shown ? (
+            <GridIndex layout={shown} {...props} />
+          ) : null}
+        </AnimatedBody>
       </DialogContent>
     </Dialog>
   );

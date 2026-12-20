@@ -7,7 +7,8 @@ import {
   agent_chats,
   gesture_text_key_lesson_category_join,
   lesson_categories,
-  text_gestures
+  text_gestures,
+  text_lessons
 } from '~/db/schema';
 import { dbRun } from '~/effect/database';
 import {
@@ -818,6 +819,17 @@ export const listBatchProposals = Effect.fn('batches.proposals')(function* (inpu
         chat_id: agent_batch_items.chat_id,
         proposal: agent_batch_items.proposal,
         based_on_revision: agent_batch_items.based_on_revision,
+        /** Order of the key's chapter in the default language (null: uncategorized) */
+        category_order: lesson_categories.order,
+        /**
+         * Order of the key's lesson in the default language (null: no lesson, or unordered).
+         * min() of a smallint stays a smallint, which the driver reads as a number.
+         */
+        lesson_order: sql<number | null>`(
+          select min(${text_lessons.order}) from ${text_lessons}
+          where ${text_lessons.text_key} = ${text_gestures.text_key}
+            and ${text_lessons.lang_id} = ${DEFAULT_GESTURE_CATEGORY_LANG_ID}
+        )`,
         current: {
           text: text_gestures.text,
           script_id: text_gestures.script_id,
@@ -831,6 +843,18 @@ export const listBatchProposals = Effect.fn('batches.proposals')(function* (inpu
       })
       .from(agent_batch_items)
       .innerJoin(text_gestures, eq(text_gestures.id, agent_batch_items.text_gesture_id))
+      // read-only ordering hints, so the review grid can show series in lesson order
+      .leftJoin(
+        gesture_text_key_lesson_category_join,
+        and(
+          eq(gesture_text_key_lesson_category_join.gesture_text_key, text_gestures.text_key),
+          eq(gesture_text_key_lesson_category_join.lang_id, DEFAULT_GESTURE_CATEGORY_LANG_ID)
+        )
+      )
+      .leftJoin(
+        lesson_categories,
+        eq(lesson_categories.id, gesture_text_key_lesson_category_join.lesson_category_id)
+      )
       .where(
         and(
           eq(agent_batch_items.batch_id, input.batchId),

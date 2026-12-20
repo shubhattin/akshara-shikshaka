@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { toast } from 'sonner';
 import { useTRPC } from '~/api/client';
@@ -50,6 +50,13 @@ export function StartBatchDialog({
   const [reference, setReference] = useState<BatchReference>('none');
   const [autoApply, setAutoApply] = useState<BatchAutoApply>('never');
   const [parallelism, setParallelism] = useState<number>(BATCH_PARALLELISM.default);
+
+  const base_q = useQuery(
+    trpc.agents.batch_base_coverage.queryOptions(
+      { gesture_ids: gestureIds },
+      { enabled: open && gestureIds.length > 0 && gestureIds.length <= MAX_BATCH_GESTURES }
+    )
+  );
 
   const create_mut = useMutation(
     trpc.agents.create_batch.mutationOptions({
@@ -103,6 +110,7 @@ export function StartBatchDialog({
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-4">
+          {base_q.data && base_q.data.needs_base > 0 ? <BaseCoverageNote {...base_q.data} /> : null}
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="batch-title">Title (optional)</Label>
             <Input
@@ -209,5 +217,42 @@ export function StartBatchDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/**
+ * Akṣaras built on a base (का on क) reuse the base's strokes when it has some; the rest are
+ * traced from the glyph alone.
+ */
+function BaseCoverageNote({
+  with_base,
+  needs_base,
+  missing
+}: {
+  with_base: number;
+  needs_base: number;
+  missing: string[];
+}) {
+  const all = with_base === needs_base;
+  return (
+    <p
+      className={
+        all
+          ? 'rounded-md bg-emerald-50 px-3 py-2 text-xs text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
+          : 'rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-950/40 dark:text-amber-300'
+      }
+    >
+      {with_base} of {needs_base} akṣaras with a sign (का on क) will build on their base’s strokes.
+      {all ? null : (
+        <>
+          {' '}
+          The rest trace from the glyph alone; draw their base first:{' '}
+          <span className="font-medium">
+            {missing.slice(0, 12).join(' ')}
+            {missing.length > 12 ? ` +${missing.length - 12}` : ''}
+          </span>
+        </>
+      )}
+    </p>
   );
 }

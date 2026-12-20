@@ -1,5 +1,5 @@
 import { Effect } from 'effect';
-import { and, asc, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, ne, sql } from 'drizzle-orm';
 import {
   lesson_categories,
   gesture_text_key_lesson_category_join,
@@ -10,6 +10,8 @@ import { dbRun } from '~/effect/database';
 import { BadRequestError, NotFoundError } from '~/effect/errors';
 import { transliterateTexts } from '~/lib/transliterateTexts.server';
 import { DEFAULT_GESTURE_CATEGORY_LANG_ID, get_script_from_id } from '~/state/lang_list';
+import { baseTexts } from '~/agents/gesture_creator/base_strokes';
+import type { HarnessBaseGesture } from '~/agents/gesture_creator/harness';
 import { proposed_gesture_schema, type ProposedGesture } from '~/agents/gesture_creator/schemas';
 import { editTextGestureData } from '~/api/routers/text_gestures';
 import { findAgentChat, loadAgentMessages } from './chat_store';
@@ -122,6 +124,92 @@ export const getGestureForAgent = Effect.fn('agents.get_gesture')(function* (id:
     );
   }
   return row;
+});
+
+/**
+ * The base akṣara a gesture builds on: the same script's gesture for its text without the
+ * trailing vowel sign, anusvāra, visarga or nukta (का → क, క్షి → క్ష), longest first, with saved
+ * strokes. Approved ones come first; ones marked needs work are never used.
+ */
+export const findBaseGesture = Effect.fn('agents.find_base_gesture')(function* (gesture: {
+  id: number;
+  text: string;
+  script_id: number;
+}) {
+  const texts = baseTexts(gesture.text);
+  if (texts.length === 0) return null;
+  const rows = yield* dbRun('agents.find_base_gesture', (client) =>
+    client
+      .select({
+        id: text_gestures.id,
+        uuid: text_gestures.uuid,
+        text: text_gestures.text,
+        script_id: text_gestures.script_id,
+        font_family: text_gestures.font_family,
+        font_size: text_gestures.font_size,
+        text_center_offset: text_gestures.text_center_offset,
+        gestures: text_gestures.gestures,
+        review_status: text_gestures.review_status
+      })
+      .from(text_gestures)
+      .where(
+        and(
+          eq(text_gestures.script_id, gesture.script_id),
+          inArray(text_gestures.text, texts),
+          ne(text_gestures.review_status, 'needs_work'),
+          ne(text_gestures.id, gesture.id)
+        )
+      )
+  );
+  const usable = rows
+    .filter((row) => row.gestures.some((g) => g.points.length > 0))
+    .sort(
+      (a, b) =>
+        texts.indexOf(a.text) - texts.indexOf(b.text) ||
+        Number(b.review_status === 'approved') - Number(a.review_status === 'approved') ||
+        a.id - b.id
+    );
+  const base: HarnessBaseGesture | null = usable[0] ?? null;
+  return base;
+});
+
+/**
+ * How many of these gestures will build on a base akṣara with saved strokes (for the batch
+ * dialog), and the bases still missing strokes.
+ */
+export const countGesturesWithBase = Effect.fn('agents.count_gestures_with_base')(function* (
+  ids: readonly number[]
+) {
+  const none: string[] = [];
+  if (ids.length === 0) return { with_base: 0, needs_base: 0, missing: none };
+  const gestures = yield* dbRun('agents.count_gestures_with_base.gestures', (client) =>
+    client
+      .select({ text: text_gestures.text, script_id: text_gestures.script_id })
+      .from(text_gestures)
+      .where(inArray(text_gestures.id, [...ids]))
+  );
+  const wanted = gestures.map((g) => ({ ...g, texts: baseTexts(g.text) }));
+  const allTexts = [...new Set(wanted.flatMap((g) => g.texts))];
+  const bases =
+    allTexts.length === 0
+      ? []
+      : yield* dbRun('agents.count_gestures_with_base.bases', (client) =>
+          client
+            .select({ text: text_gestures.text, script_id: text_gestures.script_id })
+            .from(text_gestures)
+            .where(
+              and(
+                inArray(text_gestures.text, allTexts),
+                ne(text_gestures.review_status, 'needs_work'),
+                sql`${savedStrokeCount} > 0`
+              )
+            )
+        );
+  const ready = new Set(bases.map((b) => `${b.script_id}|${b.text}`));
+  const needing = wanted.filter((g) => g.texts.length > 0);
+  const withBase = needing.filter((g) => g.texts.some((t) => ready.has(`${g.script_id}|${t}`)));
+  const missing = new Set(needing.filter((g) => !withBase.includes(g)).map((g) => g.texts.at(-1)!));
+  return { with_base: withBase.length, needs_base: needing.length, missing: [...missing] };
 });
 
 /**

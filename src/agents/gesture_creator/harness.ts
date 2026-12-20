@@ -2,6 +2,8 @@ import type { AgentUIMessage } from '~/agents/ui_message';
 import { get_script_from_id } from '~/state/lang_list';
 import type { Gesture } from '~/tools/stroke_data/types';
 import { DEFAULTS } from '~/components/pages/gesture_add_edit/gesture_add_edit_state';
+import { alignBaseStrokes, BASE_MIN_MATCH, BASE_STROKE_FIT } from './base_strokes';
+import { describeDirection } from './draft_plan';
 import { evaluateDraft } from './evaluate';
 import type { CanvasEnv } from './canvas_env';
 import { inkClearance, inkLookup, rasterizeGlyph } from './glyph_raster';
@@ -15,6 +17,7 @@ import {
   type ImageView
 } from './render_images';
 import {
+  type BaseInfo,
   type DraftMark,
   type DraftMarkInfo,
   type HarnessImages,
@@ -48,7 +51,17 @@ export type HarnessGesture = {
   gestures: Gesture[];
 };
 
+/** A base akṣara as the harness reads it: a gesture with saved strokes and its review status. */
+export type HarnessBaseGesture = HarnessGesture & { review_status: string };
+
 type Pt = [number, number];
+
+/** The base lined up on this glyph: what the agent reads, and the moved strokes. */
+type SessionBase = {
+  info: BaseInfo;
+  strokes: Pt[][];
+  gaps: ReturnType<typeof evaluateDraft>['gaps'];
+};
 
 type Session = {
   gesture: HarnessGesture;
@@ -56,6 +69,7 @@ type Session = {
   graph: SkeletonGraph;
   onInk: (p: Pt) => boolean;
   clearance: (p: Pt) => number;
+  base: SessionBase | null;
 };
 
 export class HarnessCancelledError extends Error {
@@ -139,6 +153,57 @@ function closeupAreas(graph: SkeletonGraph): CloseupArea[] {
   return [...knots, ...crossings].slice(0, 6);
 }
 
+/**
+ * Line the base's saved strokes up on this glyph. Null without a base, or when the base glyph
+ * does not sit inside this one well enough to reuse anything.
+ */
+async function lineUpBase(
+  env: CanvasEnv,
+  base: HarnessBaseGesture | null,
+  target: {
+    gesture: HarnessGesture;
+    mask: GlyphMask;
+    graph: SkeletonGraph;
+    onInk: (p: Pt) => boolean;
+  }
+): Promise<SessionBase | null> {
+  const saved = [...(base?.gestures ?? [])]
+    .sort((a, b) => a.index - b.index)
+    .filter((g) => g.points.length > 0);
+  if (!base || saved.length === 0) return null;
+  const alignment = alignBaseStrokes({
+    baseMask: await rasterizeGlyph(base, env),
+    baseFontSize: base.font_size,
+    baseStrokes: saved.map((g) => g.points),
+    mask: target.mask,
+    fontSize: target.gesture.font_size
+  });
+  if (!alignment || alignment.match < BASE_MIN_MATCH) return null;
+  const fitting = alignment.strokes.filter((_, i) => alignment.fit[i]! >= BASE_STROKE_FIT);
+  const evaluation = evaluateDraft({ graph: target.graph, strokes: fitting, onInk: target.onInk });
+  return {
+    strokes: alignment.strokes,
+    gaps: evaluation.gaps,
+    info: {
+      gesture_id: base.id,
+      text: base.text,
+      review_status: base.review_status,
+      match: alignment.match,
+      pace_ms: saved[0]!.duration,
+      anim_fn: saved[0]!.anim_fn,
+      coverage: fitting.length > 0 ? evaluation.coverage : 0,
+      strokes: alignment.strokes.map((points, i) => ({
+        stroke: i + 1,
+        start: points[0]!,
+        end: points.at(-1)!,
+        direction: describeDirection(points),
+        fit: alignment.fit[i]!,
+        fits: alignment.fit[i]! >= BASE_STROKE_FIT
+      }))
+    }
+  };
+}
+
 const glyphOf = (gesture: HarnessGesture): TracedGlyph => ({
   font_family: gesture.font_family,
   font_size: gesture.font_size,
@@ -148,6 +213,8 @@ const glyphOf = (gesture: HarnessGesture): TracedGlyph => ({
 export function createGestureHarness(deps: {
   env: CanvasEnv;
   loadGesture: (id: number) => Promise<HarnessGesture>;
+  /** The base akṣara the gesture builds on (का → क), if it has saved strokes. */
+  loadBase?: (gesture: HarnessGesture) => Promise<HarnessBaseGesture | null>;
   /** An earlier trace of this chat by its tool call id (what a proposal refers to). */
   findTrace: (traceId: string) => TraceStrokesOutput | undefined;
   /** How the full-glyph images frame the glyph (per model); cropped by default. */
@@ -165,13 +232,12 @@ export function createGestureHarness(deps: {
     if (!session) {
       session = (async () => {
         const mask = await rasterizeGlyph(gesture, env);
-        return {
-          gesture,
-          mask,
-          graph: buildSkeletonGraph(mask),
-          onInk: inkLookup(mask, 2),
-          clearance: inkClearance(mask)
-        };
+        const graph = buildSkeletonGraph(mask);
+        const onInk = inkLookup(mask, 2);
+        const base = deps.loadBase
+          ? await lineUpBase(env, await deps.loadBase(gesture), { gesture, mask, graph, onInk })
+          : null;
+        return { gesture, mask, graph, onInk, clearance: inkClearance(mask), base };
       })();
       session.catch(() => sessions.delete(key));
       sessions.set(key, session);
@@ -184,14 +250,24 @@ export function createGestureHarness(deps: {
     input: InspectGlyphInput,
     signal: AbortSignal
   ): Promise<InspectGlyphOutput> {
-    const { gesture, mask, graph } = await openSession(input.gesture_id);
+    const { gesture, mask, graph, base } = await openSession(input.gesture_id);
     if (signal.aborted) throw new HarnessCancelledError();
-    // The strokes saved for the gesture are never shown: the agent works from the glyph alone.
+    // The strokes saved for the gesture are never shown: the agent works from the glyph alone
+    // (and from its base akṣara's strokes, when it builds on one).
     const images: HarnessImages = {
       glyph: renderGlyphImage(env, mask, view),
       skeleton: renderSkeletonImage(env, mask, graph, view)
     };
-    return {
+    if (base) {
+      const width = DEFAULTS.GESTURE_BRUSH_WIDTH;
+      images.base = renderStrokesImage(
+        env,
+        mask,
+        base.strokes.map((points) => ({ points, width })),
+        { uncovered: base.gaps, view }
+      );
+    }
+    const output: InspectGlyphOutput = {
       gesture_id: gesture.id,
       text: gesture.text,
       script: get_script_from_id(gesture.script_id) ?? String(gesture.script_id),
@@ -215,16 +291,18 @@ export function createGestureHarness(deps: {
       straight_through: graph.straight,
       images
     };
+    if (base) output.base = base.info;
+    return output;
   }
 
   /** Build and check a plan's strokes; the images are left to the caller. */
   async function traceCore(input: TraceStrokesInput, signal: AbortSignal) {
-    const { gesture, mask, graph, onInk, clearance } = await openSession(input.gesture_id);
+    const { gesture, mask, graph, onInk, clearance, base } = await openSession(input.gesture_id);
     if (signal.aborted) throw new HarnessCancelledError();
     const onStrictInk = inkLookup(mask, 0.5);
     const built = input.strokes.map((spec, index) => {
       try {
-        return buildStroke(spec, graph, onStrictInk, clearance);
+        return buildStroke(spec, graph, onStrictInk, clearance, base?.strokes);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         throw new Error(`Stroke ${index + 1}: ${message}`);

@@ -82,8 +82,36 @@ export type InspectGlyphOutput = {
   knots?: GlyphKnotInfo[];
   /** Edge ends that run straight into each other at junctions and crossings; absent in older chats */
   straight_through?: StraightThrough[];
+  /** The base akṣara this gesture builds on (का on क), when it has saved strokes */
+  base?: BaseInfo;
   images: HarnessImages;
   images_omitted?: boolean;
+};
+
+export type BaseStrokeInfo = {
+  /** Number to use in `{"base": n}` */
+  stroke: number;
+  start: [number, number];
+  end: [number, number];
+  direction: string;
+  /** Share of the stroke (where it lies on the base glyph) still on this glyph's ink */
+  fit: number;
+  /** fit is high enough to reuse the stroke as it is */
+  fits: boolean;
+};
+
+export type BaseInfo = {
+  gesture_id: number;
+  text: string;
+  review_status: string;
+  /** Share of the base glyph's ink inside this glyph, where it lines up best */
+  match: number;
+  /** The base's animation, to keep the two alike */
+  pace_ms: number;
+  anim_fn: string;
+  strokes: BaseStrokeInfo[];
+  /** Share of this glyph covered by the strokes that fit */
+  coverage: number;
 };
 
 // ---------------------------------------------------------------- trace_strokes
@@ -114,6 +142,18 @@ export const stroke_spec_schema = z.union([
   z
     .object({
       dot: point_schema.describe('A dot (bindu, nukta…): its centre'),
+      label: stroke_label_schema
+    })
+    .strict(),
+  z
+    .object({
+      base: z
+        .int()
+        .positive()
+        .describe(
+          'Reuse stroke n of the base akṣara (inspect_glyph `base`), moved onto this glyph as it is'
+        ),
+      reverse: z.boolean().optional().describe('Draw it the other way'),
       label: stroke_label_schema
     })
     .strict()

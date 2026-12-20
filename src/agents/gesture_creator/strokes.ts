@@ -497,7 +497,9 @@ export function buildStroke(
   graph: SkeletonGraph,
   onInk: (p: Pt) => boolean,
   /** Distance to the ink's edge, canvas units: lets straight ends tell an angled cut from a hook */
-  clearance?: (p: Pt) => number
+  clearance?: (p: Pt) => number,
+  /** The base akṣara's strokes moved onto this glyph, for `{"base": n}` */
+  baseStrokes?: readonly Pt[][]
 ): BuiltStroke {
   const finish = (pts: Pt[]) =>
     resample(pts, SPACING).map(([x, y]) => {
@@ -517,6 +519,20 @@ export function buildStroke(
   }
   if ('waypoints' in spec) {
     return { points: finish(smooth(catmullRom(spec.waypoints), WAYPOINT_SIGMA)) };
+  }
+  if ('base' in spec) {
+    if (!baseStrokes?.length) {
+      throw new StrokePlanError('This gesture has no base akṣara to reuse strokes from');
+    }
+    const points = baseStrokes[spec.base - 1];
+    if (!points) {
+      throw new StrokePlanError(
+        `The base has strokes 1–${baseStrokes.length}; there is no stroke ${spec.base}`
+      );
+    }
+    // a dot stays a dot; a recorded stroke is evened out like a traced one
+    const kept = points.length < 3 ? [...points] : finish([...points]);
+    return { points: spec.reverse ? kept.reverse() : kept };
   }
   const { steps, loops } = splitKnotSteps(graph, spec.path);
   const walk = walkPath(graph, steps);

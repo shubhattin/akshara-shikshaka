@@ -7,6 +7,7 @@ import { agent_kind_schema } from '~/agents/agent_kinds';
 import { agent_model_id_schema } from '~/agents/models';
 import {
   applyProposedGesture,
+  countGesturesWithBase,
   getGestureForAgent,
   listMentionableGestures
 } from '~/agents/server/gestures';
@@ -32,7 +33,7 @@ import {
 } from '~/agents/server/gesture_review';
 import { loadFocusContext } from '~/agents/server/focus';
 import { MAX_AGENT_NOTES_LENGTH, review_status_schema } from '~/agents/gesture_review';
-import { create_batch_input_schema } from '~/agents/batch';
+import { create_batch_input_schema, MAX_BATCH_GESTURES } from '~/agents/batch';
 import {
   acceptItem,
   cancelBatch,
@@ -235,6 +236,11 @@ const create_batch_route = protectedAdminProcedure
   .input(create_batch_input_schema)
   .mutation(({ input, ctx }) => runTrpcEffect(createBatch(input, ctx.user.id)));
 
+/** How many selected gestures build on a base akṣara that has strokes (shown before a batch). */
+const batch_base_coverage_route = protectedAdminProcedure
+  .input(z.object({ gesture_ids: z.array(z.int().positive()).max(MAX_BATCH_GESTURES) }))
+  .query(({ input }) => runTrpcEffect(countGesturesWithBase(input.gesture_ids)));
+
 const list_batches_route = protectedAdminProcedure.query(() => runTrpcEffect(listBatches()));
 
 /** Progress and every item's state; polled while the batch runs. */
@@ -292,6 +298,7 @@ const reject_batch_item_route = protectedAdminProcedure
 
 export const agents_router = t.router({
   create_batch: create_batch_route,
+  batch_base_coverage: batch_base_coverage_route,
   list_batches: list_batches_route,
   get_batch: get_batch_route,
   batch_proposals: batch_proposals_route,

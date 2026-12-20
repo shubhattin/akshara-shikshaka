@@ -54,6 +54,7 @@ const reverseToken = (token: string) =>
 export function reverseSpec(spec: StrokeSpec): StrokeSpec {
   if ('dot' in spec) return spec;
   if ('waypoints' in spec) return { ...spec, waypoints: [...spec.waypoints].reverse() };
+  if ('base' in spec) return { ...spec, reverse: !spec.reverse };
   return { ...spec, path: [...spec.path].reverse().map(reverseToken) };
 }
 

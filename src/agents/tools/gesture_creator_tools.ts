@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { createGestureHarness, findTraceInMessages } from '~/agents/gesture_creator/harness';
 import type { ImageView } from '~/agents/gesture_creator/render_images';
 import { serverCanvasEnv } from '~/agents/gesture_creator/server_canvas.server';
-import { getGestureForAgent } from '~/agents/server/gestures';
+import { findBaseGesture, getGestureForAgent } from '~/agents/server/gestures';
 import type { AgentUIMessage } from '~/agents/ui_message';
 import { appRuntime } from '~/effect/runtime';
 import {
@@ -38,6 +38,7 @@ const IMAGE_CAPTIONS = {
   strokes:
     'Your draft over the faint glyph: numbered at each start dot, arrows show direction; red dashes = glyph parts no stroke covers.',
   order: 'Writing order: one panel per stroke, earlier strokes grey, the current one coloured.',
+  base: "The base akṣara's strokes moved onto this glyph (numbered as in `base.strokes`); red dashes = what they leave uncovered.",
   closeups:
     'Close-ups of the knots (K…) and crossings (N…–N…) with your strokes: check each loop is closed, turns the right way and crosses straight through.'
 } as const satisfies Record<string, string>;
@@ -80,7 +81,7 @@ function imageParts(
 
 const inspectGlyphTool = tool<InspectGlyphInput, InspectGlyphOutput>({
   description:
-    'Render a gesture\'s glyph exactly as learners see it and return its skeleton graph: nodes (pen ends, junctions), edges (centreline runs with ids), dots, knots (K…: round blobs of ink — filled-in loops, starting curls, ball ends), straight_through (edge ends that run straight into each other at junctions and crossings, "E5@N4" = edge E5 where it meets N4), plus images of the glyph on a grid and the labelled skeleton. Call this first for a mentioned gesture.',
+    'Render a gesture\'s glyph exactly as learners see it and return its skeleton graph: nodes (pen ends, junctions), edges (centreline runs with ids), dots, knots (K…: round blobs of ink — filled-in loops, starting curls, ball ends), straight_through (edge ends that run straight into each other at junctions and crossings, "E5@N4" = edge E5 where it meets N4), plus images of the glyph on a grid and the labelled skeleton. For an akṣara built on another (का on क) it also returns `base`: the base\'s saved strokes moved onto this glyph, each with how well it fits. Call this first for a mentioned gesture.',
   inputSchema: inspect_glyph_input_schema,
   // produced by our own harness; stored as-is
   outputSchema: z.custom<InspectGlyphOutput>(),
@@ -103,7 +104,7 @@ const inspectGlyphTool = tool<InspectGlyphInput, InspectGlyphOutput>({
 
 const traceStrokesTool = tool<TraceStrokesInput, TraceStrokesOutput>({
   description:
-    'Draw a draft of the gesture: strokes in writing order, each a walk over the skeleton graph (path, optionally with knot loops "K1"), freehand waypoints, or a dot. Returns self-checks (coverage of the glyph, ink, retracing, dots) and images of the draft, its order and close-ups of knots and crossings. Look at the images, fix and call again until it is right.',
+    'Draw a draft of the gesture: strokes in writing order, each a walk over the skeleton graph (path, optionally with knot loops "K1"), freehand waypoints, a dot, or a stroke of the base akṣara ({"base": n}). Returns self-checks (coverage of the glyph, ink, retracing, dots) and images of the draft, its order and close-ups of knots and crossings. Look at the images, fix and call again until it is right.',
   inputSchema: trace_strokes_input_schema,
   outputSchema: z.custom<TraceStrokesOutput>(),
   toModelOutput: ({ toolCallId, output }) => {
@@ -170,6 +171,7 @@ export const createServerGestureHarness = (
       assertFocus(focusId, id);
       return appRuntime.runPromise(getGestureForAgent(id));
     },
+    loadBase: (gesture) => appRuntime.runPromise(findBaseGesture(gesture)),
     findTrace,
     imageView
   });

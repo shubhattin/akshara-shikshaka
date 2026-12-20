@@ -43,6 +43,7 @@ import {
 import { Button } from '~/components/ui/button';
 import { Input } from '~/components/ui/input';
 import { Textarea } from '~/components/ui/textarea';
+import { DictateButton, withDictation } from '~/components/voice/DictateButton';
 import { cn } from '~/lib/utils';
 import { GESTURE_GAP_DURATION } from '~/tools/stroke_data/types';
 import { useOptionalAgentChatContext } from '../chat/agent_chat_context';
@@ -556,13 +557,20 @@ export function DraftEditor({
               ))}
             </ul>
           ) : null}
-          <Textarea
-            value={note}
-            onChange={(event) => setNote(event.target.value)}
-            placeholder="Anything else for the agent? (optional)"
-            className="min-h-14 text-sm"
-            maxLength={1000}
-          />
+          <div className="relative">
+            <Textarea
+              value={note}
+              onChange={(event) => setNote(event.target.value)}
+              placeholder="Anything else for the agent? (optional)"
+              className="min-h-14 pr-10 text-sm"
+              maxLength={1000}
+            />
+            <DictateButton
+              disabled={replying}
+              onText={(spoken) => setNote((prev) => withDictation(prev, spoken).slice(0, 1000))}
+              className="absolute right-1.5 bottom-1.5"
+            />
+          </div>
           <div className="mt-auto flex flex-wrap items-center gap-2">
             <Button size="sm" onClick={send} disabled={!dirty || replying || strokes.length === 0}>
               <SendIcon />

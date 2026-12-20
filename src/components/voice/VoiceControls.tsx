@@ -20,10 +20,12 @@ export function useVoiceAutoSend() {
 export function VoiceMicButton({
   status,
   onStart,
+  disabled = false,
   className
 }: {
   status: VoiceStatus;
   onStart: () => void;
+  disabled?: boolean;
   className?: string;
 }) {
   const requesting = status === 'requesting';
@@ -37,7 +39,7 @@ export function VoiceMicButton({
             size="icon-sm"
             className={cn('rounded-full text-muted-foreground', className)}
             aria-label="Voice input"
-            disabled={requesting}
+            disabled={requesting || disabled}
             onClick={onStart}
           />
         }

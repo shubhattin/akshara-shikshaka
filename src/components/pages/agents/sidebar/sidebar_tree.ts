@@ -36,11 +36,15 @@ export const SIDEBAR_GROUP_META = {
   recent: { label: 'Recent', hint: 'Most recently active first' }
 } as const satisfies Record<SidebarGroupMode, { label: string; hint: string }>;
 
-export const SIDEBAR_STATUSES = ['to_review', 'saved', 'empty'] as const;
+export const SIDEBAR_STATUSES = ['to_review', 'running', 'saved', 'empty'] as const;
 export type SidebarStatus = (typeof SIDEBAR_STATUSES)[number];
 
 export const SIDEBAR_STATUS_META = {
   to_review: { label: 'To review', hint: 'A batch or chat proposal waits for review' },
+  running: {
+    label: 'Running',
+    hint: 'An agent is working on it now: a batch run queued or running, or a chat replying'
+  },
   saved: { label: 'Saved', hint: 'Has saved strokes' },
   empty: { label: 'Empty', hint: 'No strokes saved yet' }
 } as const satisfies Record<SidebarStatus, { label: string; hint: string }>;
@@ -55,9 +59,14 @@ const ACTIVE = new Set<BatchItemStatus>(ACTIVE_ITEM_STATUSES);
 export const hasActiveBatchRun = (g: Pick<SidebarGesture, 'batches'>) =>
   g.batches.some((batch) => ACTIVE.has(batch.status));
 
+/** An agent works on it right now: a batch run waits or runs, or one of its chats is replying. */
+export const isAgentWorking = (g: Pick<SidebarGesture, 'batches' | 'streaming'>) =>
+  g.streaming || hasActiveBatchRun(g);
+
 /** Does the gesture show under this status chip? */
 export function matchesStatus(g: SidebarGesture, status: SidebarStatus): boolean {
   if (status === 'to_review') return hasPendingProposal(g);
+  if (status === 'running') return isAgentWorking(g);
   if (status === 'empty') return g.strokes === 0;
   return g.strokes > 0;
 }
@@ -242,6 +251,7 @@ export function statusCounts(all: readonly SidebarGesture[], script: number | 'a
   const count = (status: SidebarStatus) => inScript.filter((g) => matchesStatus(g, status)).length;
   return {
     to_review: count('to_review'),
+    running: count('running'),
     saved: count('saved'),
     empty: count('empty')
   } satisfies Record<SidebarStatus, number>;

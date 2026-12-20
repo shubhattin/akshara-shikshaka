@@ -5,6 +5,7 @@ import { ChevronRightIcon, ExternalLinkIcon } from 'lucide-react';
 import { z } from 'zod';
 import { GestureInspectByIdDialog, LazyGestureThumb } from '~/components/gesture/LazyGestureThumb';
 import { Button } from '~/components/ui/button';
+import { Spinner } from '~/components/ui/spinner';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '~/components/ui/collapsible';
 import { Tabs, TabsList, TabsTrigger } from '~/components/ui/tabs';
 import { useStoredValue } from '~/hooks/use_stored_value';
@@ -126,6 +127,14 @@ function GestureRowState({
   if (batchStatus && !SETTLED_ITEM_STATUSES.has(batchStatus)) {
     return <BatchStatusBadge status={batchStatus} stuck={false} />;
   }
+  if (gesture.streaming) {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-md border border-primary/40 bg-primary/10 px-1.5 py-px text-[11px] leading-4 font-medium text-primary">
+        <Spinner className="size-2.5" />
+        Working
+      </span>
+    );
+  }
   if (hasPendingProposal(gesture)) {
     return (
       <span className="inline-flex items-center rounded-md border border-amber-500/40 bg-amber-500/10 px-1.5 py-px text-[11px] leading-4 font-medium text-amber-700 dark:text-amber-300">
@@ -200,12 +209,6 @@ function GestureRow({
               {showScript ? `${scriptName(gesture.script_id)} · ` : ''}
               {chats.length} {chats.length === 1 ? 'chat' : 'chats'}
             </span>
-            {gesture.streaming ? (
-              <span
-                title="A chat is replying"
-                className="size-1.5 shrink-0 animate-pulse rounded-full bg-primary"
-              />
-            ) : null}
             <GestureRowState gesture={gesture} batchStatus={batchStatus} />
           </button>
         </div>

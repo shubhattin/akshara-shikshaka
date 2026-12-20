@@ -42,7 +42,7 @@ const inspectGlyphTool = tool<InspectGlyphInput, InspectGlyphOutput>({
 
 const traceStrokesTool = tool<TraceStrokesInput, TraceStrokesOutput>({
   description:
-    'Draw a draft of the gesture: strokes in writing order, each a walk over the skeleton graph (path, optionally with knot loops "K1"), freehand waypoints, a dot, or a stroke of the base akṣara ({"base": n}). Returns self-checks (coverage of the glyph, ink, retracing, dots) and images of the draft, its order and close-ups of knots and crossings (a draft built on base strokes: no order strip, and close-ups only where its new strokes go). Look at the images, fix and call again until it is right.',
+    'Draw a draft of the gesture: strokes in writing order, each a walk over the skeleton graph (path, optionally with knot loops "K1"), freehand waypoints, a dot, or a stroke of the base akṣara ({"base": n}). Returns self-checks (coverage of the glyph, ink, retracing, dots, loops that fight the flow, strokes that go in and back out of a filled curl) and images of the draft, its order and close-ups of knots and crossings (a draft built on base strokes: no order strip, and close-ups only where its new strokes go). Look at the images, fix and call again until it is right.',
   inputSchema: trace_strokes_input_schema,
   outputSchema: z.custom<TraceStrokesOutput>(),
   toModelOutput: ({ toolCallId, output }) => {

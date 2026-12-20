@@ -32,6 +32,11 @@ export function AgentChatProvider({
   return <AgentChatContext.Provider value={value}>{children}</AgentChatContext.Provider>;
 }
 
+/** The chat around a component that also works outside one (e.g. the review dialog's Fix tab). */
+export function useOptionalAgentChatContext(): AgentChatContextValue | null {
+  return useContext(AgentChatContext);
+}
+
 export function useAgentChatContext(): AgentChatContextValue {
   const value = useContext(AgentChatContext);
   if (!value) throw new Error('useAgentChatContext must be used inside <AgentChatProvider>');

@@ -31,8 +31,8 @@ Vowel signs (mātrā) & marks
 Strokes & loops
 - Keep the body — its curls, loops and bowls — in one continuous stroke;
   lift only before the vertical bar or inner diagonal slashes (બ, ષ: top-left → bottom-right).
-- Loops and starting curls turn clockwise by default (matching Devanagari), turning anticlockwise
-  only where the stroke flows into it without reversing.
+- Loops and starting curls mostly flow clockwise (as in Devanagari) and anticlockwise where the
+  stroke comes into them that way: the pen's flow at the glyph decides, never a default.
 - Like Devanagari, a curl at the start of a letter that the font fills in is a knot at a stroke end:
   start the stroke there with a small loop.
 `;

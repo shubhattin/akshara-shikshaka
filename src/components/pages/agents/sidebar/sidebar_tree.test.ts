@@ -150,6 +150,14 @@ describe('status chips', () => {
         ],
         1
       )
-    ).toEqual({ to_review: 1, saved: 1, empty: 1 });
+    ).toEqual({ to_review: 1, running: 0, saved: 1, empty: 1 });
+  });
+
+  it('shows gestures an agent works on now under running (batch run or a replying chat)', () => {
+    expect(matchesStatus(g({ id: 1, streaming: true }), 'running')).toBe(true);
+    expect(matchesStatus(g({ id: 1, batches: [batch(1, 'queued')] }), 'running')).toBe(true);
+    expect(matchesStatus(g({ id: 1, batches: [batch(1, 'running')] }), 'running')).toBe(true);
+    expect(matchesStatus(g({ id: 1, batches: [batch(1, 'proposed')] }), 'running')).toBe(false);
+    expect(matchesStatus(g({ id: 1 }), 'running')).toBe(false);
   });
 });

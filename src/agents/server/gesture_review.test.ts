@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { signTransferToolCallId } from '~/agents/batch';
 import type { ProposedGesture } from '~/agents/gesture_creator/schemas';
+import type { AgentUIMessage } from '~/agents/ui_message';
+import { lastProposalIn } from './batch_settle';
 import {
   extractLatestProposal,
+  findProposalDraft,
   pickPendingChatCandidate,
   resolveLatestReviewProposal,
   type ChatProposalCandidate,
@@ -244,5 +247,69 @@ describe('extractLatestProposal', () => {
     );
     expect(found?.toolCallId).toBe('tc-2');
     expect(found?.proposal.summary).toBe('second');
+  });
+});
+
+describe('the draft behind a proposal (review dialog Fix tab) and the newest proposal', () => {
+  const trace: AgentUIMessage['parts'][number] = {
+    type: 'tool-trace_strokes',
+    toolCallId: 'trace-1',
+    state: 'output-available',
+    input: { gesture_id: 10, strokes: [{ path: ['N1', 'E1', 'N2'], label: 'Bar' }] },
+    output: {
+      gesture_id: 10,
+      glyph: { font_family: 'Noto_Sans_Devanagari', font_size: 16, text_center_offset: [0, 0] },
+      ok: true,
+      strokes: [
+        {
+          index: 0,
+          label: 'Bar',
+          points: [
+            [100, 100],
+            [200, 100]
+          ],
+          length: 100,
+          start: [100, 100],
+          end: [200, 100],
+          off_ink: 0
+        }
+      ],
+      coverage: 1,
+      uncovered: [],
+      retraced: 0,
+      missed_dots: [],
+      issues: [],
+      images: {}
+    }
+  };
+  const propose = (
+    id: string,
+    traceId: string,
+    summary: string
+  ): AgentUIMessage['parts'][number] => ({
+    type: 'tool-propose_gesture',
+    toolCallId: id,
+    state: 'output-available',
+    input: { trace_id: traceId, summary, pace_ms: 600, anim_fn: 'linear' },
+    output: { ok: true, proposal: makeProposal(10, summary) }
+  });
+  const messages: AgentUIMessage[] = [
+    { id: 'a1', role: 'assistant', parts: [trace, propose('p1', 'trace-1', 'first')] },
+    { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'loop the knot' }] },
+    { id: 'a2', role: 'assistant', parts: [propose('p2', 'trace-1', 'steered')] }
+  ];
+
+  it('finds the trace a proposal was made from, plan and points', () => {
+    const draft = findProposalDraft(messages, 'p2');
+    expect(draft?.id).toBe('trace-1');
+    expect(draft?.strokes[0]?.spec).toEqual({ path: ['N1', 'E1', 'N2'], label: 'Bar' });
+    expect(draft?.strokes[0]?.points).toHaveLength(2);
+    expect(findProposalDraft(messages, 'missing')).toBeNull();
+  });
+
+  it('takes the newest proposal (what the batch item follows after a steer)', () => {
+    expect(lastProposalIn(messages)?.toolCallId).toBe('p2');
+    expect(lastProposalIn(messages.slice(0, 2))?.proposal.summary).toBe('first');
+    expect(lastProposalIn([messages[1]!])).toBeNull();
   });
 });

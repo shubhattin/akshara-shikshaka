@@ -1,4 +1,9 @@
-import { useCallback, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import {
+  useCallback,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode
+} from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { Provider as JotaiProvider } from 'jotai';
@@ -8,6 +13,7 @@ import {
   ChevronRightIcon,
   ExternalLinkIcon,
   MessagesSquareIcon,
+  PencilRulerIcon,
   SendIcon,
   SparklesIcon,
   TriangleAlertIcon,
@@ -17,8 +23,14 @@ import {
 import { toast } from 'sonner';
 import { useTRPC } from '~/api/client';
 import type { AppRouter } from '~/api/trpc_router';
-import type { ProposedGesture } from '~/agents/gesture_creator/schemas';
+import type { DraftEditData, ProposedGesture } from '~/agents/gesture_creator/schemas';
 import { GesturePreview, type InspectOptions } from '~/components/gesture/GesturePreview';
+import {
+  ReplayControls,
+  usePlayTogether,
+  useReplayPrefs,
+  type ReplayPrefs
+} from '~/components/gesture/ReplayControls';
 import Practice from '~/components/pages/practice/Practice';
 import {
   AlertDialog,
@@ -36,11 +48,13 @@ import { Input } from '~/components/ui/input';
 import { Skeleton } from '~/components/ui/skeleton';
 import { Spinner } from '~/components/ui/spinner';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '~/components/ui/tabs';
+import { cn } from '~/lib/utils';
 import { get_script_from_id } from '~/state/lang_list';
 import type { Gesture } from '~/tools/stroke_data/types';
 import type { inferRouterOutputs } from '@trpc/server';
 import { invalidateBatch } from '../batches/batch_invalidate';
 import { formatUsd } from '../batches/batch_format';
+import { DraftEditor } from '../gesture/DraftEditor';
 import { useGlyphBackground } from '../gesture/use_glyph_background';
 import { GestureChats } from '../gesture_hub/GestureChats';
 import { GestureHistory } from '../gesture_hub/GestureHistory';
@@ -49,7 +63,7 @@ import { useRefreshGesture } from '../gesture_hub/use_refresh_gesture';
 import type { ReviewSession, SetReviewSession } from './ReviewDialogContext';
 import { advanceSessionAfterSettle, resolveReviewShortcut } from './review_shortcuts';
 
-type ReviewTab = 'review' | 'practice' | 'details';
+type ReviewTab = 'review' | 'fix' | 'practice' | 'details';
 type RouterOutputs = inferRouterOutputs<AppRouter>;
 type ReviewData = RouterOutputs['agents']['gesture_review'];
 type LatestProposal = NonNullable<ReviewData['latest_proposal']>;
@@ -83,6 +97,8 @@ async function postSteerRequest(body: {
   gesture_id: number;
   chat_id: string | null;
   text: string;
+  draft_edit?: DraftEditData;
+  batch_id?: number;
 }): Promise<{ chat_id: string }> {
   const response = await fetch('/api/agents/steer', {
     method: 'POST',
@@ -214,6 +230,32 @@ function ReviewHeader({
   );
 }
 
+/** An agent is working on this gesture now (a batch run, or a steer from here or the chat). */
+function AgentWorkingNote({ hasProposal }: { hasProposal: boolean }) {
+  return (
+    <p
+      role="status"
+      className="flex items-center gap-2 rounded-lg border border-primary/40 bg-primary/5 px-3 py-2 text-xs text-primary"
+    >
+      <Spinner className="size-3.5" />
+      {hasProposal
+        ? 'An agent is working on a new version. It replaces this proposal here when it lands; step to Next meanwhile.'
+        : 'An agent is tracing this gesture. Its proposal appears here when it lands; step to Next meanwhile.'}
+    </p>
+  );
+}
+
+/** The proposal (dimmed while an agent replaces it). */
+function ProposalFrame({ dimmed, children }: { dimmed: boolean; children: ReactNode }) {
+  return (
+    <div
+      className={cn('rounded-xl ring-1 ring-primary/60 transition-opacity', dimmed && 'opacity-50')}
+    >
+      {children}
+    </div>
+  );
+}
+
 function ReviewStage({
   gesture,
   latest,
@@ -227,7 +269,9 @@ function ReviewStage({
   steerText,
   onSteerTextChange,
   steerPending,
-  onSubmitSteer
+  onSubmitSteer,
+  replay,
+  onReplayChange
 }: {
   gesture: ReviewData['gesture'];
   latest: LatestProposal | null;
@@ -242,7 +286,11 @@ function ReviewStage({
   onSteerTextChange: (value: string) => void;
   steerPending: boolean;
   onSubmitSteer: () => void;
+  replay: ReplayPrefs;
+  onReplayChange: (patch: Partial<ReplayPrefs>) => void;
 }) {
+  const { token: playToken, playAll } = usePlayTogether();
+  const previewProps = { speed: replay.speed, showStrokeOrder: replay.numbers, playToken };
   const compareInspect: InspectOptions | undefined = latest
     ? saved.length > 0
       ? {
@@ -261,9 +309,20 @@ function ReviewStage({
     : undefined;
 
   const steerDisabled = steerPending || runActive;
+  const shown = latest ? proposed.length + saved.length : saved.length;
 
   return (
     <div className="flex flex-col gap-3">
+      {runActive ? <AgentWorkingNote hasProposal={!!latest} /> : null}
+      {shown > 0 ? (
+        <ReplayControls
+          prefs={replay}
+          onChange={onReplayChange}
+          onPlayAll={playAll}
+          playAllLabel={latest && saved.length > 0 ? 'Play both' : 'Play'}
+          className="justify-end"
+        />
+      ) : null}
       {latest ? (
         <>
           {saved.length > 0 ? (
@@ -276,19 +335,21 @@ function ReviewStage({
                   gestures={saved}
                   backgroundSrc={currentBg}
                   inspect={compareInspect}
+                  {...previewProps}
                 />
               </figure>
               <figure className="flex flex-col gap-1.5">
                 <figcaption className="text-xs font-semibold tracking-wide text-primary uppercase">
                   New proposal · {proposed.length} strokes
                 </figcaption>
-                <div className="rounded-xl ring-1 ring-primary/60">
+                <ProposalFrame dimmed={runActive}>
                   <GesturePreview
                     gestures={proposed}
                     backgroundSrc={proposalBg}
                     inspect={compareInspect}
+                    {...previewProps}
                   />
-                </div>
+                </ProposalFrame>
               </figure>
             </div>
           ) : (
@@ -296,13 +357,14 @@ function ReviewStage({
               <span className="text-xs font-semibold tracking-wide text-primary uppercase">
                 New proposal · {proposed.length} strokes
               </span>
-              <div className="rounded-xl ring-1 ring-primary/60">
+              <ProposalFrame dimmed={runActive}>
                 <GesturePreview
                   gestures={proposed}
                   backgroundSrc={proposalBg}
                   inspect={compareInspect}
+                  {...previewProps}
                 />
-              </div>
+              </ProposalFrame>
             </div>
           )}
 
@@ -339,6 +401,7 @@ function ReviewStage({
               title: `${gesture.text} — saved v${gesture.revision}`,
               label: `Saved · v${gesture.revision}`
             }}
+            {...previewProps}
           />
         </div>
       ) : (
@@ -378,6 +441,63 @@ function ReviewStage({
         </Button>
       </form>
     </div>
+  );
+}
+
+/**
+ * The proposal's draft in the draft editor, as in the chat: ring areas with notes, reorder,
+ * reverse, split, join or delete strokes, then send — the agent fixes it in the background.
+ */
+function ReviewFixTab({
+  latest,
+  active,
+  busy,
+  onSend
+}: {
+  latest: LatestProposal | null;
+  /** The tab is open (the draft loads only then) */
+  active: boolean;
+  /** An agent is replying, or a send is on its way */
+  busy: boolean;
+  onSend: (edit: DraftEditData, note: string) => void;
+}) {
+  const trpc = useTRPC();
+  const chatId = latest?.chat_id ?? null;
+  const toolCallId = latest?.tool_call_id ?? null;
+  const draft_q = useQuery(
+    trpc.agents.review_draft.queryOptions(
+      { chat_id: chatId ?? '', tool_call_id: toolCallId ?? '' },
+      { enabled: active && !!chatId && !!toolCallId, staleTime: 60_000 }
+    )
+  );
+  if (!latest) {
+    return (
+      <p className="py-10 text-center text-sm text-muted-foreground">
+        No proposal to fix yet. Ask the agent to trace it from the first tab.
+      </p>
+    );
+  }
+  if (!chatId || !toolCallId || (draft_q.isSuccess && !draft_q.data)) {
+    return (
+      <p className="mx-auto max-w-md py-10 text-center text-sm text-muted-foreground">
+        This proposal has no agent draft to edit (it was transferred from the base without a trace).
+        Steer it with a note on the first tab: once the agent has traced it, its draft can be edited
+        here.
+      </p>
+    );
+  }
+  if (draft_q.isError) {
+    return <p className="py-10 text-center text-sm text-destructive">{draft_q.error.message}</p>;
+  }
+  if (!draft_q.data) return <Skeleton className="aspect-square w-full max-w-md" />;
+  return (
+    <DraftEditor
+      key={draft_q.data.id}
+      source={draft_q.data}
+      title="Fix the proposal"
+      replying={busy}
+      onSend={onSend}
+    />
   );
 }
 
@@ -552,6 +672,9 @@ function ReviewTabsBody({
   onSteerTextChange,
   steerPending,
   onSubmitSteer,
+  onSendEdit,
+  replay,
+  onReplayChange,
   onClose,
   onSelectSibling
 }: {
@@ -570,6 +693,9 @@ function ReviewTabsBody({
   onSteerTextChange: (value: string) => void;
   steerPending: boolean;
   onSubmitSteer: () => void;
+  onSendEdit: (edit: DraftEditData, note: string) => void;
+  replay: ReplayPrefs;
+  onReplayChange: (patch: Partial<ReplayPrefs>) => void;
   onClose: () => void;
   onSelectSibling: (gestureId: number) => void;
 }) {
@@ -603,6 +729,17 @@ function ReviewTabsBody({
           onSteerTextChange={onSteerTextChange}
           steerPending={steerPending}
           onSubmitSteer={onSubmitSteer}
+          replay={replay}
+          onReplayChange={onReplayChange}
+        />
+      </TabsContent>
+
+      <TabsContent value="fix" className="mt-0">
+        <ReviewFixTab
+          latest={latest}
+          active={tab === 'fix'}
+          busy={runActive || steerPending}
+          onSend={onSendEdit}
         />
       </TabsContent>
 
@@ -767,24 +904,37 @@ function useReviewDialogController(session: ReviewSession, onSessionChange: SetR
   // Only reuse a focused chat for this gesture (never an unrelated free chat).
   const activeChatId = latest?.chat_id ?? data?.chats.find((c) => c.focused)?.id ?? null;
 
-  const handleSteer = () => {
-    const text = steerText.trim();
-    if (!text || steer_mut.isPending || runActive) return;
+  const sendSteer = (input: { text: string; draftEdit?: DraftEditData }) => {
+    if (steer_mut.isPending || runActive) return;
+    if (!input.text && !input.draftEdit) return;
     const capturedId = gestureId;
     steer_mut.mutate(
-      { gesture_id: capturedId, chat_id: activeChatId, text },
+      {
+        gesture_id: capturedId,
+        chat_id: activeChatId,
+        text: input.text,
+        draft_edit: input.draftEdit,
+        batch_id: session.batchId ?? latest?.batch_id ?? undefined
+      },
       {
         onSuccess: () => {
-          setSteerText('');
-          toast.success('Sent to agent — running in background');
+          if (input.draftEdit) setTab('review');
+          else setSteerText('');
+          toast.success('Sent to agent — working in the background');
+          // the review, the board and the sidebar pick up "working" now and poll until it lands
           refreshGesture(capturedId);
         },
         onError: (error) => toast.error(error.message)
       }
     );
   };
+  const handleSteer = () => sendSteer({ text: steerText.trim() });
+  const handleSendEdit = (edit: DraftEditData, note: string) =>
+    sendSteer({ text: note, draftEdit: edit });
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    // the draft editor takes its own keys (and a stray J must not drop an edit in progress)
+    if (tab === 'fix') return;
     const insideDialog = event.target instanceof Node && event.currentTarget.contains(event.target);
     const action = resolveReviewShortcut({
       key: event.key,
@@ -843,6 +993,7 @@ function useReviewDialogController(session: ReviewSession, onSessionChange: SetR
     handleAccept,
     handleReject,
     handleSteer,
+    handleSendEdit,
     handleKeyDown
   };
 }
@@ -863,6 +1014,7 @@ export function GestureReviewDialog({
 }) {
   const navigate = useNavigate();
   const c = useReviewDialogController(session, onSessionChange);
+  const replay = useReplayPrefs();
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -888,13 +1040,19 @@ export function GestureReviewDialog({
         <Tabs
           value={c.tab}
           onValueChange={(value) =>
-            c.setTab(value === 'practice' || value === 'details' ? value : 'review')
+            c.setTab(
+              value === 'fix' || value === 'practice' || value === 'details' ? value : 'review'
+            )
           }
           className="flex min-h-0 flex-1 flex-col"
         >
           <div className="border-b border-border/60 bg-muted/20 px-4 py-1.5">
             <TabsList>
               <TabsTrigger value="review">{c.reviewTabLabel}</TabsTrigger>
+              <TabsTrigger value="fix" disabled={!c.latest}>
+                <PencilRulerIcon />
+                Fix
+              </TabsTrigger>
               <TabsTrigger value="practice" disabled={!c.hasPractice}>
                 Practice
               </TabsTrigger>
@@ -921,6 +1079,9 @@ export function GestureReviewDialog({
               onSteerTextChange={c.setSteerText}
               steerPending={c.steerPending}
               onSubmitSteer={c.handleSteer}
+              onSendEdit={c.handleSendEdit}
+              replay={replay.prefs}
+              onReplayChange={replay.update}
               onClose={onClose}
               onSelectSibling={(id) => onSessionChange({ gestureIds: [id], index: 0 })}
             />

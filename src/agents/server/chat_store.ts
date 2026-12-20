@@ -6,6 +6,7 @@ import { BadRequestError, NotFoundError } from '~/effect/errors';
 import type { AgentKind } from '~/agents/agent_kinds';
 import type { AgentModelId } from '~/agents/models';
 import type { AgentUIMessage } from '~/agents/ui_message';
+import { followNewChatProposal } from './batch_settle';
 import { chatGestureLinks, type ChatGestureLink } from './chat_gestures';
 import { savedStrokeCount } from './stroke_count';
 import { STALE_RUN_MS } from '~/agents/batch';
@@ -247,6 +248,7 @@ export const saveAgentMessages = Effect.fn('agents.save_messages')(function* (in
       }
     }
     await linkChatGestures(tx, input.chatId, chatGestureLinks(messages));
+    await followNewChatProposal(tx, { chatId: input.chatId, newest: messages.at(-1) });
     await tx
       .update(agent_chats)
       .set({

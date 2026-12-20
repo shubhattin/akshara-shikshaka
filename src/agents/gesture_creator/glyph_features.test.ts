@@ -126,6 +126,48 @@ describe('knots on filled Devanagari curls', () => {
     expect(topOfLoop(forced.strokes[0]!.points, knot)).toBe('left');
   });
 
+  it('turns the right-side loop of ऋ with the flow (anticlockwise) and flags a forced clockwise one', async () => {
+    // as saved in production: Noto Sans 12, offset -3,-20 (the batch that drew it clockwise)
+    const RI = { ...glyph(17, 'ऋ', 'Noto_Sans_Devanagari'), font_size: 12 };
+    RI.text_center_offset = [-3, -20];
+    const harness = harnessFor(RI);
+    const out = await harness.inspect({ gesture_id: 17 }, signal);
+    const knot = out.knots![0]!;
+    const right = (token: string) => ({ path: ['N7', 'E9', token, 'N10'], label: 'Right loop' });
+    const flowing = await harness.trace({ gesture_id: 17, strokes: [right('K1')] }, signal);
+    expect(flowing.strokes[0]!.loops).toEqual([{ knot: 'K1', turn: 'ccw' }]);
+    expect(topOfLoop(flowing.strokes[0]!.points, knot)).toBe('left');
+    expect(flowing.issues.some((issue) => issue.includes("against the pen's flow"))).toBe(false);
+    // a loop with a hole: it reaches well out from the knot's centre on every side
+    const inKnot = flowing.strokes[0]!.points.filter(
+      (p) => Math.hypot(p[0] - knot.x, p[1] - knot.y) < knot.r * 1.2
+    );
+    const far = inKnot.filter((p) => Math.hypot(p[0] - knot.x, p[1] - knot.y) > knot.r * 0.5);
+    expect(far.length / inKnot.length).toBeGreaterThan(0.6);
+
+    const forced = await harness.trace({ gesture_id: 17, strokes: [right('K1:cw')] }, signal);
+    expect(forced.strokes[0]!.loops).toEqual([{ knot: 'K1', turn: 'cw' }]);
+    expect(forced.issues.find((issue) => issue.includes('forced clockwise'))).toMatch(
+      /arrives circling it anticlockwise/
+    );
+  });
+
+  it('flags a stroke that goes into the filled curl of ई and straight back out', async () => {
+    const II = { ...glyph(5, 'ई', 'Noto_Sans_Devanagari'), font_size: 15 };
+    II.text_center_offset = [-2, 7];
+    const harness = harnessFor(II);
+    await harness.inspect({ gesture_id: 5 }, signal);
+    const hairpin = await harness.trace(
+      {
+        gesture_id: 5,
+        strokes: [{ path: ['N4', 'E4', 'N7', 'E6', 'N6', 'E6', 'N7', 'E7', 'N8'], label: 'Body' }]
+      },
+      signal
+    );
+    expect(hairpin.ok).toBe(false);
+    expect(hairpin.issues.join('\n')).toMatch(/filled-in curl .* straight back out/);
+  });
+
   it('does not take the thick bottom of a Telugu bowl for a knot', async () => {
     const TELUGU_A = { ...glyph(8, 'అ', 'Noto_Sans_Telugu'), script_id: 2 };
     const out = await harnessFor(TELUGU_A).inspect({ gesture_id: 8 }, signal);

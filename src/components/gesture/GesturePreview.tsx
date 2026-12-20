@@ -1,10 +1,11 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { Maximize2Icon, PlayIcon, SquareIcon } from 'lucide-react';
 import { Button } from '~/components/ui/button';
 import { cn } from '~/lib/utils';
 import type { Gesture } from '~/tools/stroke_data/types';
 import { GestureInspectorDialog, type InspectPane } from './GestureInspectorDialog';
 import { GestureSvg } from './GestureSvg';
+import { usePlayOnToken } from './ReplayControls';
 import { orderedStrokes, useStrokePlayer } from './use_stroke_player';
 
 /** How the inspector opened from a preview is titled, and what it shows. */
@@ -34,7 +35,9 @@ export function GesturePreview({
   backgroundSrc,
   size = 'full',
   inspect = {},
-  onInspect
+  onInspect,
+  speed = 1,
+  playToken
 }: {
   gestures: Gesture[];
   className?: string;
@@ -48,9 +51,15 @@ export function GesturePreview({
    * dialog with it)
    */
   onInspect?: () => void;
+  /** Replay speed of ▶ (1 = the gesture's own timing) */
+  speed?: number;
+  /** Bump to replay from the start (e.g. "Play both" over two previews) */
+  playToken?: number;
 }) {
   const ordered = useMemo(() => orderedStrokes(gestures), [gestures]);
-  const { playback, play, stop } = useStrokePlayer(ordered);
+  const { playback, play, stop } = useStrokePlayer(ordered, speed);
+  const replay = useCallback(() => void play(), [play]);
+  usePlayOnToken(playToken, replay);
   const [inspecting, setInspecting] = useState(false);
   const canInspect = inspect !== false && ordered.length > 0;
 

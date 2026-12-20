@@ -27,6 +27,6 @@ Strokes
   From there it goes up the left side and over the top arc clockwise, then down the right.
 - ଇ: from the bottom-left through the small loops at the bottom,
   then up the left side and over the big top arc, clockwise, down to the tail.
-- Loops and top arcs turn clockwise by default; keep the loops, the left side and the arc
-  in one stroke, lifting only before the vertical bar.
+- Loops and top arcs mostly flow clockwise (the pen's flow at the glyph decides); keep the loops,
+  the left side and the arc in one stroke, lifting only before the vertical bar.
 `;

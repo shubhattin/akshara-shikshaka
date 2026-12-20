@@ -37,5 +37,6 @@ Strokes
 - The body usually starts in its inner curl — the small hook or loop inside the letter (অ, এ, ন) —
   and winds outward from it.
   A knot at a stroke's end is that curl: start the stroke there with a small loop.
-- Loops and curves mostly turn clockwise (ত, ড, ভ, হ, অ, এ); চ turns anticlockwise.
+- Loops and curves mostly flow clockwise (ত, ড, ভ, হ, অ, এ); চ flows anticlockwise. The pen's flow
+  at the glyph decides, never a default.
 `;

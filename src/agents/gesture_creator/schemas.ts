@@ -124,7 +124,7 @@ export const stroke_spec_schema = z.union([
         .array(z.string())
         .min(1)
         .describe(
-          'Node, edge, node, edge, … e.g. ["N2","E2","N4","E1","N6"]. Loop edges take a direction: "E4:cw" / "E4:ccw" (as seen on screen). Lift the pen mid-edge with "E2|to=240,120" (stop near that point) or start mid-edge with "E2|from=240,120". Add a knot anywhere in the path ("K1", "K1:ccw") to draw a small closed loop inside it where the stroke passes.'
+          'Node, edge, node, edge, … e.g. ["N2","E2","N4","E1","N6"]. Loop edges take a direction: "E4:cw" / "E4:ccw" (as seen on screen). Lift the pen mid-edge with "E2|to=240,120" (stop near that point) or start mid-edge with "E2|from=240,120". Add a knot anywhere in the path ("K1") to draw a loop inside it where the stroke passes; it turns the way the pen flows into it ("K1:ccw" forces a direction, only when the admin names one).'
         ),
       label: stroke_label_schema
     })
@@ -178,6 +178,8 @@ export type TracedStroke = {
   end: [number, number];
   /** Share of points outside the glyph ink */
   off_ink: number;
+  /** The loops drawn in knots (K…) and the way each turned as seen on screen */
+  loops?: { knot: string; turn: 'cw' | 'ccw' }[];
 };
 
 /** The glyph settings a draft was traced against; a proposal is refused if they changed since. */

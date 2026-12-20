@@ -2,6 +2,7 @@ import { createFileRoute } from '@tanstack/react-router';
 import { Effect } from 'effect';
 import { z } from 'zod';
 import { agent_model_id_schema } from '~/agents/models';
+import { draft_edit_schema } from '~/agents/gesture_creator/schemas';
 import { prepareSteerGestureRun } from '~/agents/server/gesture_review';
 import { startAgentTurn } from '~/agents/server/run_turn';
 import { enqueueBackground } from '~/effect/background';
@@ -9,12 +10,19 @@ import { runRouteEffect } from '~/effect/run';
 import { getServerUserSession$ } from '~/lib/get_auth_from_cookie';
 import { isSameOriginRequest } from '~/lib/same_origin';
 
-const body_schema = z.object({
-  gesture_id: z.int().positive(),
-  chat_id: z.string().min(1).max(64).nullable().optional(),
-  text: z.string().trim().min(1).max(2000),
-  model: agent_model_id_schema.optional()
-});
+const body_schema = z
+  .object({
+    gesture_id: z.int().positive(),
+    chat_id: z.string().min(1).max(64).nullable().optional(),
+    text: z.string().trim().max(2000).default(''),
+    /** An edit of the proposal's draft (the dialog's Fix tab): its base trace is in `chat_id` */
+    draft_edit: draft_edit_schema.optional(),
+    batch_id: z.int().positive().optional(),
+    model: agent_model_id_schema.optional()
+  })
+  .refine((body) => body.text.length > 0 || body.draft_edit !== undefined, {
+    message: 'Send a note or an edited draft'
+  });
 
 /**
  * Start a background Gesture Creator turn from the Review Dialog. Lives under `/api/agents/**`
@@ -38,6 +46,8 @@ async function handleSteer(request: Request): Promise<Response> {
         gestureId: parsed.data.gesture_id,
         chatId: parsed.data.chat_id,
         text: parsed.data.text,
+        draftEdit: parsed.data.draft_edit,
+        batchId: parsed.data.batch_id,
         model: parsed.data.model,
         userId: user.id
       });

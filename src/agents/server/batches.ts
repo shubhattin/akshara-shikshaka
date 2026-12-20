@@ -33,10 +33,11 @@ import {
 } from '~/agents/batch';
 import { AGENT_KIND_META } from '~/agents/agent_kinds';
 import { agent_model_id_schema, coerceAgentModelId } from '~/agents/models';
-import { proposed_gesture_schema, type ProposedGesture } from '~/agents/gesture_creator/schemas';
+import type { ProposedGesture } from '~/agents/gesture_creator/schemas';
 import type { AgentUIMessage } from '~/agents/ui_message';
 import { appRuntime } from '~/effect/runtime';
 import { createAgentChat, liveStreaming, loadAgentMessages, requestChatStop } from './chat_store';
+import { lastProposalIn } from './batch_settle';
 import { getGestureForAgent, saveProposal } from './gestures';
 import { startAgentTurn } from './run_turn';
 import { canTrySignTransfer, trySignTransferForGesture } from './sign_transfer';
@@ -256,18 +257,6 @@ function firstMessage(batch: Batch, item: BatchItem, gesture: { id: number; stro
 
 const CANCEL_POLL_MS = 5_000;
 
-const lastProposal = (messages: AgentUIMessage[]) => {
-  for (const message of [...messages].reverse()) {
-    for (const part of [...message.parts].reverse()) {
-      if (part.type !== 'tool-propose_gesture' || part.state !== 'output-available') continue;
-      if (!part.output.ok) continue;
-      const parsed = proposed_gesture_schema.safeParse(part.output.proposal);
-      if (parsed.success) return { proposal: parsed.data, toolCallId: part.toolCallId };
-    }
-  }
-  return null;
-};
-
 const lastWords = (messages: AgentUIMessage[]) => {
   const reply = [...messages].reverse().find((message) => message.role === 'assistant');
   const text = reply?.parts
@@ -428,7 +417,7 @@ export const runBatchItem = Effect.fn('batches.run_item')(function* (
     }
     if (outcome.aborted) return yield* finish('cancelled', { cost, error: 'Stopped' });
 
-    const found = lastProposal(messages);
+    const found = lastProposalIn(messages);
     if (!found) return yield* finish('no_proposal', { cost, error: lastWords(messages) });
 
     const set = {
@@ -835,6 +824,8 @@ export const listBatchProposals = Effect.fn('batches.proposals')(function* (inpu
         cost: agent_batch_items.cost,
         proposal: agent_batch_items.proposal,
         based_on_revision: agent_batch_items.based_on_revision,
+        /** The run's chat is replying (the admin steered it): a newer proposal is on its way */
+        replying: sql<boolean>`coalesce(${liveStreaming}, false)`,
         /** Order of the key's chapter in the default language (null: uncategorized) */
         category_order: lesson_categories.order,
         /**
@@ -858,6 +849,7 @@ export const listBatchProposals = Effect.fn('batches.proposals')(function* (inpu
       })
       .from(agent_batch_items)
       .innerJoin(text_gestures, eq(text_gestures.id, agent_batch_items.text_gesture_id))
+      .leftJoin(agent_chats, eq(agent_chats.id, agent_batch_items.chat_id))
       // read-only ordering hints, so the review grid can show series in lesson order
       .leftJoin(
         gesture_text_key_lesson_category_join,
@@ -885,6 +877,8 @@ export const listBatchProposals = Effect.fn('batches.proposals')(function* (inpu
       .limit(500)
   );
   return rows.flatMap((row) =>
-    row.proposal ? [{ ...row, proposal: row.proposal satisfies ProposedGesture }] : []
+    row.proposal
+      ? [{ ...row, replying: !!row.replying, proposal: row.proposal satisfies ProposedGesture }]
+      : []
   );
 });

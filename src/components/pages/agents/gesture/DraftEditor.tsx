@@ -35,13 +35,17 @@ import {
 } from 'lucide-react';
 import { useTRPC } from '~/api/client';
 import { describeDirection, strokeColor } from '~/agents/gesture_creator/draft_plan';
-import { MAX_DRAFT_MARKS, type DraftMark } from '~/agents/gesture_creator/schemas';
+import {
+  MAX_DRAFT_MARKS,
+  type DraftEditData,
+  type DraftMark
+} from '~/agents/gesture_creator/schemas';
 import { Button } from '~/components/ui/button';
 import { Input } from '~/components/ui/input';
 import { Textarea } from '~/components/ui/textarea';
 import { cn } from '~/lib/utils';
 import { GESTURE_GAP_DURATION } from '~/tools/stroke_data/types';
-import { useAgentChatContext } from '../chat/agent_chat_context';
+import { useOptionalAgentChatContext } from '../chat/agent_chat_context';
 import { DraftCanvas, type DraftPlayback, type DraftTool } from './DraftCanvas';
 import {
   buildDraftEdit,
@@ -395,8 +399,22 @@ function footerHint(state: {
     : 'The agent keeps your changes and fixes what you marked.';
 }
 
-export function DraftEditor({ source, title }: { source: DraftSource; title: string }) {
-  const { replying, sendDraftEdit } = useAgentChatContext();
+export function DraftEditor({
+  source,
+  title,
+  onSend,
+  replying: replyingProp
+}: {
+  source: DraftSource;
+  title: string;
+  /** Send the edit somewhere other than the surrounding chat (the review dialog steers with it) */
+  onSend?: (edit: DraftEditData, note: string) => void;
+  /** The agent is replying (outside a chat): sending waits */
+  replying?: boolean;
+}) {
+  const chat = useOptionalAgentChatContext();
+  const replying = replyingProp ?? chat?.replying ?? false;
+  const sendDraftEdit = onSend ?? chat?.sendDraftEdit;
   const [strokes, setStrokes] = useState(() => initialStrokes(source));
   const [marks, setMarks] = useState<DraftMark[]>([]);
   const [note, setNote] = useState('');
@@ -447,7 +465,7 @@ export function DraftEditor({ source, title }: { source: DraftSource; title: str
   };
 
   const send = () => {
-    if (!dirty || replying || strokes.length === 0) return;
+    if (!dirty || replying || strokes.length === 0 || !sendDraftEdit) return;
     stop();
     sendDraftEdit(buildDraftEdit(source, strokes, marks), note.trim());
   };

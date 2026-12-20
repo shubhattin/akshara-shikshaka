@@ -25,6 +25,7 @@ import {
 import {
   addGestureAgentNote,
   getGestureReviewData,
+  getProposalDraft,
   listBatchPickerGestures,
   listGestureRevisions,
   revertGestureRevision,
@@ -160,6 +161,13 @@ const gesture_review_route = protectedAdminProcedure
   )
   .query(({ input }) =>
     runTrpcEffect(getGestureReviewData({ gestureId: input.gesture_id, batchId: input.batch_id }))
+  );
+
+/** The draft behind a chat's proposal, for the review dialog's Fix tab (loaded when it opens). */
+const review_draft_route = protectedAdminProcedure
+  .input(z.object({ chat_id: chat_id_schema, tool_call_id: z.string().min(1).max(200) }))
+  .query(({ input }) =>
+    runTrpcEffect(getProposalDraft({ chatId: input.chat_id, toolCallId: input.tool_call_id }))
   );
 
 const list_revisions_route = protectedAdminProcedure
@@ -308,6 +316,7 @@ export const agents_router = t.router({
   apply_gesture: apply_gesture_route,
   chats_for_gesture: chats_for_gesture_route,
   gesture_review: gesture_review_route,
+  review_draft: review_draft_route,
   list_revisions: list_revisions_route,
   revert_revision: revert_revision_route,
   set_agent_notes: set_agent_notes_route,

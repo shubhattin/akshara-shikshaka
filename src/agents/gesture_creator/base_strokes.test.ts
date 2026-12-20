@@ -140,6 +140,27 @@ describe('harness with a base', () => {
     ).rejects.toThrow(/no stroke/);
   });
 
+  it('drops a base none of whose strokes fit', async () => {
+    const traced = await tracedBase(glyph(1, 'क', 'Noto_Sans_Devanagari', 12));
+    // the glyphs match, but every stroke lies off the ink (as in a ligature like Bengali শু)
+    const base = {
+      ...traced,
+      gestures: traced.gestures.map((g) => ({
+        ...g,
+        points: g.points.map(([x, y]): [number, number] => [x * 0.05 + 2, y * 0.05 + 2])
+      }))
+    };
+    const harness = createGestureHarness({
+      env: serverCanvasEnv,
+      loadGesture: async () => glyph(2, 'का', 'Noto_Sans_Devanagari', 12),
+      loadBase: async () => base,
+      findTrace: () => undefined
+    });
+    const inspected = await harness.inspect({ gesture_id: 2 }, signal);
+    expect(inspected.base).toBeUndefined();
+    expect(inspected.images.base).toBeUndefined();
+  });
+
   it('refuses base strokes without a base', async () => {
     const harness = createGestureHarness({
       env: serverCanvasEnv,

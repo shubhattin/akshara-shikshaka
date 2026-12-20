@@ -38,7 +38,7 @@ const IMAGE_CAPTIONS = {
   strokes:
     'Your draft over the faint glyph: numbered at each start dot, arrows show direction; red dashes = glyph parts no stroke covers.',
   order: 'Writing order: one panel per stroke, earlier strokes grey, the current one coloured.',
-  base: "The base akṣara's strokes moved onto this glyph (numbered as in `base.strokes`); red dashes = what they leave uncovered.",
+  base: "The base akṣara's strokes that fit, moved onto this glyph (numbered as in `base.strokes`); red dashes = the ink they leave uncovered.",
   closeups:
     'Close-ups of the knots (K…) and crossings (N…–N…) with your strokes: check each loop is closed, turns the right way and crosses straight through.'
 } as const satisfies Record<string, string>;

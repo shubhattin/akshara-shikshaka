@@ -324,7 +324,12 @@ export function renderSkeletonImage(
   return el.toDataURL('image/png');
 }
 
-export type DrawnStroke = { points: Pt[]; width: number };
+export type DrawnStroke = {
+  points: Pt[];
+  width: number;
+  /** 1-based number to label (and colour) it with, when not its place in the list */
+  n?: number;
+};
 
 /** Stroke fill in canvas units; `view` maps them to the image, else to the SCALE raster. */
 function paintStroke(
@@ -371,7 +376,10 @@ export function renderStrokesImage(
   const { el, ctx } = canvas(env, view.px, view.px);
   drawGlyphView(ctx, glyphLayer(env, mask, [200, 200, 200, 255]), mask, view);
   paintGrid(env, ctx, view, false);
-  strokes.forEach((stroke, index) => paintStroke(env, ctx, stroke, strokeColor(index), 0.35, view));
+  const numberOf = (stroke: DrawnStroke, index: number) => stroke.n ?? index + 1;
+  strokes.forEach((stroke, index) =>
+    paintStroke(env, ctx, stroke, strokeColor(numberOf(stroke, index) - 1), 0.35, view)
+  );
   for (const gap of options.uncovered ?? []) {
     const pts = gap.points.map(at);
     ctx.save();
@@ -384,7 +392,7 @@ export function renderStrokesImage(
     ctx.restore();
   }
   strokes.forEach((stroke, index) => {
-    const color = strokeColor(index);
+    const color = strokeColor(numberOf(stroke, index) - 1);
     const pts = stroke.points.map(at);
     ctx.save();
     ctx.strokeStyle = color;
@@ -397,7 +405,8 @@ export function renderStrokesImage(
     arrowsAlong(ctx, pts, color);
   });
   strokes.forEach((stroke, index) => {
-    const color = strokeColor(index);
+    const n = numberOf(stroke, index);
+    const color = strokeColor(n - 1);
     const [sx, sy] = at(stroke.points[0]!);
     ctx.fillStyle = color;
     ctx.strokeStyle = '#ffffff';
@@ -406,7 +415,7 @@ export function renderStrokesImage(
     ctx.arc(sx, sy, 8, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-    label(env, ctx, String(index + 1), sx + 18, sy - 18, color);
+    label(env, ctx, String(n), sx + 18, sy - 18, color);
   });
   for (const mark of options.marks ?? []) paintMark(env, ctx, mark, view);
   return el.toDataURL('image/png');

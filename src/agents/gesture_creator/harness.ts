@@ -180,6 +180,9 @@ async function lineUpBase(
   });
   if (!alignment || alignment.match < BASE_MIN_MATCH) return null;
   const fitting = alignment.strokes.filter((_, i) => alignment.fit[i]! >= BASE_STROKE_FIT);
+  // A ligature can overlap the base's ink without keeping any of its strokes (Bengali গু, শু,
+  // Gujarati રૂ): nothing to reuse, so the agent draws from the glyph alone.
+  if (fitting.length === 0) return null;
   const evaluation = evaluateDraft({ graph: target.graph, strokes: fitting, onInk: target.onInk });
   return {
     strokes: alignment.strokes,
@@ -191,7 +194,7 @@ async function lineUpBase(
       match: alignment.match,
       pace_ms: saved[0]!.duration,
       anim_fn: saved[0]!.anim_fn,
-      coverage: fitting.length > 0 ? evaluation.coverage : 0,
+      coverage: evaluation.coverage,
       strokes: alignment.strokes.map((points, i) => ({
         stroke: i + 1,
         start: points[0]!,
@@ -260,10 +263,13 @@ export function createGestureHarness(deps: {
     };
     if (base) {
       const width = DEFAULTS.GESTURE_BRUSH_WIDTH;
+      // only the strokes that fit, under their base numbers: what they leave is the red to draw
       images.base = renderStrokesImage(
         env,
         mask,
-        base.strokes.map((points) => ({ points, width })),
+        base.strokes.flatMap((points, i) =>
+          base.info.strokes[i]!.fits ? [{ points, width, n: i + 1 }] : []
+        ),
         { uncovered: base.gaps, view }
       );
     }

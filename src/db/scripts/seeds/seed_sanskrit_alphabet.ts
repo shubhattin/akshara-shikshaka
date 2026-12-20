@@ -23,7 +23,8 @@
  * 2. a Sanskrit lesson for every item (no words yet), in its category and at its position;
  *    other lessons in those categories follow,
  * 3. a gesture for every item in every `FONT_SCRIPTS` script that can write it on its own
- *    (new ones have no strokes yet, for the Gesture Creator to fill),
+ *    (new ones have no strokes yet, for the Gesture Creator to fill; wide ones start at a
+ *    smaller size that keeps them on the canvas, `fitGlyphFontSize`),
  * 4. the item's key in its category (`gesture_text_key_lesson_category_join`) and the
  *    lesson ↔ gesture links (`lesson_gestures`), as the app does when adding lessons/gestures.
  * Gestures take the order of their lesson, so they follow `ALPHABET` in every script; other keys
@@ -49,6 +50,8 @@ import { dbMode, make_dir, take_input } from '~/tools/kry.server';
 import { lang_list_obj, script_list_obj, type script_list_type } from '~/state/lang_list';
 import { FONT_SCRIPTS } from '~/state/font_families';
 import { newGlyphForScript } from '~/state/font_scripts';
+import { fitGlyphFontSize } from '~/agents/gesture_creator/glyph_raster';
+import { scriptCanvasEnv } from '../glyph_canvas';
 import { curriculumLetters, SANSKRIT_CURRICULUM } from '~/state/curriculum';
 
 const apply = process.argv.includes('--apply');
@@ -451,14 +454,11 @@ const seedGestures = async (
         }
         continue;
       }
-      newGestures.push({
-        text,
-        text_key: item.key,
-        script_id,
-        gestures: [],
-        ...newGlyphForScript(script_id)!,
-        text_center_offset: [0, 0]
-      });
+      const text_center_offset: [number, number] = [0, 0];
+      const glyph = { text, ...newGlyphForScript(script_id)!, text_center_offset };
+      // wide akṣaras (Malayalam കൈ, Kannada ಘೋ) start smaller, so they stay on the canvas
+      const font_size = await fitGlyphFontSize(glyph, scriptCanvasEnv);
+      newGestures.push({ ...glyph, font_size, text_key: item.key, script_id, gestures: [] });
       added.push(text);
     }
     rows.push({

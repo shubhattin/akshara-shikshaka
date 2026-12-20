@@ -5,7 +5,12 @@ import { CopyIcon, RotateCcwIcon, Trash2Icon } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTRPC } from '~/api/client';
 import type { AppRouter } from '~/api/trpc_router';
-import { BATCH_ITEM_STATUSES, BATCH_ITEM_STATUS_META, type BatchItemStatus } from '~/agents/batch';
+import {
+  BATCH_ITEM_STATUSES,
+  BATCH_ITEM_STATUS_META,
+  isSignTransferToolCallId,
+  type BatchItemStatus
+} from '~/agents/batch';
 import { agent_model_id_schema, AGENT_MODELS } from '~/agents/models';
 import {
   AlertDialog,
@@ -91,6 +96,13 @@ function BatchItemRow({
             >
               chat{item.chat_streaming ? ' (replying)' : ''}
             </Link>
+          ) : isSignTransferToolCallId(item.tool_call_id) ? (
+            <span>transferred · no chat</span>
+          ) : item.status === 'proposed' ||
+            item.status === 'applied' ||
+            item.status === 'rejected' ||
+            item.status === 'superseded' ? (
+            <span>chat deleted</span>
           ) : (
             <span>no chat yet</span>
           )}

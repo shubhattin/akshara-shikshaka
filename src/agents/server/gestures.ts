@@ -277,6 +277,7 @@ export const saveProposal = Effect.fn('agents.save_proposal')(function* (input: 
   userId: string;
   replaceExisting: boolean;
   expectedRevision: number;
+  batchItemId?: number;
 }) {
   const { proposal } = input;
   const current = yield* getGestureForAgent(proposal.gesture_id);
@@ -316,7 +317,8 @@ export const saveProposal = Effect.fn('agents.save_proposal')(function* (input: 
       source: 'agent',
       userId: input.userId,
       chatId: input.chatId,
-      toolCallId: input.toolCallId
+      toolCallId: input.toolCallId,
+      batchItemId: input.batchItemId
     }
   });
   return { applied: true as const, gesture_id: current.id, revision: saved.revision };

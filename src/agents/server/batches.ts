@@ -27,6 +27,7 @@ import {
   AGENT_FUNCTION_MAX_SECONDS,
   BATCH_RETRIES,
   STALE_RUN_MS,
+  signTransferToolCallId,
   type BatchItemStatus,
   type create_batch_input_schema
 } from '~/agents/batch';
@@ -39,6 +40,7 @@ import { createAgentChat, liveStreaming, loadAgentMessages, requestChatStop } fr
 import { getGestureForAgent, saveProposal } from './gestures';
 import { setGestureReview } from './gesture_review';
 import { startAgentTurn } from './run_turn';
+import { canTrySignTransfer, trySignTransferForGesture } from './sign_transfer';
 
 type Batch = typeof agent_batches.$inferSelect;
 type BatchItem = typeof agent_batch_items.$inferSelect;
@@ -341,6 +343,63 @@ export const runBatchItem = Effect.fn('batches.run_item')(function* (
     const strokes = gesture.gestures.filter((stroke) => stroke.points.length > 0).length;
     yield* updateItem(item.id, { based_on_revision: gesture.revision });
 
+    // Conservative zero-LLM fast path for Expansions: reuse an approved donor's sign strokes
+    // when base integrity, per-sign two-way ink match, and strict evaluateDraft all pass.
+    if (
+      canTrySignTransfer({
+        prompt: batch.prompt,
+        reference: batch.reference,
+        agentNotes: gesture.agent_notes,
+        reviewStatus: gesture.review_status,
+        attempts: item.attempts,
+        chatId: item.chat_id
+      })
+    ) {
+      const transferred = yield* trySignTransferForGesture(gesture).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning('Sign transfer failed; falling back to LLM', {
+            gestureId: gesture.id,
+            text: gesture.text,
+            cause
+          }).pipe(Effect.as(null))
+        )
+      );
+      if (transferred) {
+        const latestBatch = yield* findBatch(batch.id);
+        if (latestBatch.cancelled_at) {
+          return yield* finish('cancelled', { error: 'The batch was cancelled' });
+        }
+        const toolCallId = signTransferToolCallId(transferred.donorId);
+        const set = {
+          cost: 0,
+          proposal: transferred.proposal,
+          tool_call_id: toolCallId
+        } satisfies Partial<typeof agent_batch_items.$inferInsert>;
+        if (batch.auto_apply === 'when_empty' && strokes === 0) {
+          const applied = yield* Effect.result(
+            saveProposal({
+              proposal: transferred.proposal,
+              chatId: null,
+              toolCallId,
+              userId: batch.user_id,
+              replaceExisting: false,
+              expectedRevision: gesture.revision,
+              batchItemId: item.id
+            })
+          );
+          if (applied._tag === 'Success') {
+            return yield* finish('applied', {
+              ...set,
+              applied_revision: applied.success.revision
+            });
+          }
+        }
+        const latest = yield* getGestureForAgent(gesture.id);
+        if (latest.revision !== gesture.revision) return yield* finish('superseded', set);
+        return yield* finish('proposed', set);
+      }
+    }
+
     // a batch started on a model since removed runs on the Gesture Creator's default
     const model = coerceAgentModelId(batch.model, AGENT_KIND_META.gesture_creator.defaultModel);
     let chatId = item.chat_id;
@@ -612,7 +671,9 @@ export const acceptItem = Effect.fn('batches.accept')(function* (input: {
   if (item.based_on_revision !== null && current.revision !== item.based_on_revision) {
     return yield* Effect.fail(
       ConflictError.make({
-        message: `${current.text} was saved again since this run (now v${current.revision}). Compare it in the chat before applying.`
+        message: item.chat_id
+          ? `${current.text} was saved again since this run (now v${current.revision}). Compare it in the chat before applying.`
+          : `${current.text} was saved again since this run (now v${current.revision}). Compare it on the gesture page before applying.`
       })
     );
   }
@@ -622,7 +683,8 @@ export const acceptItem = Effect.fn('batches.accept')(function* (input: {
     toolCallId: item.tool_call_id,
     userId: input.userId,
     replaceExisting: true,
-    expectedRevision: current.revision
+    expectedRevision: current.revision,
+    batchItemId: item.id
   });
   if (input.approve) {
     yield* setGestureReview({
@@ -750,6 +812,7 @@ export const getBatch = Effect.fn('batches.get')(function* (batchId: number) {
         script_id: text_gestures.script_id,
         status: agent_batch_items.status,
         chat_id: agent_batch_items.chat_id,
+        tool_call_id: agent_batch_items.tool_call_id,
         chat_streaming: liveStreaming,
         cost: agent_batch_items.cost,
         error: agent_batch_items.error,

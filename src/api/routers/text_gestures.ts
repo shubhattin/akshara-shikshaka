@@ -116,7 +116,14 @@ export const addTextGestureData = Effect.fn('addTextGestureData')(function* (inp
 export type GestureSaveProvenance =
   | { source: 'manual'; userId: string }
   // a batch proposal whose chat was deleted since still records where it came from: nowhere
-  | { source: 'agent'; userId: string; chatId: string | null; toolCallId: string | null }
+  | {
+      source: 'agent';
+      userId: string;
+      chatId: string | null;
+      toolCallId: string | null;
+      /** Set when saving a batch item directly (lets zero-LLM transfers settle atomically). */
+      batchItemId?: number;
+    }
   | { source: 'revert'; userId: string; revertedFrom: number };
 
 type GestureSaveInput = {
@@ -216,7 +223,8 @@ async function saveGestureInTx(
     gestureId: input.id,
     revision: row.revision,
     userId: provenance.userId,
-    chatId
+    chatId,
+    batchItemId: provenance.source === 'agent' ? provenance.batchItemId : undefined
   });
   return { ok: true, revision: row.revision };
 }

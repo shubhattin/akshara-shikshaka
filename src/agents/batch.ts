@@ -84,6 +84,15 @@ export const STALE_RUN_MS = (AGENT_FUNCTION_MAX_SECONDS + 60) * 1000;
 export const DEFAULT_BATCH_PROMPT =
   'Trace this gesture from its glyph and propose the strokes in the standard writing order. Follow the notes kept for it.';
 
+/** Prefix stored in `agent_batch_items.tool_call_id` for zero-LLM deterministic sign transfers. */
+export const SIGN_TRANSFER_TOOL_CALL_PREFIX = 'sign-transfer:';
+
+export const signTransferToolCallId = (donorId: number) =>
+  `${SIGN_TRANSFER_TOOL_CALL_PREFIX}${donorId}`;
+
+export const isSignTransferToolCallId = (toolCallId: string | null | undefined): boolean =>
+  toolCallId != null && toolCallId.startsWith(SIGN_TRANSFER_TOOL_CALL_PREFIX);
+
 export const create_batch_input_schema = z.object({
   gesture_ids: z.array(z.int().positive()).min(1).max(MAX_BATCH_GESTURES),
   model: z.string(),

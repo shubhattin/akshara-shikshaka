@@ -20,7 +20,14 @@ const PROPOSED_STATUSES: BatchItemStatus[] = ['proposed', 'applied', 'rejected',
 
 export async function settleBatchItemsOnSave(
   tx: DbTransaction,
-  input: { gestureId: number; revision: number; userId: string; chatId: string | null }
+  input: {
+    gestureId: number;
+    revision: number;
+    userId: string;
+    chatId: string | null;
+    /** Explicit batch item being applied (e.g. a zero-LLM transfer with `chatId: null`). */
+    batchItemId?: number;
+  }
 ) {
   const now = new Date();
   if (input.chatId !== null) {
@@ -37,6 +44,21 @@ export async function settleBatchItemsOnSave(
           eq(agent_batch_items.text_gesture_id, input.gestureId),
           eq(agent_batch_items.chat_id, input.chatId),
           inArray(agent_batch_items.status, PROPOSED_STATUSES)
+        )
+      );
+  } else if (input.batchItemId !== undefined) {
+    await tx
+      .update(agent_batch_items)
+      .set({
+        status: 'applied',
+        applied_revision: input.revision,
+        reviewed_by: input.userId,
+        reviewed_at: now
+      })
+      .where(
+        and(
+          eq(agent_batch_items.id, input.batchItemId),
+          eq(agent_batch_items.text_gesture_id, input.gestureId)
         )
       );
   }

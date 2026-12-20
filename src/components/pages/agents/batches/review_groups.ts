@@ -1,11 +1,12 @@
+import { splitAkshara, type AksharaSplit } from '~/agents/gesture_creator/base_strokes';
+
 /**
  * Grouping of a batch's proposals for review: by series (a consonant with its vowel signs, का कि
  * की … under क) or by sign (every ◌ा side by side), each per script. Pure, so it is tested on its
  * own; `BatchReviewGrid` only renders what this returns.
  *
- * An akṣara splits as `baseTexts` (`~/agents/gesture_creator/base_strokes`) builds on it: the
- * trailing combining marks are the sign, the rest is the base. A nukta stays with its consonant
- * (क़ा is क़ + ा), as it is part of the letter, not a sign written after it.
+ * Uses `splitAkshara` to strip trailing combining marks while keeping nukta with its consonant
+ * (क़ा is क़ + ा) and preserving conjunct bases (क्षा is क्ष + ा).
  */
 
 export type ReviewView = 'flat' | 'base' | 'sign';
@@ -27,12 +28,9 @@ export type GroupableItem = {
   lesson_order?: number | null;
 };
 
-export type AksharaParts = {
-  /** The akṣara without its trailing signs, e.g. क for कि, क्ष for क्षा */
-  base: string;
-  /** The trailing signs, e.g. ि, or ों for two marks */
-  sign: string;
-};
+export type AksharaParts = AksharaSplit;
+
+export { splitAkshara };
 
 export type ReviewGroup<T> = {
   /** Stable across renders, unique in a list of groups */
@@ -45,27 +43,8 @@ export type ReviewGroup<T> = {
   items: T[];
 };
 
-/** Nukta signs: part of the consonant they follow, never a sign of their own. */
-const NUKTA = /[\u093C\u09BC\u0A3C\u0ABC\u0B3C\u0C3C\u0CBC\u1BE6\u{110BA}\u{11173}]/u;
-const MARK = /\p{M}/u;
-
 /** Dotted circle, the base a sign is shown on when it stands alone. */
 export const DOTTED_CIRCLE = '\u25CC';
-
-/**
- * Split an akṣara into its base and trailing signs; null when it has no sign (a bare consonant,
- * a conjunct, a vowel, a digit) or is only a sign.
- */
-export function splitAkshara(text: string): AksharaParts | null {
-  const chars = Array.from(text.normalize('NFC'));
-  let end = chars.length;
-  while (end > 1 && MARK.test(chars[end - 1]!) && !NUKTA.test(chars[end - 1]!)) end -= 1;
-  if (end === chars.length || end === 0) return null;
-  const base = chars.slice(0, end).join('');
-  // a base that is itself only marks (e.g. "ाा") is no akṣara to group on
-  if (Array.from(base).every((c) => MARK.test(c))) return null;
-  return { base, sign: chars.slice(end).join('') };
-}
 
 /** A sign shown on its own, on a dotted circle: ◌ि. */
 export function signLabel(sign: string): string {

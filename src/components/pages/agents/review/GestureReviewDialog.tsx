@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { Provider as JotaiProvider } from 'jotai';
@@ -36,7 +36,8 @@ import { GestureChats } from '../gesture_hub/GestureChats';
 import { GestureHistory } from '../gesture_hub/GestureHistory';
 import { AgentNotesEditor } from '../gesture_hub/GestureReview';
 import { useRefreshGesture } from '../gesture_hub/use_refresh_gesture';
-import type { ReviewSession } from './ReviewDialogContext';
+import type { ReviewSession, SetReviewSession } from './ReviewDialogContext';
+import { advanceSessionAfterSettle, resolveReviewShortcut } from './review_shortcuts';
 
 type ReviewTab = 'review' | 'practice' | 'details';
 type RouterOutputs = inferRouterOutputs<AppRouter>;
@@ -58,10 +59,46 @@ function didGlyphChange(
   );
 }
 
-function isEditableTarget(target: EventTarget | null) {
+function isEditableElement(target: EventTarget | null) {
   if (!(target instanceof HTMLElement)) return false;
   const tag = target.tagName;
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+}
+
+function isInsideTabList(target: EventTarget | null) {
+  return target instanceof HTMLElement && !!target.closest('[role="tablist"]');
+}
+
+async function postSteerRequest(body: {
+  gesture_id: number;
+  chat_id: string | null;
+  text: string;
+}): Promise<{ chat_id: string }> {
+  const response = await fetch('/api/agents/steer', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const message =
+      payload &&
+      typeof payload === 'object' &&
+      'error' in payload &&
+      typeof payload.error === 'string'
+        ? payload.error
+        : `Request failed (${response.status})`;
+    throw new Error(message);
+  }
+  if (
+    payload &&
+    typeof payload === 'object' &&
+    'chat_id' in payload &&
+    typeof payload.chat_id === 'string'
+  ) {
+    return { chat_id: payload.chat_id };
+  }
+  throw new Error('Unexpected response from /api/agents/steer');
 }
 
 function ProposalSourceTitle({
@@ -99,7 +136,7 @@ function ReviewHeader({
   gesture,
   latest,
   savedCount,
-  steeringActive,
+  runActive,
   activeChatId,
   index,
   total,
@@ -109,7 +146,7 @@ function ReviewHeader({
   gesture: ReviewData['gesture'] | undefined;
   latest: LatestProposal | null;
   savedCount: number;
-  steeringActive: boolean;
+  runActive: boolean;
   activeChatId: string | null;
   index: number;
   total: number;
@@ -126,7 +163,7 @@ function ReviewHeader({
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <DialogTitle className="flex flex-wrap items-center gap-2 text-sm font-semibold">
           <ProposalSourceTitle latest={latest} hasSaved={savedCount > 0} />
-          {steeringActive ? (
+          {runActive ? (
             <span className="inline-flex items-center gap-1 rounded-full border border-primary/40 bg-primary/10 px-2 py-px text-[11px] font-medium text-primary">
               <Spinner className="size-3" />
               Replying…
@@ -176,6 +213,7 @@ function ReviewStage({
   proposalBg,
   glyphChanged,
   changedSinceRun,
+  runActive,
   steerText,
   onSteerTextChange,
   steerPending,
@@ -189,6 +227,7 @@ function ReviewStage({
   proposalBg?: string;
   glyphChanged: boolean;
   changedSinceRun: boolean;
+  runActive: boolean;
   steerText: string;
   onSteerTextChange: (value: string) => void;
   steerPending: boolean;
@@ -210,6 +249,8 @@ function ReviewStage({
           ]
         }
     : undefined;
+
+  const steerDisabled = steerPending || runActive;
 
   return (
     <div className="flex flex-col gap-3">
@@ -307,18 +348,20 @@ function ReviewStage({
           value={steerText}
           onChange={(event) => onSteerTextChange(event.currentTarget.value)}
           placeholder={
-            latest
-              ? 'Steer & re-run in background (e.g. “Draw headline last, extend right”)…'
-              : 'Ask Gesture Creator to trace this gesture in background (e.g. “Trace it”)…'
+            runActive
+              ? 'Agent run in progress… you can step to Next while it finishes.'
+              : latest
+                ? 'Steer & re-run in background (e.g. “Draw headline last, extend right”)…'
+                : 'Ask Gesture Creator to trace this gesture in background (e.g. “Trace it”)…'
           }
-          disabled={steerPending}
+          disabled={steerDisabled}
           className="h-8 border-0 bg-transparent shadow-none focus-visible:ring-0"
         />
         <Button
           size="xs"
           type="submit"
           variant="secondary"
-          disabled={!steerText.trim() || steerPending}
+          disabled={!steerText.trim() || steerDisabled}
         >
           {steerPending ? <Spinner className="size-3.5" /> : <SendIcon />}
           Send
@@ -483,116 +526,6 @@ function ReviewFooter({
   );
 }
 
-function useReviewKeybindings({
-  hasNext,
-  hasPrev,
-  canAccept,
-  canReject,
-  onNext,
-  onPrev,
-  onAccept,
-  onReject
-}: {
-  hasNext: boolean;
-  hasPrev: boolean;
-  canAccept: boolean;
-  canReject: boolean;
-  onNext: () => void;
-  onPrev: () => void;
-  onAccept: () => void;
-  onReject: () => void;
-}) {
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey || isEditableTarget(event.target)) return;
-      const key = event.key.toLowerCase();
-      if ((key === 'j' || event.key === 'ArrowRight') && hasNext) {
-        event.preventDefault();
-        onNext();
-      } else if ((key === 'k' || event.key === 'ArrowLeft') && hasPrev) {
-        event.preventDefault();
-        onPrev();
-      } else if (key === 'a' && canAccept) {
-        event.preventDefault();
-        onAccept();
-      } else if (key === 'r' && canReject) {
-        event.preventDefault();
-        onReject();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [canAccept, canReject, hasNext, hasPrev, onAccept, onNext, onPrev, onReject]);
-}
-
-function useReviewMutations({
-  gestureText,
-  latest,
-  sessionBatchId,
-  onSettled,
-  onSteered
-}: {
-  gestureText: string | undefined;
-  latest: LatestProposal | null;
-  sessionBatchId: number | undefined;
-  onSettled: (affectedBatchId?: number | null) => void;
-  onSteered: () => void;
-}) {
-  const trpc = useTRPC();
-  const batchTarget = latest ? latest.batch_id : sessionBatchId;
-
-  const { mutate: acceptBatch, isPending: acceptBatchPending } = useMutation(
-    trpc.agents.accept_batch_item.mutationOptions({
-      onSuccess: () => {
-        toast.success(`Saved ${gestureText ?? 'gesture'}`);
-        onSettled(batchTarget);
-      },
-      onError: (error) => toast.error(error.message)
-    })
-  );
-
-  const { mutate: rejectBatch, isPending: rejectBatchPending } = useMutation(
-    trpc.agents.reject_batch_item.mutationOptions({
-      onSuccess: () => {
-        toast.success(`Rejected ${gestureText ?? 'proposal'}`);
-        onSettled(batchTarget);
-      },
-      onError: (error) => toast.error(error.message)
-    })
-  );
-
-  const { mutate: applyChat, isPending: applyChatPending } = useMutation(
-    trpc.agents.apply_gesture.mutationOptions({
-      onSuccess: () => {
-        toast.success(`Saved ${gestureText ?? 'gesture'}`);
-        onSettled(batchTarget);
-      },
-      onError: (error) => toast.error(error.message)
-    })
-  );
-
-  const { mutate: steerGesture, isPending: steerPending } = useMutation(
-    trpc.agents.steer_gesture.mutationOptions({
-      onSuccess: () => {
-        toast.success('Sent to agent — running in background');
-        onSteered();
-      },
-      onError: (error) => toast.error(error.message)
-    })
-  );
-
-  return {
-    acceptBatch,
-    rejectBatch,
-    applyChat,
-    steerGesture,
-    acceptPending: acceptBatchPending || applyChatPending,
-    rejectPending: rejectBatchPending,
-    steerPending,
-    busy: acceptBatchPending || applyChatPending || rejectBatchPending
-  };
-}
-
 function ReviewTabsBody({
   isError,
   errorMessage,
@@ -604,6 +537,7 @@ function ReviewTabsBody({
   proposalBg,
   glyphChanged,
   changedSinceRun,
+  runActive,
   steerText,
   onSteerTextChange,
   steerPending,
@@ -621,6 +555,7 @@ function ReviewTabsBody({
   proposalBg?: string;
   glyphChanged: boolean;
   changedSinceRun: boolean;
+  runActive: boolean;
   steerText: string;
   onSteerTextChange: (value: string) => void;
   steerPending: boolean;
@@ -653,6 +588,7 @@ function ReviewTabsBody({
           proposalBg={proposalBg}
           glyphChanged={glyphChanged}
           changedSinceRun={changedSinceRun}
+          runActive={runActive}
           steerText={steerText}
           onSteerTextChange={onSteerTextChange}
           steerPending={steerPending}
@@ -686,22 +622,13 @@ function ReviewTabsBody({
 }
 
 /**
- * Run-First Review Dialog: opens in place over the sidebar or batch board, puts the latest
- * generated proposal front and center, supports instant 1-click Accept & Next (A), Reject (R),
- * inline background steering, Practice sandbox, Notes, and revision Undo/History.
+ * Stateful controller for `GestureReviewDialog`: fetches review data, executes per-gesture
+ * mutations (capturing gesture id & label per call so rapid stepping never drifts), and wires
+ * keyboard actions.
  */
-export function GestureReviewDialog({
-  session,
-  onSessionChange,
-  onClose
-}: {
-  session: ReviewSession;
-  onSessionChange: (next: ReviewSession | null) => void;
-  onClose: () => void;
-}) {
+function useReviewDialogController(session: ReviewSession, onSessionChange: SetReviewSession) {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
   const refreshGesture = useRefreshGesture();
 
   const gestureId = session.gestureIds[session.index]!;
@@ -711,21 +638,12 @@ export function GestureReviewDialog({
 
   const [tab, setTab] = useState<ReviewTab>('review');
   const [steerText, setSteerText] = useState('');
-  const [steerPolling, setSteerPolling] = useState(false);
-
   const [seenGestureId, setSeenGestureId] = useState(gestureId);
   if (seenGestureId !== gestureId) {
     setSeenGestureId(gestureId);
     setTab('review');
     setSteerText('');
-    setSteerPolling(false);
   }
-
-  useEffect(() => {
-    if (!steerPolling) return;
-    const timer = setTimeout(() => setSteerPolling(false), 15_000);
-    return () => clearTimeout(timer);
-  }, [steerPolling]);
 
   const review_q = useQuery(
     trpc.agents.gesture_review.queryOptions(
@@ -733,8 +651,9 @@ export function GestureReviewDialog({
       {
         retry: false,
         refetchInterval: (query) => {
-          if (query.state.data?.chats.some((c) => c.streaming)) return 2500;
-          return steerPolling ? 2000 : false;
+          const d = query.state.data;
+          if (!d) return false;
+          return d.has_active_batch_run || d.chats.some((c) => c.streaming) ? 2500 : false;
         }
       }
     )
@@ -745,40 +664,26 @@ export function GestureReviewDialog({
   const latest = data?.latest_proposal ?? null;
   const saved = gesture ? savedStrokesOf(gesture.gestures) : [];
   const proposed = latest ? savedStrokesOf(latest.proposal.gestures) : [];
-  const anyStreaming = data?.chats.some((c) => c.streaming) ?? false;
+  const runActive =
+    (data?.has_active_batch_run ?? false) || (data?.chats.some((c) => c.streaming) ?? false);
 
   const currentBg = useGlyphBackground(gesture ?? null);
   const proposalBg = useGlyphBackground(latest?.proposal ?? null);
 
-  const goPrev = useCallback(() => {
-    if (hasPrev) onSessionChange({ ...session, index: session.index - 1 });
-  }, [hasPrev, onSessionChange, session]);
-
-  const goNext = useCallback(() => {
-    if (hasNext) onSessionChange({ ...session, index: session.index + 1 });
-  }, [hasNext, onSessionChange, session]);
-
-  const advanceOrRefresh = useCallback(
-    (affectedBatchId?: number | null) => {
-      refreshGesture(gestureId);
-      const batchIdToInvalidate = affectedBatchId ?? session.batchId;
+  const settle = useCallback(
+    (settledGestureId: number, batchTarget?: number | null) => {
+      refreshGesture(settledGestureId);
+      const batchIdToInvalidate = batchTarget ?? session.batchId;
       if (batchIdToInvalidate) invalidateBatch(queryClient, trpc, batchIdToInvalidate);
-      if (hasNext) onSessionChange({ ...session, index: session.index + 1 });
+      onSessionChange((prev) => advanceSessionAfterSettle(prev, settledGestureId));
     },
-    [gestureId, hasNext, onSessionChange, queryClient, refreshGesture, session, trpc]
+    [onSessionChange, queryClient, refreshGesture, session.batchId, trpc]
   );
 
-  const mutations = useReviewMutations({
-    gestureText: gesture?.text,
-    latest,
-    sessionBatchId: session.batchId,
-    onSettled: advanceOrRefresh,
-    onSteered: () => {
-      setSteerText('');
-      setSteerPolling(true);
-      refreshGesture(gestureId);
-    }
-  });
+  const acceptBatch_mut = useMutation(trpc.agents.accept_batch_item.mutationOptions());
+  const rejectBatch_mut = useMutation(trpc.agents.reject_batch_item.mutationOptions());
+  const applyChat_mut = useMutation(trpc.agents.apply_gesture.mutationOptions());
+  const steer_mut = useMutation({ mutationFn: postSteerRequest });
 
   const glyphChanged = !!gesture && !!latest && didGlyphChange(gesture, latest.proposal);
   const changedSinceRun =
@@ -787,56 +692,179 @@ export function GestureReviewDialog({
     latest.based_on_revision !== null &&
     gesture.revision !== latest.based_on_revision;
 
-  const canAccept = !!gesture && !!latest && !glyphChanged && !changedSinceRun && !mutations.busy;
-  const canReject = latest?.kind === 'batch' && !mutations.busy;
+  const acceptPending = acceptBatch_mut.isPending || applyChat_mut.isPending;
+  const rejectPending = rejectBatch_mut.isPending;
+  const busy = acceptPending || rejectPending;
+  const canAccept =
+    !!gesture && !!latest && !glyphChanged && !changedSinceRun && !runActive && !busy;
+  const canReject = latest?.kind === 'batch' && !runActive && !busy;
 
-  const { acceptBatch, applyChat, rejectBatch } = mutations;
-  const handleAccept = useCallback(() => {
+  const goPrev = () => {
+    if (hasPrev) onSessionChange((prev) => (prev ? { ...prev, index: prev.index - 1 } : null));
+  };
+  const goNext = () => {
+    if (hasNext) onSessionChange((prev) => (prev ? { ...prev, index: prev.index + 1 } : null));
+  };
+
+  const handleAccept = () => {
     if (!canAccept || !gesture || !latest) return;
+    const capturedId = gesture.id;
+    const capturedText = gesture.text;
+    const batchTarget = latest.batch_id;
+    const callbacks = {
+      onSuccess: () => {
+        toast.success(`Saved ${capturedText}`);
+        settle(capturedId, batchTarget);
+      },
+      onError: (error: { message: string }) => {
+        toast.error(error.message);
+      }
+    };
     if (latest.kind === 'batch') {
-      acceptBatch({ item_id: latest.item_id });
+      acceptBatch_mut.mutate({ item_id: latest.item_id }, callbacks);
       return;
     }
-    applyChat({
-      chat_id: latest.chat_id,
-      tool_call_id: latest.tool_call_id,
-      replace_existing: true,
-      expected_revision: gesture.revision
+    applyChat_mut.mutate(
+      {
+        chat_id: latest.chat_id,
+        tool_call_id: latest.tool_call_id,
+        replace_existing: true,
+        expected_revision: gesture.revision
+      },
+      callbacks
+    );
+  };
+
+  const handleReject = () => {
+    if (!canReject || !gesture || latest?.kind !== 'batch') return;
+    const capturedId = gesture.id;
+    const capturedText = gesture.text;
+    const batchTarget = latest.batch_id;
+    rejectBatch_mut.mutate(
+      { item_id: latest.item_id },
+      {
+        onSuccess: () => {
+          toast.success(`Rejected ${capturedText}`);
+          settle(capturedId, batchTarget);
+        },
+        onError: (error) => toast.error(error.message)
+      }
+    );
+  };
+
+  // Only reuse a focused chat for this gesture (never an unrelated free chat).
+  const activeChatId = latest?.chat_id ?? data?.chats.find((c) => c.focused)?.id ?? null;
+
+  const handleSteer = () => {
+    const text = steerText.trim();
+    if (!text || steer_mut.isPending || runActive) return;
+    const capturedId = gestureId;
+    steer_mut.mutate(
+      { gesture_id: capturedId, chat_id: activeChatId, text },
+      {
+        onSuccess: () => {
+          setSteerText('');
+          toast.success('Sent to agent — running in background');
+          refreshGesture(capturedId);
+        },
+        onError: (error) => toast.error(error.message)
+      }
+    );
+  };
+
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const insideDialog = event.target instanceof Node && event.currentTarget.contains(event.target);
+    const action = resolveReviewShortcut({
+      key: event.key,
+      defaultPrevented: event.defaultPrevented,
+      repeat: event.repeat,
+      hasModifier: event.metaKey || event.ctrlKey || event.altKey,
+      insideDialog,
+      isEditable: isEditableElement(event.target),
+      inTabList: isInsideTabList(event.target),
+      hasNext,
+      hasPrev,
+      canAccept,
+      canReject
     });
-  }, [acceptBatch, applyChat, canAccept, gesture, latest]);
+    if (!action) return;
+    event.preventDefault();
+    if (action === 'next') goNext();
+    else if (action === 'prev') goPrev();
+    else if (action === 'accept') handleAccept();
+    else if (action === 'reject') handleReject();
+  };
 
-  const handleReject = useCallback(() => {
-    if (canReject && latest?.kind === 'batch') rejectBatch({ item_id: latest.item_id });
-  }, [canReject, latest, rejectBatch]);
-
-  useReviewKeybindings({
-    hasNext,
+  return {
+    gestureId,
+    total,
     hasPrev,
+    hasNext,
+    tab,
+    setTab,
+    steerText,
+    setSteerText,
+    review_q,
+    data,
+    gesture,
+    latest,
+    saved,
+    proposed,
+    runActive,
+    currentBg,
+    proposalBg,
+    glyphChanged,
+    changedSinceRun,
+    acceptPending,
+    rejectPending,
+    steerPending: steer_mut.isPending,
+    busy,
     canAccept,
     canReject,
-    onNext: goNext,
-    onPrev: goPrev,
-    onAccept: handleAccept,
-    onReject: handleReject
-  });
+    activeChatId,
+    hasPractice: (latest ? proposed : saved).length > 0,
+    reviewTabLabel: latest ? (saved.length > 0 ? 'Compare' : 'Proposal') : 'Saved',
+    goPrev,
+    goNext,
+    handleAccept,
+    handleReject,
+    handleSteer,
+    handleKeyDown
+  };
+}
 
-  const activeChatId =
-    latest?.chat_id ?? data?.chats.find((c) => c.focused)?.id ?? data?.chats[0]?.id ?? null;
-  const hasPractice = (latest ? proposed : saved).length > 0;
-  const reviewTabLabel = latest ? (saved.length > 0 ? 'Compare' : 'Proposal') : 'Saved';
+/**
+ * Run-First Review Dialog: opens in place over the sidebar or batch board, puts the latest
+ * generated proposal front and center, supports instant 1-click Accept & Next (A), Reject (R),
+ * inline background steering (`/api/agents/steer`), Practice sandbox, Notes, and revision Undo.
+ */
+export function GestureReviewDialog({
+  session,
+  onSessionChange,
+  onClose
+}: {
+  session: ReviewSession;
+  onSessionChange: SetReviewSession;
+  onClose: () => void;
+}) {
+  const navigate = useNavigate();
+  const c = useReviewDialogController(session, onSessionChange);
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="flex max-h-[94dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-4xl">
+      <DialogContent
+        onKeyDown={c.handleKeyDown}
+        className="flex max-h-[94dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-4xl"
+      >
         <ReviewHeader
-          gestureId={gestureId}
-          gesture={gesture}
-          latest={latest}
-          savedCount={saved.length}
-          steeringActive={anyStreaming || steerPolling}
-          activeChatId={activeChatId}
+          gestureId={c.gestureId}
+          gesture={c.gesture}
+          latest={c.latest}
+          savedCount={c.saved.length}
+          runActive={c.runActive}
+          activeChatId={c.activeChatId}
           index={session.index}
-          total={total}
+          total={c.total}
           onOpenChat={(chatId) => {
             onClose();
             void navigate({ to: '/admin/agents/$chatId', params: { chatId } });
@@ -844,44 +872,41 @@ export function GestureReviewDialog({
         />
 
         <Tabs
-          value={tab}
+          value={c.tab}
           onValueChange={(value) =>
-            setTab(value === 'practice' || value === 'details' ? value : 'review')
+            c.setTab(value === 'practice' || value === 'details' ? value : 'review')
           }
           className="flex min-h-0 flex-1 flex-col"
         >
           <div className="border-b border-border/60 bg-muted/20 px-4 py-1.5">
             <TabsList>
-              <TabsTrigger value="review">{reviewTabLabel}</TabsTrigger>
-              <TabsTrigger value="practice" disabled={!hasPractice}>
+              <TabsTrigger value="review">{c.reviewTabLabel}</TabsTrigger>
+              <TabsTrigger value="practice" disabled={!c.hasPractice}>
                 Practice
               </TabsTrigger>
               <TabsTrigger value="details">
-                Notes &amp; History{gesture ? ` (v${gesture.revision})` : ''}
+                Notes &amp; History{c.gesture ? ` (v${c.gesture.revision})` : ''}
               </TabsTrigger>
             </TabsList>
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
             <ReviewTabsBody
-              isError={review_q.isError}
-              errorMessage={review_q.error?.message}
-              data={data}
-              tab={tab}
-              saved={saved}
-              proposed={proposed}
-              currentBg={currentBg}
-              proposalBg={proposalBg}
-              glyphChanged={glyphChanged}
-              changedSinceRun={changedSinceRun}
-              steerText={steerText}
-              onSteerTextChange={setSteerText}
-              steerPending={mutations.steerPending}
-              onSubmitSteer={() => {
-                const text = steerText.trim();
-                if (!text || mutations.steerPending) return;
-                mutations.steerGesture({ gesture_id: gestureId, chat_id: activeChatId, text });
-              }}
+              isError={c.review_q.isError}
+              errorMessage={c.review_q.error?.message}
+              data={c.data}
+              tab={c.tab}
+              saved={c.saved}
+              proposed={c.proposed}
+              currentBg={c.currentBg}
+              proposalBg={c.proposalBg}
+              glyphChanged={c.glyphChanged}
+              changedSinceRun={c.changedSinceRun}
+              runActive={c.runActive}
+              steerText={c.steerText}
+              onSteerTextChange={c.setSteerText}
+              steerPending={c.steerPending}
+              onSubmitSteer={c.handleSteer}
               onClose={onClose}
               onSelectSibling={(id) => onSessionChange({ gestureIds: [id], index: 0 })}
             />
@@ -889,19 +914,19 @@ export function GestureReviewDialog({
         </Tabs>
 
         <ReviewFooter
-          total={total}
-          hasPrev={hasPrev}
-          hasNext={hasNext}
-          hasProposal={!!latest}
-          canAccept={canAccept}
-          canReject={canReject}
-          acceptPending={mutations.acceptPending}
-          rejectPending={mutations.rejectPending}
-          busy={mutations.busy}
-          onPrev={goPrev}
-          onNext={goNext}
-          onAccept={handleAccept}
-          onReject={handleReject}
+          total={c.total}
+          hasPrev={c.hasPrev}
+          hasNext={c.hasNext}
+          hasProposal={!!c.latest}
+          canAccept={c.canAccept}
+          canReject={c.canReject}
+          acceptPending={c.acceptPending}
+          rejectPending={c.rejectPending}
+          busy={c.busy}
+          onPrev={c.goPrev}
+          onNext={c.goNext}
+          onAccept={c.handleAccept}
+          onReject={c.handleReject}
           onClose={onClose}
         />
       </DialogContent>

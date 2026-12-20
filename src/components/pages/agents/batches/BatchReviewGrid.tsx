@@ -16,6 +16,16 @@ import { useTRPC } from '~/api/client';
 import type { AppRouter } from '~/api/trpc_router';
 import { isSignTransferToolCallId } from '~/agents/batch';
 import { GesturePreview } from '~/components/gesture/GesturePreview';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle
+} from '~/components/ui/alert-dialog';
 import { Button, buttonVariants } from '~/components/ui/button';
 import { Checkbox } from '~/components/ui/checkbox';
 import { Skeleton } from '~/components/ui/skeleton';
@@ -50,12 +60,14 @@ type GroupedRow = {
 
 const scriptName = (scriptId: number) => get_script_from_id(scriptId) ?? String(scriptId);
 
-const isCleanProposal = (row: ProposalRow) => {
-  const hasSaved = row.current.gestures.some((g) => g.points.length > 0);
-  const changedSinceRun =
-    row.based_on_revision !== null && row.current.revision !== row.based_on_revision;
-  return !hasSaved && !changedSinceRun;
-};
+const isConflictedProposal = (row: ProposalRow) =>
+  row.based_on_revision !== null && row.current.revision !== row.based_on_revision;
+
+const replacesSavedStrokes = (row: ProposalRow) =>
+  row.current.gestures.some((g) => g.points.length > 0);
+
+const isCleanProposal = (row: ProposalRow) =>
+  !replacesSavedStrokes(row) && !isConflictedProposal(row);
 
 /**
  * Shared state and instant 1-click Accept / Reject actions for a batch proposal card or tile.
@@ -397,16 +409,18 @@ function ReviewGroupSection({
 }) {
   const [open, setOpen] = useState(true);
   const ids = group.items.map((item) => item.id);
+  const acceptableIds = group.items
+    .filter((item) => !isConflictedProposal(item.row))
+    .map((item) => item.id);
   const picked = ids.filter((id) => selected.has(id));
+  const pickedAcceptable = acceptableIds.filter((id) => selected.has(id));
   const all = picked.length === ids.length;
-  const replacing = group.items.filter((item) =>
-    item.row.current.gestures.some((gesture) => gesture.points.length > 0)
-  ).length;
+  const replacing = group.items.filter((item) => replacesSavedStrokes(item.row)).length;
   const transferred = group.items.filter((item) =>
     isSignTransferToolCallId(item.row.tool_call_id)
   ).length;
   const title = groupTitle(group);
-  const acceptIds = picked.length > 0 ? picked : ids;
+  const acceptIds = picked.length > 0 ? pickedAcceptable : acceptableIds;
 
   return (
     <section className="flex flex-col gap-2">
@@ -466,18 +480,18 @@ function ReviewGroupSection({
           <Button
             size="xs"
             variant={picked.length > 0 ? 'default' : 'outline'}
-            disabled={disabled}
+            disabled={disabled || acceptIds.length === 0}
             onClick={() => onAccept(acceptIds)}
             title={
               picked.length > 0 && !all
-                ? 'Accept the selected proposals in this group'
-                : 'Accept every proposal in this group'
+                ? 'Accept the selected non-conflicting proposals in this group'
+                : 'Accept every non-conflicting proposal in this group'
             }
           >
             {pending ? <Spinner /> : <CheckIcon />}
             {picked.length > 0 && !all
-              ? `Accept selected (${picked.length})`
-              : `Accept group (${ids.length})`}
+              ? `Accept selected (${acceptIds.length})`
+              : `Accept group (${acceptIds.length})`}
           </Button>
         </div>
       </header>
@@ -518,6 +532,11 @@ export function BatchReviewGrid({
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [pickedView, setPickedView] = useState<ReviewView | null>(null);
   const [pendingKey, setPendingKey] = useState<string | null>(null);
+  const [confirmReplace, setConfirmReplace] = useState<{
+    ids: number[];
+    key: string;
+    replacingCount: number;
+  } | null>(null);
 
   const bulk_mut = useMutation(trpc.agents.accept_batch_item.mutationOptions());
 
@@ -596,6 +615,25 @@ export function BatchReviewGrid({
       });
   };
 
+  const rowById = useMemo(() => new Map(rows.map((entry) => [entry.id, entry.row])), [rows]);
+
+  const requestBulkAccept = (ids: number[], key: string) => {
+    const valid = ids.filter((id) => {
+      const row = rowById.get(id);
+      return row !== undefined && !isConflictedProposal(row);
+    });
+    if (valid.length === 0) return;
+    const replacingCount = valid.filter((id) => {
+      const row = rowById.get(id);
+      return row !== undefined && replacesSavedStrokes(row);
+    }).length;
+    if (replacingCount > 0) {
+      setConfirmReplace({ ids: valid, key, replacingCount });
+      return;
+    }
+    void acceptIds(valid, key);
+  };
+
   if (proposals_q.isPending) {
     return (
       <div className="grid gap-3 sm:grid-cols-2">
@@ -648,7 +686,7 @@ export function BatchReviewGrid({
             size="sm"
             disabled={bulkPending}
             onClick={() =>
-              void acceptIds(
+              requestBulkAccept(
                 selectedRows.map((row) => row.id),
                 'selected'
               )
@@ -702,7 +740,7 @@ export function BatchReviewGrid({
             batchId={batchId}
             selected={selected}
             setSelected={setSelected}
-            onAccept={(ids) => void acceptIds(ids, group.key)}
+            onAccept={(ids) => requestBulkAccept(ids, group.key)}
             onOpenGroupDialog={(startIndex) =>
               openReview({
                 gestureIds: group.items.map((item) => item.row.text_gesture_id),
@@ -715,6 +753,38 @@ export function BatchReviewGrid({
           />
         ))
       )}
+
+      <AlertDialog
+        open={confirmReplace !== null}
+        onOpenChange={(open) => !open && setConfirmReplace(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Replace saved strokes on {confirmReplace?.replacingCount}{' '}
+              {confirmReplace?.replacingCount === 1 ? 'gesture' : 'gestures'}?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {confirmReplace
+                ? `${confirmReplace.ids.length} proposals will be saved; ${confirmReplace.replacingCount} of them overwrite existing saved strokes (previous versions stay in history).`
+                : ''}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                if (!confirmReplace) return;
+                const { ids, key } = confirmReplace;
+                setConfirmReplace(null);
+                void acceptIds(ids, key);
+              }}
+            >
+              Accept &amp; replace ({confirmReplace?.ids.length ?? 0})
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

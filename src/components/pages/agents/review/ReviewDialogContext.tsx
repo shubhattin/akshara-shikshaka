@@ -1,4 +1,12 @@
-import { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useMemo,
+  useState,
+  type Dispatch,
+  type SetStateAction
+} from 'react';
 import { StartBatchDialog } from '../batches/StartBatchDialog';
 import { GestureReviewDialog } from './GestureReviewDialog';
 
@@ -10,6 +18,8 @@ export type ReviewSession = {
   /** When opened from a batch board, prefer that batch's proposals. */
   batchId?: number;
 };
+
+export type SetReviewSession = Dispatch<SetStateAction<ReviewSession | null>>;
 
 type ReviewDialogContextValue = {
   openReview: (session: { gestureIds: number[]; index?: number; batchId?: number }) => void;

@@ -20,6 +20,7 @@ import { Route as publicLearnIndexRouteImport } from './routes/(public)/learn/in
 import { Route as AdminAgentsIndexRouteImport } from './routes/admin/agents/index'
 import { Route as AdminAgentsChatIdRouteImport } from './routes/admin/agents/$chatId'
 import { Route as ApiAgentsChatRouteImport } from './routes/api.agents.chat'
+import { Route as ApiAgentsSteerRouteImport } from './routes/api.agents.steer'
 import { Route as ApiAgentsTranscribeRouteImport } from './routes/api.agents.transcribe'
 import { Route as ApiTrpcSplatRouteImport } from './routes/api.trpc.$'
 import { Route as authAuthAnalyticsIndexRouteImport } from './routes/(auth)/_auth/analytics/index'
@@ -88,6 +89,11 @@ const AdminAgentsChatIdRoute = AdminAgentsChatIdRouteImport.update({
 const ApiAgentsChatRoute = ApiAgentsChatRouteImport.update({
   id: '/api/agents/chat',
   path: '/api/agents/chat',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiAgentsSteerRoute = ApiAgentsSteerRouteImport.update({
+  id: '/api/agents/steer',
+  path: '/api/agents/steer',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiAgentsTranscribeRoute = ApiAgentsTranscribeRouteImport.update({
@@ -180,6 +186,7 @@ export interface FileRoutesByFullPath {
   '/admin/': typeof AdminIndexRoute
   '/admin/agents/$chatId': typeof AdminAgentsChatIdRoute
   '/api/agents/chat': typeof ApiAgentsChatRoute
+  '/api/agents/steer': typeof ApiAgentsSteerRoute
   '/api/agents/transcribe': typeof ApiAgentsTranscribeRoute
   '/api/trpc/$': typeof ApiTrpcSplatRoute
   '/learn/': typeof publicLearnIndexRoute
@@ -205,6 +212,7 @@ export interface FileRoutesByTo {
   '/admin': typeof AdminIndexRoute
   '/admin/agents/$chatId': typeof AdminAgentsChatIdRoute
   '/api/agents/chat': typeof ApiAgentsChatRoute
+  '/api/agents/steer': typeof ApiAgentsSteerRoute
   '/api/agents/transcribe': typeof ApiAgentsTranscribeRoute
   '/api/trpc/$': typeof ApiTrpcSplatRoute
   '/learn': typeof publicLearnIndexRoute
@@ -234,6 +242,7 @@ export interface FileRoutesById {
   '/admin/': typeof AdminIndexRoute
   '/admin/agents/$chatId': typeof AdminAgentsChatIdRoute
   '/api/agents/chat': typeof ApiAgentsChatRoute
+  '/api/agents/steer': typeof ApiAgentsSteerRoute
   '/api/agents/transcribe': typeof ApiAgentsTranscribeRoute
   '/api/trpc/$': typeof ApiTrpcSplatRoute
   '/(public)/learn/': typeof publicLearnIndexRoute
@@ -263,6 +272,7 @@ export interface FileRouteTypes {
     | '/admin/'
     | '/admin/agents/$chatId'
     | '/api/agents/chat'
+    | '/api/agents/steer'
     | '/api/agents/transcribe'
     | '/api/trpc/$'
     | '/learn/'
@@ -288,6 +298,7 @@ export interface FileRouteTypes {
     | '/admin'
     | '/admin/agents/$chatId'
     | '/api/agents/chat'
+    | '/api/agents/steer'
     | '/api/agents/transcribe'
     | '/api/trpc/$'
     | '/learn'
@@ -316,6 +327,7 @@ export interface FileRouteTypes {
     | '/admin/'
     | '/admin/agents/$chatId'
     | '/api/agents/chat'
+    | '/api/agents/steer'
     | '/api/agents/transcribe'
     | '/api/trpc/$'
     | '/(public)/learn/'
@@ -342,6 +354,7 @@ export interface RootRouteChildren {
   AuthPopupDoneRoute: typeof AuthPopupDoneRoute
   publicIndexRoute: typeof publicIndexRoute
   ApiAgentsChatRoute: typeof ApiAgentsChatRoute
+  ApiAgentsSteerRoute: typeof ApiAgentsSteerRoute
   ApiAgentsTranscribeRoute: typeof ApiAgentsTranscribeRoute
   ApiTrpcSplatRoute: typeof ApiTrpcSplatRoute
   publicLearnIndexRoute: typeof publicLearnIndexRoute
@@ -426,6 +439,13 @@ declare module '@tanstack/react-router' {
       path: '/api/agents/chat'
       fullPath: '/api/agents/chat'
       preLoaderRoute: typeof ApiAgentsChatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/agents/steer': {
+      id: '/api/agents/steer'
+      path: '/api/agents/steer'
+      fullPath: '/api/agents/steer'
+      preLoaderRoute: typeof ApiAgentsSteerRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/agents/transcribe': {
@@ -602,6 +622,7 @@ const rootRouteChildren: RootRouteChildren = {
   AuthPopupDoneRoute: AuthPopupDoneRoute,
   publicIndexRoute: publicIndexRoute,
   ApiAgentsChatRoute: ApiAgentsChatRoute,
+  ApiAgentsSteerRoute: ApiAgentsSteerRoute,
   ApiAgentsTranscribeRoute: ApiAgentsTranscribeRoute,
   ApiTrpcSplatRoute: ApiTrpcSplatRoute,
   publicLearnIndexRoute: publicLearnIndexRoute,

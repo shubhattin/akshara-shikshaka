@@ -28,8 +28,7 @@ import {
   listBatchPickerGestures,
   listGestureRevisions,
   revertGestureRevision,
-  setGestureAgentNotes,
-  steerGestureRun
+  setGestureAgentNotes
 } from '~/agents/server/gesture_review';
 import { loadFocusContext } from '~/agents/server/focus';
 import { MAX_AGENT_NOTES_LENGTH } from '~/agents/gesture_review';
@@ -161,28 +160,6 @@ const gesture_review_route = protectedAdminProcedure
   )
   .query(({ input }) =>
     runTrpcEffect(getGestureReviewData({ gestureId: input.gesture_id, batchId: input.batch_id }))
-  );
-
-/** Send follow-up instructions for a gesture from the Review Dialog in the background. */
-const steer_gesture_route = protectedAdminProcedure
-  .input(
-    z.object({
-      gesture_id: gesture_id_schema,
-      chat_id: chat_id_schema.nullable().optional(),
-      text: z.string().trim().min(1).max(2000),
-      model: agent_model_id_schema.optional()
-    })
-  )
-  .mutation(({ input, ctx }) =>
-    runTrpcEffect(
-      steerGestureRun({
-        gestureId: input.gesture_id,
-        chatId: input.chat_id,
-        text: input.text,
-        model: input.model,
-        userId: ctx.user.id
-      })
-    )
   );
 
 const list_revisions_route = protectedAdminProcedure
@@ -331,7 +308,6 @@ export const agents_router = t.router({
   apply_gesture: apply_gesture_route,
   chats_for_gesture: chats_for_gesture_route,
   gesture_review: gesture_review_route,
-  steer_gesture: steer_gesture_route,
   list_revisions: list_revisions_route,
   revert_revision: revert_revision_route,
   set_agent_notes: set_agent_notes_route,

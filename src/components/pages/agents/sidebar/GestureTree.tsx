@@ -32,10 +32,17 @@ import type { BatchItemStatus } from '~/agents/batch';
 const FILTERS_KEY = 'agents_sidebar_gesture_filters';
 const COLLAPSED_KEY = 'agents_sidebar_collapsed_groups';
 
+const statusSet = new Set<string>(SIDEBAR_STATUSES);
+
 const filters_schema = z.object({
   mode: z.enum(SIDEBAR_GROUP_MODES).catch('category'),
   script: z.union([z.literal('all'), z.int()]).catch('all'),
-  statuses: z.array(z.enum(SIDEBAR_STATUSES)).catch([])
+  statuses: z
+    .array(z.string())
+    .transform((items) =>
+      items.filter((s): s is (typeof SIDEBAR_STATUSES)[number] => statusSet.has(s))
+    )
+    .catch([])
 });
 const DEFAULT_FILTERS: z.infer<typeof filters_schema> = {
   mode: 'category',

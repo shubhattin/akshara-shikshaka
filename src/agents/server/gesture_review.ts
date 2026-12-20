@@ -1,9 +1,10 @@
 import { Effect } from 'effect';
-import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import {
   agent_batch_items,
   agent_batches,
   agent_chats,
+  agent_messages,
   gesture_text_key_lesson_category_join,
   lesson_categories,
   text_gesture_revisions,
@@ -12,25 +13,18 @@ import {
 } from '~/db/schema';
 import { dbRun, dbTransaction } from '~/effect/database';
 import { BadRequestError, ConflictError, NotFoundError } from '~/effect/errors';
-import { enqueueBackground } from '~/effect/background';
 import { editTextGestureData } from '~/api/routers/text_gestures';
 import { resolveAuthUserNames } from '~/lib/auth_users.server';
 import { MAX_AGENT_NOTES_LENGTH, withNote } from '~/agents/gesture_review';
 import { AGENT_KIND_META } from '~/agents/agent_kinds';
 import { agent_model_id_schema, coerceAgentModelId, type AgentModelId } from '~/agents/models';
-import { isSignTransferToolCallId } from '~/agents/batch';
+import { ACTIVE_ITEM_STATUSES, isSignTransferToolCallId } from '~/agents/batch';
 import { proposed_gesture_schema, type ProposedGesture } from '~/agents/gesture_creator/schemas';
 import type { AgentUIMessage } from '~/agents/ui_message';
 import { DEFAULT_GESTURE_CATEGORY_LANG_ID, get_script_from_id } from '~/state/lang_list';
 import { getGestureForAgent } from './gestures';
-import {
-  createAgentChat,
-  findAgentChat,
-  listChatsForGesture,
-  loadAgentMessages
-} from './chat_store';
+import { createAgentChat, findAgentChat, isChatStreaming, listChatsForGesture } from './chat_store';
 import { savedStrokeCount } from './stroke_count';
-import { startAgentTurn } from './run_turn';
 
 /** Display names for admin ids; history still shows (without names) if the lookup fails. */
 const userNames = (ids: (string | null)[]) =>
@@ -40,9 +34,9 @@ const userNames = (ids: (string | null)[]) =>
 
 const strokeCount = savedStrokeCount;
 
-/** Latest successful `propose_gesture` for `gestureId` in a chat's messages. */
-function latestChatProposal(
-  messages: readonly AgentUIMessage[],
+/** Latest successful `propose_gesture` for `gestureId` in a list of messages. */
+export function extractLatestProposal(
+  messages: readonly Pick<AgentUIMessage, 'parts'>[],
   gestureId: number
 ): { proposal: ProposedGesture; toolCallId: string } | null {
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -59,6 +53,32 @@ function latestChatProposal(
   }
   return null;
 }
+
+/**
+ * Lightweight lookup for the newest proposal in a chat: reads only the newest assistant message
+ * containing `tool-propose_gesture` instead of loading every message and image in the chat.
+ */
+const loadLatestChatProposal = Effect.fn('gesture_review.latest_chat_proposal')(function* (
+  chatId: string,
+  gestureId: number
+) {
+  const rows = yield* dbRun('gesture_review.latest_chat_proposal', (client) =>
+    client
+      .select({ parts: agent_messages.parts })
+      .from(agent_messages)
+      .where(
+        and(
+          eq(agent_messages.chat_id, chatId),
+          eq(agent_messages.role, 'assistant'),
+          sql`${agent_messages.parts}::text like '%tool-propose_gesture%'`
+        )
+      )
+      .orderBy(desc(agent_messages.position), desc(agent_messages.created_at))
+      .limit(3)
+  );
+  // Rows are newest-first; reverse so extractLatestProposal scans newest first.
+  return extractLatestProposal([...rows].reverse(), gestureId);
+});
 
 /** A gesture's saved versions, newest first, with who saved each. */
 export const listGestureRevisions = Effect.fn('gesture_review.list_revisions')(function* (
@@ -242,11 +262,117 @@ export type LatestReviewProposal =
       chat_title: string;
       tool_call_id: string;
       proposal: ProposedGesture;
-      /** Set when this chat is a batch run that was steered to a newer proposal. */
+      /** Set when this chat is a steered follow-up for a pending batch item. */
       batch_id: number | null;
       batch_title: string | null;
       batch_item_id: number | null;
     };
+
+export type PendingBatchCandidate = {
+  id: number;
+  batch_id: number;
+  batch_title: string;
+  chat_id: string | null;
+  tool_call_id: string | null;
+  proposal: ProposedGesture;
+  based_on_revision: number | null;
+  cost: number;
+  finished_at: Date | null;
+  created_at: Date;
+};
+
+export type ChatProposalCandidate = {
+  id: string;
+  title: string;
+  focused: boolean;
+  last_proposal_at: Date | null;
+  applied_at: Date | null;
+};
+
+/**
+ * Pick which chat (if any) has an unapplied proposal that supersedes `lastSavedAt` (and, when a
+ * pending batch item exists, supersedes the batch item itself — e.g. steering a zero-LLM transfer
+ * item whose `chat_id` is null).
+ */
+export function pickPendingChatCandidate(input: {
+  chats: readonly ChatProposalCandidate[];
+  lastSavedAt: Date | null;
+  batchItem: PendingBatchCandidate | null;
+}): ChatProposalCandidate | null {
+  const savedMs = input.lastSavedAt?.getTime() ?? Number.NEGATIVE_INFINITY;
+  const batchMs = input.batchItem
+    ? (input.batchItem.finished_at ?? input.batchItem.created_at).getTime()
+    : Number.NEGATIVE_INFINITY;
+
+  for (const chat of input.chats) {
+    if (!chat.last_proposal_at) continue;
+    const propMs = chat.last_proposal_at.getTime();
+    if (chat.applied_at && propMs <= chat.applied_at.getTime()) continue;
+    if (propMs <= savedMs) continue;
+    if (input.batchItem) {
+      // Only let a focused chat supersede a pending batch item if it is the run's own chat
+      // or a newer steered focused chat created after the batch item finished.
+      if (chat.id !== input.batchItem.chat_id && !(chat.focused && propMs > batchMs)) continue;
+    }
+    return chat;
+  }
+  return null;
+}
+
+/**
+ * Pure proposal resolver for `getGestureReviewData`: decides between a pending batch item's own
+ * proposal and a newer chat proposal (including steered transfer items with `chat_id: null`).
+ */
+export function resolveLatestReviewProposal(input: {
+  batchItem: PendingBatchCandidate | null;
+  chatCandidate: ChatProposalCandidate | null;
+  chatProposal: { proposal: ProposedGesture; toolCallId: string } | null;
+}): LatestReviewProposal | null {
+  const { batchItem, chatCandidate, chatProposal } = input;
+  if (batchItem) {
+    if (
+      chatCandidate &&
+      chatProposal &&
+      (chatCandidate.id !== batchItem.chat_id || chatProposal.toolCallId !== batchItem.tool_call_id)
+    ) {
+      return {
+        kind: 'chat',
+        chat_id: chatCandidate.id,
+        chat_title: chatCandidate.title,
+        tool_call_id: chatProposal.toolCallId,
+        proposal: chatProposal.proposal,
+        batch_id: batchItem.batch_id,
+        batch_title: batchItem.batch_title,
+        batch_item_id: batchItem.id
+      };
+    }
+    return {
+      kind: 'batch',
+      item_id: batchItem.id,
+      batch_id: batchItem.batch_id,
+      batch_title: batchItem.batch_title,
+      chat_id: batchItem.chat_id,
+      tool_call_id: batchItem.tool_call_id,
+      proposal: batchItem.proposal,
+      based_on_revision: batchItem.based_on_revision,
+      cost: batchItem.cost,
+      is_transfer: isSignTransferToolCallId(batchItem.tool_call_id)
+    };
+  }
+  if (chatCandidate && chatProposal) {
+    return {
+      kind: 'chat',
+      chat_id: chatCandidate.id,
+      chat_title: chatCandidate.title,
+      tool_call_id: chatProposal.toolCallId,
+      proposal: chatProposal.proposal,
+      batch_id: null,
+      batch_title: null,
+      batch_item_id: null
+    };
+  }
+  return null;
+}
 
 /**
  * Everything the Run-First Review Dialog (and editor agent panel) shows for one gesture:
@@ -258,7 +384,7 @@ export const getGestureReviewData = Effect.fn('gesture_review.dialog')(function*
   batchId?: number;
 }) {
   const gesture = yield* getGestureForAgent(input.gestureId);
-  const [siblings, chats, pendingBatchRows] = yield* Effect.all(
+  const [siblings, chats, pendingBatchRows, latestRevRows, activeBatchRows] = yield* Effect.all(
     [
       listSiblingGestures(gesture),
       listChatsForGesture(input.gestureId),
@@ -272,7 +398,9 @@ export const getGestureReviewData = Effect.fn('gesture_review.dialog')(function*
             tool_call_id: agent_batch_items.tool_call_id,
             proposal: agent_batch_items.proposal,
             based_on_revision: agent_batch_items.based_on_revision,
-            cost: agent_batch_items.cost
+            cost: agent_batch_items.cost,
+            finished_at: agent_batch_items.finished_at,
+            created_at: agent_batch_items.created_at
           })
           .from(agent_batch_items)
           .innerJoin(agent_batches, eq(agent_batches.id, agent_batch_items.batch_id))
@@ -287,6 +415,26 @@ export const getGestureReviewData = Effect.fn('gesture_review.dialog')(function*
           )
           .orderBy(desc(agent_batch_items.id))
           .limit(1)
+      ),
+      dbRun('gesture_review.last_saved_at', (client) =>
+        client
+          .select({
+            last_saved_at: sql<Date | null>`max(${text_gesture_revisions.created_at})`
+          })
+          .from(text_gesture_revisions)
+          .where(eq(text_gesture_revisions.text_gesture_id, input.gestureId))
+      ),
+      dbRun('gesture_review.active_batch_run', (client) =>
+        client
+          .select({ id: agent_batch_items.id })
+          .from(agent_batch_items)
+          .where(
+            and(
+              eq(agent_batch_items.text_gesture_id, input.gestureId),
+              inArray(agent_batch_items.status, [...ACTIVE_ITEM_STATUSES])
+            )
+          )
+          .limit(1)
       )
     ],
     { concurrency: 'unbounded' }
@@ -295,81 +443,44 @@ export const getGestureReviewData = Effect.fn('gesture_review.dialog')(function*
   const names = yield* userNames(chats.map((chat) => chat.user_id));
   const namedChats = chats.map((chat) => ({ ...chat, user_name: names.get(chat.user_id) ?? null }));
 
-  let latest_proposal: LatestReviewProposal | null = null;
-  const batchItem = pendingBatchRows[0];
+  const rawBatchItem = pendingBatchRows[0];
+  const batchItem: PendingBatchCandidate | null =
+    rawBatchItem && rawBatchItem.proposal
+      ? { ...rawBatchItem, proposal: rawBatchItem.proposal }
+      : null;
 
-  if (batchItem && batchItem.proposal) {
-    // If the batch run's chat was steered to a newer proposal, show that newer proposal instead.
-    if (batchItem.chat_id) {
-      const messages = yield* loadAgentMessages(batchItem.chat_id);
-      const chatLatest = latestChatProposal(messages, input.gestureId);
-      if (chatLatest && chatLatest.toolCallId !== batchItem.tool_call_id) {
-        const chatMeta = namedChats.find((c) => c.id === batchItem.chat_id);
-        latest_proposal = {
-          kind: 'chat',
-          chat_id: batchItem.chat_id,
-          chat_title: chatMeta?.title ?? '',
-          tool_call_id: chatLatest.toolCallId,
-          proposal: chatLatest.proposal,
-          batch_id: batchItem.batch_id,
-          batch_title: batchItem.batch_title,
-          batch_item_id: batchItem.id
-        };
-      }
-    }
-    if (!latest_proposal) {
-      latest_proposal = {
-        kind: 'batch',
-        item_id: batchItem.id,
-        batch_id: batchItem.batch_id,
-        batch_title: batchItem.batch_title,
-        chat_id: batchItem.chat_id,
-        tool_call_id: batchItem.tool_call_id,
-        proposal: batchItem.proposal,
-        based_on_revision: batchItem.based_on_revision,
-        cost: batchItem.cost,
-        is_transfer: isSignTransferToolCallId(batchItem.tool_call_id)
-      };
-    }
-  } else {
-    // No pending batch proposal: check the newest chat with an unapplied proposal newer than the last save.
-    const candidateChat = namedChats.find(
-      (c) =>
-        c.last_proposal_at !== null &&
-        (c.applied_at === null || c.last_proposal_at.getTime() > c.applied_at.getTime()) &&
-        c.last_proposal_at.getTime() > gesture.updated_at.getTime()
-    );
-    if (candidateChat) {
-      const messages = yield* loadAgentMessages(candidateChat.id);
-      const chatLatest = latestChatProposal(messages, input.gestureId);
-      if (chatLatest) {
-        latest_proposal = {
-          kind: 'chat',
-          chat_id: candidateChat.id,
-          chat_title: candidateChat.title,
-          tool_call_id: chatLatest.toolCallId,
-          proposal: chatLatest.proposal,
-          batch_id: null,
-          batch_title: null,
-          batch_item_id: null
-        };
-      }
-    }
-  }
+  const rawLastSaved = latestRevRows[0]?.last_saved_at ?? null;
+  const lastSavedAt = rawLastSaved ? new Date(rawLastSaved) : null;
+
+  const chatCandidate = pickPendingChatCandidate({
+    chats: namedChats,
+    lastSavedAt,
+    batchItem
+  });
+  const chatProposal = chatCandidate
+    ? yield* loadLatestChatProposal(chatCandidate.id, input.gestureId)
+    : null;
+
+  const latest_proposal = resolveLatestReviewProposal({
+    batchItem,
+    chatCandidate,
+    chatProposal
+  });
 
   return {
     gesture,
     siblings,
     chats: namedChats,
-    latest_proposal
+    latest_proposal,
+    has_active_batch_run: activeBatchRows.length > 0
   };
 });
 
 /**
- * Send follow-up instructions for a gesture right from the Review Dialog. Reuses the run's
- * focused chat when available (or creates one) and streams the reply in the background.
+ * Validate and prepare a focused chat for steering a gesture from the Review Dialog.
+ * Refuses to interrupt a live streaming reply or an active (queued/running) batch item.
  */
-export const steerGestureRun = Effect.fn('gesture_review.steer')(function* (input: {
+export const prepareSteerGestureRun = Effect.fn('gesture_review.prepare_steer')(function* (input: {
   gestureId: number;
   chatId?: string | null;
   text: string;
@@ -377,6 +488,27 @@ export const steerGestureRun = Effect.fn('gesture_review.steer')(function* (inpu
   userId: string;
 }) {
   const gesture = yield* getGestureForAgent(input.gestureId);
+
+  const activeBatch = yield* dbRun('gesture_review.steer_active_batch', (client) =>
+    client
+      .select({ id: agent_batch_items.id })
+      .from(agent_batch_items)
+      .where(
+        and(
+          eq(agent_batch_items.text_gesture_id, input.gestureId),
+          inArray(agent_batch_items.status, [...ACTIVE_ITEM_STATUSES])
+        )
+      )
+      .limit(1)
+  );
+  if (activeBatch.length > 0) {
+    return yield* Effect.fail(
+      ConflictError.make({
+        message: 'A batch run for this gesture is already queued or running. Wait for it to finish.'
+      })
+    );
+  }
+
   let targetChatId: string | null = null;
   let targetModel: AgentModelId = input.model ?? AGENT_KIND_META.gesture_creator.defaultModel;
 
@@ -385,9 +517,15 @@ export const steerGestureRun = Effect.fn('gesture_review.steer')(function* (inpu
     if (
       existing._tag === 'Success' &&
       existing.success.agent_kind === 'gesture_creator' &&
-      (existing.success.focus_gesture_id === null ||
-        existing.success.focus_gesture_id === input.gestureId)
+      existing.success.focus_gesture_id === input.gestureId
     ) {
+      if (isChatStreaming(existing.success)) {
+        return yield* Effect.fail(
+          ConflictError.make({
+            message: 'This chat is already replying. Wait for it to finish or stop it in the chat.'
+          })
+        );
+      }
       targetChatId = existing.success.id;
       const parsedModel = agent_model_id_schema.safeParse(existing.success.model);
       targetModel =
@@ -414,26 +552,15 @@ export const steerGestureRun = Effect.fn('gesture_review.steer')(function* (inpu
     targetChatId = created.id;
   }
 
-  const chatId = targetChatId;
-  const model = targetModel;
-  const message = {
-    id: crypto.randomUUID(),
-    role: 'user' as const,
-    parts: [{ type: 'text' as const, text: input.text.trim() }]
+  return {
+    chatId: targetChatId,
+    model: targetModel,
+    message: {
+      id: crypto.randomUUID(),
+      role: 'user' as const,
+      parts: [{ type: 'text' as const, text: input.text.trim() }]
+    }
   };
-
-  yield* enqueueBackground(() =>
-    import('~/effect/runtime').then(({ appRuntime }) =>
-      appRuntime.runPromise(
-        startAgentTurn({ chatId, message, model, withClientStream: false }).pipe(
-          Effect.flatMap((turn) => Effect.promise(() => turn.done)),
-          Effect.ignore
-        )
-      )
-    )
-  );
-
-  return { chat_id: chatId };
 });
 
 /** Every gesture with its script, category, lesson order and stroke count, for the New Batch picker. */
@@ -450,6 +577,13 @@ export const listBatchPickerGestures = Effect.fn('gesture_review.batch_picker')(
           .where(eq(agent_batch_items.status, 'proposed'))
           .groupBy(agent_batch_items.text_gesture_id)
           .as('pending_batches');
+        // Correlated min() avoids duplicate rows when two lessons share a text_key.
+        const lessonOrder = sql<number | null>`(
+          select min(${text_lessons.order}) from ${text_lessons}
+          where ${text_lessons.text_key} = ${text_gestures.text_key}
+            and ${text_lessons.lang_id} = ${DEFAULT_GESTURE_CATEGORY_LANG_ID}
+            and ${text_lessons.category_id} = ${gesture_text_key_lesson_category_join.lesson_category_id}
+        )`;
         return client
           .select({
             id: text_gestures.id,
@@ -459,9 +593,7 @@ export const listBatchPickerGestures = Effect.fn('gesture_review.batch_picker')(
             strokes: strokeCount,
             revision: text_gestures.revision,
             category_id: gesture_text_key_lesson_category_join.lesson_category_id,
-            lesson_order: sql<
-              number | null
-            >`case when ${text_lessons.category_id} = ${gesture_text_key_lesson_category_join.lesson_category_id} then ${text_lessons.order} end`,
+            lesson_order: lessonOrder,
             has_pending_proposal: sql<boolean>`coalesce(${pendingBatches.pending}, false)`
           })
           .from(text_gestures)
@@ -473,16 +605,9 @@ export const listBatchPickerGestures = Effect.fn('gesture_review.batch_picker')(
               eq(gesture_text_key_lesson_category_join.lang_id, DEFAULT_GESTURE_CATEGORY_LANG_ID)
             )
           )
-          .leftJoin(
-            text_lessons,
-            and(
-              eq(text_lessons.text_key, text_gestures.text_key),
-              eq(text_lessons.lang_id, DEFAULT_GESTURE_CATEGORY_LANG_ID)
-            )
-          )
           .orderBy(
             asc(text_gestures.script_id),
-            sql`${text_lessons.order} ASC NULLS LAST`,
+            sql`${lessonOrder} ASC NULLS LAST`,
             asc(text_gestures.id)
           );
       }),

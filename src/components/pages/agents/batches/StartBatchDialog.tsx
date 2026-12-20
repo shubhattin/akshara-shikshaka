@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useDeferredValue, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { SearchIcon } from 'lucide-react';
@@ -38,10 +38,11 @@ import { FilterSelect, type FilterOption } from '../gesture_hub/FilterSelect';
 type StrokeFilter = 'empty' | 'saved' | 'all';
 
 const DEFAULT_SCRIPT = script_list_obj.Devanagari;
+const INITIAL_VISIBLE_LIMIT = 180;
 
 /**
  * Self-contained `+ New Batch` dialog with built-in gesture picker (Script, Category, Empty/Saved,
- * Search) and run settings. Replaces the legacy `/admin/agents/queue` page.
+ * Search) and run settings.
  */
 export function StartBatchDialog({
   open,
@@ -61,6 +62,7 @@ export function StartBatchDialog({
   const [strokeFilter, setStrokeFilter] = useState<StrokeFilter>('empty');
   const [search, setSearch] = useState('');
   const [selectedIds, setSelectedIds] = useState<number[]>(() => initialGestureIds ?? []);
+  const [showAllVisible, setShowAllVisible] = useState(false);
 
   const [title, setTitle] = useState('');
   const [model, setModel] = useState<AgentModelId>(AGENT_KIND_META.gesture_creator.defaultModel);
@@ -97,11 +99,12 @@ export function StartBatchDialog({
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const cappedIds = useMemo(() => selectedIds.slice(0, MAX_BATCH_GESTURES), [selectedIds]);
+  const deferredCappedIds = useDeferredValue(cappedIds);
 
   const base_q = useQuery(
     trpc.agents.batch_base_coverage.queryOptions(
-      { gesture_ids: cappedIds },
-      { enabled: open && cappedIds.length > 0 }
+      { gesture_ids: deferredCappedIds },
+      { enabled: open && deferredCappedIds.length > 0 }
     )
   );
 
@@ -291,36 +294,47 @@ export function StartBatchDialog({
                   No gestures match these filters.
                 </p>
               ) : (
-                <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6">
-                  {visible.map((g) => {
-                    const checked = selectedSet.has(g.id);
-                    return (
-                      <button
-                        key={g.id}
-                        type="button"
-                        onClick={() => toggleOne(g.id)}
-                        title={`${g.text} (${get_script_from_id(g.script_id) ?? g.script_id} #${g.id})`}
-                        className={cn(
-                          'relative flex cursor-pointer flex-col items-center justify-center rounded-lg border px-1 py-1.5 transition-colors',
-                          checked
-                            ? 'border-primary bg-primary/12 text-foreground ring-1 ring-primary/50'
-                            : 'border-border/60 bg-card text-foreground hover:bg-muted/60'
-                        )}
-                      >
-                        {g.has_pending_proposal ? (
-                          <span
-                            title="Already has a pending batch proposal"
-                            className="absolute top-1 right-1 size-1.5 rounded-full bg-amber-500"
-                          />
-                        ) : null}
-                        <span className="text-lg leading-tight font-medium">{g.text}</span>
-                        <span className="text-[10px] text-muted-foreground tabular-nums">
-                          {g.strokes > 0 ? `${g.strokes} str` : 'empty'}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
+                <>
+                  <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6">
+                    {(showAllVisible ? visible : visible.slice(0, INITIAL_VISIBLE_LIMIT)).map(
+                      (g) => {
+                        const checked = selectedSet.has(g.id);
+                        return (
+                          <button
+                            key={g.id}
+                            type="button"
+                            onClick={() => toggleOne(g.id)}
+                            title={`${g.text} (${get_script_from_id(g.script_id) ?? g.script_id} #${g.id})`}
+                            className={cn(
+                              'relative flex cursor-pointer flex-col items-center justify-center rounded-lg border px-1 py-1.5 transition-colors',
+                              checked
+                                ? 'border-primary bg-primary/12 text-foreground ring-1 ring-primary/50'
+                                : 'border-border/60 bg-card text-foreground hover:bg-muted/60'
+                            )}
+                          >
+                            {g.has_pending_proposal ? (
+                              <span
+                                title="Already has a pending batch proposal"
+                                className="absolute top-1 right-1 size-1.5 rounded-full bg-amber-500"
+                              />
+                            ) : null}
+                            <span className="text-lg leading-tight font-medium">{g.text}</span>
+                            <span className="text-[10px] text-muted-foreground tabular-nums">
+                              {g.strokes > 0 ? `${g.strokes} str` : 'empty'}
+                            </span>
+                          </button>
+                        );
+                      }
+                    )}
+                  </div>
+                  {!showAllVisible && visible.length > INITIAL_VISIBLE_LIMIT ? (
+                    <div className="mt-2 flex justify-center">
+                      <Button size="xs" variant="ghost" onClick={() => setShowAllVisible(true)}>
+                        Show all {visible.length} gestures
+                      </Button>
+                    </div>
+                  ) : null}
+                </>
               )}
             </div>
 

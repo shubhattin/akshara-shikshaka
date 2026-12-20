@@ -875,7 +875,10 @@ export const listBatchProposals = Effect.fn('batches.proposals')(function* (inpu
           eq(agent_batch_items.batch_id, input.batchId),
           input.itemIds
             ? inArray(agent_batch_items.id, input.itemIds)
-            : sql`${agent_batch_items.proposal} is not null`
+            : and(
+                eq(agent_batch_items.status, 'proposed'),
+                sql`${agent_batch_items.proposal} is not null`
+              )
         )
       )
       .orderBy(asc(text_gestures.script_id), asc(agent_batch_items.id))

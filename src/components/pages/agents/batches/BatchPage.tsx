@@ -250,9 +250,17 @@ export function BatchPage({ batchId }: { batchId: number }) {
   const runItems = scoped.filter((item) => RUN_STATUSES.has(item.status));
   const doneItems = scoped.filter((item) => DONE_STATUSES.has(item.status));
 
-  const defaultTab: BoardTab =
-    reviewItems.length > 0 ? 'review' : runItems.length > 0 ? 'runs' : 'done';
-  const tab = pickedTab ?? defaultTab;
+  // Latch the initial tab once batch counts arrive so accepting the last proposal does not jump tabs.
+  const initialTab: BoardTab =
+    counts.proposed > 0
+      ? 'review'
+      : counts.queued + counts.running + counts.failed > 0
+        ? 'runs'
+        : 'done';
+  if (pickedTab === null) {
+    setPickedTab(initialTab);
+  }
+  const tab = pickedTab ?? initialTab;
 
   const listRows = tab === 'runs' ? runItems : doneItems;
 

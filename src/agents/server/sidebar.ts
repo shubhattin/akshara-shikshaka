@@ -7,6 +7,7 @@ import {
   agent_chats,
   gesture_text_key_lesson_category_join,
   lesson_categories,
+  text_gesture_revisions,
   text_gestures,
   text_lessons
 } from '~/db/schema';
@@ -18,8 +19,8 @@ import { savedStrokeCount } from './stroke_count';
 /**
  * The sidebar's Gestures tab: every gesture with focused chats or batch runs (a run's chat may
  * be deleted while its proposal waits), with its lesson category and lesson order (default
- * language), whether a proposal is waiting (from a batch or an unapplied chat run), and the
- * batches it ran in.
+ * language), whether a proposal is waiting (from a batch or an unapplied chat run newer than
+ * the latest saved revision), and the batches it ran in.
  */
 export const listSidebarGestures = Effect.fn('agents.sidebar_gestures')(function* () {
   const [gestures, categories, batchItems] = yield* Effect.all(
@@ -48,6 +49,18 @@ export const listSidebarGestures = Effect.fn('agents.sidebar_gestures')(function
           .from(agent_chat_gestures)
           .groupBy(agent_chat_gestures.text_gesture_id)
           .as('chat_proposals');
+        // Compare against revision created_at (timestamptz), never text_gestures.updated_at
+        // (which is timezone-less and also bumped by agent_notes edits).
+        const latestRevision = client
+          .select({
+            gesture_id: text_gesture_revisions.text_gesture_id,
+            last_saved_at: sql<Date | null>`max(${text_gesture_revisions.created_at})`.as(
+              'last_saved_at'
+            )
+          })
+          .from(text_gesture_revisions)
+          .groupBy(text_gesture_revisions.text_gesture_id)
+          .as('latest_revision');
         const batched = client
           .select({
             gesture_id: agent_batch_items.text_gesture_id,
@@ -69,34 +82,31 @@ export const listSidebarGestures = Effect.fn('agents.sidebar_gestures')(function
             updated_at: text_gestures.updated_at,
             strokes: savedStrokeCount,
             category_id: gesture_text_key_lesson_category_join.lesson_category_id,
-            // the lesson's position, while it sits in the gesture's category
-            lesson_order: sql<
-              number | null
-            >`case when ${text_lessons.category_id} = ${gesture_text_key_lesson_category_join.lesson_category_id} then ${text_lessons.order} end`,
+            // Correlated min() avoids duplicate rows when two lessons share a text_key.
+            lesson_order: sql<number | null>`(
+              select min(${text_lessons.order}) from ${text_lessons}
+              where ${text_lessons.text_key} = ${text_gestures.text_key}
+                and ${text_lessons.lang_id} = ${DEFAULT_GESTURE_CATEGORY_LANG_ID}
+                and ${text_lessons.category_id} = ${gesture_text_key_lesson_category_join.lesson_category_id}
+            )`,
             chats: sql<number>`coalesce(${focused.chats}, 0)`,
             latest_activity: sql<Date>`coalesce(${focused.latest_activity}, ${batched.latest_run})`,
             streaming: sql<boolean>`coalesce(${focused.streaming}, false)`,
             has_pending_chat_proposal: sql<boolean>`(
               ${chatProposals.latest_unapplied_proposal} is not null
-              and ${chatProposals.latest_unapplied_proposal} > ${text_gestures.updated_at}
+              and (${latestRevision.last_saved_at} is null or ${chatProposals.latest_unapplied_proposal} > ${latestRevision.last_saved_at})
             )`.mapWith(Boolean)
           })
           .from(text_gestures)
           .leftJoin(focused, eq(focused.gesture_id, text_gestures.id))
           .leftJoin(chatProposals, eq(chatProposals.gesture_id, text_gestures.id))
+          .leftJoin(latestRevision, eq(latestRevision.gesture_id, text_gestures.id))
           .leftJoin(batched, eq(batched.gesture_id, text_gestures.id))
           .leftJoin(
             gesture_text_key_lesson_category_join,
             and(
               eq(gesture_text_key_lesson_category_join.gesture_text_key, text_gestures.text_key),
               eq(gesture_text_key_lesson_category_join.lang_id, DEFAULT_GESTURE_CATEGORY_LANG_ID)
-            )
-          )
-          .leftJoin(
-            text_lessons,
-            and(
-              eq(text_lessons.text_key, text_gestures.text_key),
-              eq(text_lessons.lang_id, DEFAULT_GESTURE_CATEGORY_LANG_ID)
             )
           )
           .where(sql`${focused.gesture_id} is not null or ${batched.gesture_id} is not null`);

@@ -180,8 +180,13 @@ export function BatchPage({ batchId }: { batchId: number }) {
       {
         retry: false,
         refetchInterval: (query) => {
-          const counts = query.state.data?.counts;
-          return counts && counts.queued + counts.running > 0 ? 4000 : false;
+          const data = query.state.data;
+          if (!data) return false;
+          // runs going on, or a steered chat replying (its item comes back to the board)
+          const working =
+            data.counts.queued + data.counts.running > 0 ||
+            data.items.some((item) => item.chat_streaming);
+          return working ? 4000 : false;
         }
       }
     )

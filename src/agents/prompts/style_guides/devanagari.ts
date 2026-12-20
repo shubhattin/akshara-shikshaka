@@ -61,22 +61,27 @@ Strokes, loops & knots
   Lift only where a hand lifts: before a right vertical bar, before inner slashes (ब, ष),
   and before the headline.
   A short connector between the body and the bar is part of the body stroke, not a stroke of its own.
-- Loop direction: loops and curls in Devanagari turn CLOCKWISE by default (up the left, over the
-  top, down the right — e.g. श, थ, ध, भ, उ, अ, the upper loop of क्ष, the inner loop of ज्ञ,
-  the bottom curl of इ and झ, and ु). Only turn anticlockwise where the stroke naturally flows
-  into it without reversing (क's left loop crossing into its right tail, the lower knot of क्ष,
-  द's bottom loop arriving from the left going right → up → top → left → down the tail,
-  म's lower corner loop turning right into the arm, and ू).
+- Loop direction follows the pen's flow; Devanagari has no fixed clockwise rule. A loop turns the
+  way the pen is already moving round it, so the line stays smooth into it and out of it — the
+  same letter shape decides, not a default. As written in saved letters: clockwise — उ, अ's
+  bowls, श, थ, ध, भ, म's lower corner loop, ग's and न's curls, the upper loop of क्ष, the inner
+  loop of ज्ञ, the bottom curl of इ / ई / झ, ु; anticlockwise — क's belly, द's bottom loop
+  (arriving from the left: right → up → top → left → down the tail), the right-side loop of
+  ऋ / ॠ, the lower knot of क्ष, स's loop, ू. If one of these disagrees with the flow at the glyph
+  in front of you, the flow wins (the trace says which way each knot loop turned).
 - Preserve full curved bodies at junctions: never skip part of a curve or replace it with a line
   drawn backwards from the vertical bar (e.g. in अ, complete the entire ३-curve including its
   inward middle cusp first, then draw the horizontal bridge left → right into the bar).
-- Starting-curl knots (at a stroke start, e.g. न, र, ख, थ, ध): put the knot first in the path
-  ("K1", then the start node) to start with a small loop.
-- Ending-curl knots (e.g. ग's left stem): draw top → bottom from the headline and end with the
-  knot ("K1:cw" last in the path) so the bottom loop closes clockwise on the left side of the stem.
-- Mid-stroke knots (filled-in loops a stroke passes through, e.g. म, भ, क्ष, द): draw as a small
-  closed loop ("K1" mid-path, or "K1:cw" / "K1:ccw" to match the loop direction — e.g. "K1:ccw"
-  for द's bottom loop).
+- Knot tokens take no direction: the tool turns the loop with the flow.
+  - Starting-curl knots (at a stroke start, e.g. न, र, ख, थ, ध): put the knot first in the path
+    ("K1", then the start node) to start with a small loop.
+  - Ending-curl knots (e.g. ग's left stem): draw top → bottom from the headline and end with the
+    knot ("K1" last in the path).
+  - Mid-stroke knots (filled-in loops a stroke passes through, e.g. म, भ, क्ष, द, ऋ, ॠ): put the knot
+    mid-path ("K1").
+- Filled-in curls with no knot listed (the rounded bottom tip of इ / ई / झ, a thick curled end):
+  still a loop. Draw it going round and crossing its own path with waypoints; never run into the
+  tip and straight back out along the same line.
 
 Letters, symbols & digits
 - अ / आ / ओ / औ: draw the full ३-shape in one continuous top-to-bottom stroke (upper curve
@@ -94,8 +99,13 @@ Letters, symbols & digits
   diagonal slash (top-left → bottom-right), then the headline.
 - झ: the इ-shape on the left in one continuous stroke, then the short horizontal bridge
   left → right, then the right vertical bar, then the headline.
-- ऋ: the left upper and lower arms, then the vertical stem (top → bottom), then the right-side
-  loop and hook, then the headline.
+- इ / ई: start at the short top neck and flow down into the body in one stroke: round the upper
+  bowl, the lower bowl, then round the filled bottom curl as a loop (crossing its own path) and
+  out into the tail. Then the headline; ई's top hook last.
+- ऋ / ॠ: the left upper and lower arms, then the vertical stem (top → bottom), then the right-side
+  stroke: from the stem go right and up into the loop, round it anticlockwise (up, over the top
+  to the left, down across its own path) and on down into the hook ("K1" mid-path: it flows that
+  way by itself); for ॠ, the middle right hook after it. Then the headline.
 - क्ष: the body in one stroke: from where it meets the bar go left, cross the neck straight
   into the upper loop (up its left side, over the top, down its right side — clockwise), cross
   the neck straight again, sweep down and round the belly, make the small anticlockwise loop in

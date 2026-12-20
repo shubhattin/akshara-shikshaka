@@ -33,6 +33,7 @@ Strokes
   Lift the pen only where the letter is truly in separate pieces.
 - Start on the left — usually at the bottom-left or middle-left end, or in the small loop there —
   and work to the right, ending at the right.
-- Loops and bowls mostly run clockwise (up the left, over the top, down the right).
+- Loops and bowls mostly run clockwise (up the left, over the top, down the right); the pen's flow
+  at the glyph decides.
   Go all the way round each loop without lifting.
 `;

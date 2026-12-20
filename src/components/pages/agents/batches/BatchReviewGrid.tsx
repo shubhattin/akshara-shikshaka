@@ -16,6 +16,7 @@ import { useTRPC } from '~/api/client';
 import type { AppRouter } from '~/api/trpc_router';
 import { isSignTransferToolCallId } from '~/agents/batch';
 import { GesturePreview } from '~/components/gesture/GesturePreview';
+import { ReplayControls, useReplayPrefs } from '~/components/gesture/ReplayControls';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -66,8 +67,10 @@ const isConflictedProposal = (row: ProposalRow) =>
 const replacesSavedStrokes = (row: ProposalRow) =>
   row.current.gestures.some((g) => g.points.length > 0);
 
-const isCleanProposal = (row: ProposalRow) =>
-  !replacesSavedStrokes(row) && !isConflictedProposal(row);
+/** Bulk accepts skip proposals that conflict or that an agent is replacing right now. */
+const isAcceptable = (row: ProposalRow) => !isConflictedProposal(row) && !row.replying;
+
+const isCleanProposal = (row: ProposalRow) => !replacesSavedStrokes(row) && isAcceptable(row);
 
 /**
  * Shared state and instant 1-click Accept / Reject actions for a batch proposal card or tile.
@@ -95,6 +98,8 @@ function useProposalReview(row: ProposalRow, batchId: number) {
   const changedSinceRun =
     row.based_on_revision !== null && row.current.revision !== row.based_on_revision;
   const isTransfer = isSignTransferToolCallId(row.tool_call_id);
+  /** The run's chat is replying (steered): its newer proposal replaces this one when it lands */
+  const working = row.replying;
 
   const accept_mut = useMutation(
     trpc.agents.accept_batch_item.mutationOptions({
@@ -124,10 +129,24 @@ function useProposalReview(row: ProposalRow, batchId: number) {
     isTransfer,
     accept: () => accept_mut.mutate({ item_id: row.id }),
     reject: () => reject_mut.mutate({ item_id: row.id }),
+    working,
     acceptPending: accept_mut.isPending,
     rejectPending: reject_mut.isPending,
-    busy: accept_mut.isPending || reject_mut.isPending
+    busy: accept_mut.isPending || reject_mut.isPending || working
   };
+}
+
+function WorkingBadge() {
+  return (
+    <span
+      role="status"
+      title="An agent is working on a new version; it replaces this proposal when it lands"
+      className="inline-flex items-center gap-1 rounded-md border border-primary/40 bg-background/90 px-1.5 py-px text-[10.5px] leading-4 font-medium text-primary"
+    >
+      <Spinner className="size-2.5" />
+      Agent working…
+    </span>
+  );
 }
 
 function changedSinceRunText(row: ProposalRow) {
@@ -156,6 +175,7 @@ function ReviewCard({
 }) {
   const review = useProposalReview(row, batchId);
   const { savedNow, proposed } = review;
+  const { prefs } = useReplayPrefs();
 
   return (
     <li className="flex flex-col gap-2 rounded-xl border border-border/70 p-3">
@@ -182,6 +202,7 @@ function ReviewCard({
             Transfer
           </span>
         ) : null}
+        {review.working ? <WorkingBadge /> : null}
         {row.chat_id ? (
           <Link
             to="/admin/agents/$chatId"
@@ -202,6 +223,8 @@ function ReviewCard({
               gestures={savedNow}
               backgroundSrc={review.currentBackground}
               onInspect={onOpenDialog}
+              speed={prefs.speed}
+              showStrokeOrder={prefs.numbers}
             />
           ) : (
             <p className="flex aspect-square items-center justify-center rounded-lg border border-dashed text-xs text-muted-foreground">
@@ -213,11 +236,15 @@ function ReviewCard({
           <figcaption className="text-[11px] font-semibold tracking-wide text-primary uppercase">
             Proposal · {proposed.length} strokes
           </figcaption>
-          <GesturePreview
-            gestures={proposed}
-            backgroundSrc={review.proposalBackground}
-            onInspect={onOpenDialog}
-          />
+          <div className={cn('transition-opacity', review.working && 'opacity-50')}>
+            <GesturePreview
+              gestures={proposed}
+              backgroundSrc={review.proposalBackground}
+              onInspect={onOpenDialog}
+              speed={prefs.speed}
+              showStrokeOrder={prefs.numbers}
+            />
+          </div>
         </figure>
       </div>
       <p className="text-sm text-foreground/90">{row.proposal.summary}</p>
@@ -283,6 +310,7 @@ function ReviewTile({
   const review = useProposalReview(row, batchId);
   const replacing = review.savedNow.length > 0;
   const text = row.current.text;
+  const { prefs } = useReplayPrefs();
 
   return (
     <li
@@ -327,9 +355,12 @@ function ReviewTile({
           gestures={review.proposed}
           backgroundSrc={review.proposalBackground}
           onInspect={onOpenDialog}
+          showStrokeOrder={prefs.numbers}
+          className={cn('transition-opacity', review.working && 'opacity-50')}
         />
-        {replacing || review.changedSinceRun ? (
+        {replacing || review.changedSinceRun || review.working ? (
           <div className="pointer-events-none absolute top-1 left-1 flex flex-col items-start gap-1">
+            {review.working ? <WorkingBadge /> : null}
             {review.changedSinceRun ? (
               <span
                 title={changedSinceRunText(row)}
@@ -430,9 +461,7 @@ function ReviewGroupSection({
 }) {
   const [open, setOpen] = useState(true);
   const ids = group.items.map((item) => item.id);
-  const acceptableIds = group.items
-    .filter((item) => !isConflictedProposal(item.row))
-    .map((item) => item.id);
+  const acceptableIds = group.items.filter((item) => isAcceptable(item.row)).map((item) => item.id);
   const picked = ids.filter((id) => selected.has(id));
   const pickedAcceptable = acceptableIds.filter((id) => selected.has(id));
   const all = picked.length === ids.length;
@@ -576,9 +605,14 @@ export function BatchReviewGrid({
   const proposals_q = useQuery(
     trpc.agents.batch_proposals.queryOptions(
       { batch_id: batchId },
-      { refetchInterval: active ? 4000 : false }
+      {
+        // poll while runs go on, and while a steered chat replies (its tile updates in place)
+        refetchInterval: (query) =>
+          active || query.state.data?.some((row) => row.replying) ? 4000 : false
+      }
     )
   );
+  const replay = useReplayPrefs();
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [pickedView, setPickedView] = useState<ReviewView | null>(null);
   const [pendingKey, setPendingKey] = useState<string | null>(null);
@@ -666,7 +700,7 @@ export function BatchReviewGrid({
   const requestBulkAccept = (ids: number[], key: string) => {
     const valid = ids.filter((id) => {
       const row = rowById.get(id);
-      return row !== undefined && !isConflictedProposal(row);
+      return row !== undefined && isAcceptable(row);
     });
     if (valid.length === 0) return;
     const replacingCount = valid.filter((id) => {
@@ -725,6 +759,7 @@ export function BatchReviewGrid({
             ? `${selectedRows.length} of ${rows.length} selected`
             : `${rows.length} proposals`}
         </span>
+        <ReplayControls prefs={replay.prefs} onChange={replay.update} />
         <Tabs
           value={view}
           onValueChange={(value) =>

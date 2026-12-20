@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { evaluateDraft } from './evaluate';
+import { doubledBack, doublesBackInCurl, evaluateDraft } from './evaluate';
 import { buildSkeletonGraph, type GlyphMask } from './skeleton';
 import { buildStroke, StrokePlanError } from './strokes';
 
@@ -232,5 +232,42 @@ describe('pen-lift cuts at the ends of a path', () => {
     expect(first.at(-1)![1]).toBeCloseTo(210, -1);
     expect(second[0]![1]).toBeCloseTo(210, -1);
     expect(second.at(-1)![1]).toBeGreaterThan(290);
+  });
+});
+
+describe('strokes that go back over their own line', () => {
+  const line = (from: Pt, to: Pt, n = 20): Pt[] =>
+    Array.from({ length: n + 1 }, (_, i): Pt => [
+      from[0] + ((to[0] - from[0]) * i) / n,
+      from[1] + ((to[1] - from[1]) * i) / n
+    ]);
+  // down 40 units and straight back up the same line
+  const thereAndBack: Pt[] = [
+    ...line([100, 100], [100, 140]),
+    ...line([100, 140], [100, 100]).slice(1)
+  ];
+  // a round loop of radius 12, entered and left along a line
+  const loop: Pt[] = [
+    ...line([60, 100], [100, 100]),
+    ...Array.from({ length: 48 }, (_, k): Pt => {
+      const a = -Math.PI / 2 + (k / 48) * Math.PI * 2;
+      return [100 + Math.cos(a) * 12, 112 + Math.sin(a) * 12];
+    }),
+    ...line([100, 100], [140, 100])
+  ];
+
+  it('finds a there-and-back but not a loop or a corner', () => {
+    expect(doubledBack(thereAndBack, 14)?.length).toBeGreaterThan(30);
+    expect(doubledBack(loop, 14)).toBeNull();
+    const corner: Pt[] = [
+      ...line([100, 100], [100, 140]),
+      ...line([100, 140], [140, 140]).slice(1)
+    ];
+    expect(doubledBack(corner, 14)).toBeNull();
+  });
+
+  it('only counts it inside a filled-in curl (thick ink), not up a stem and back down', () => {
+    expect(doublesBackInCurl(thereAndBack, 14, () => 7)).toBeNull();
+    expect(doublesBackInCurl(thereAndBack, 14, () => 11)).not.toBeNull();
   });
 });

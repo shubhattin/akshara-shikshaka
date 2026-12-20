@@ -1,5 +1,5 @@
 import { Effect } from 'effect';
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import {
   agent_batch_items,
   agent_batches,
@@ -19,11 +19,26 @@ import { MAX_AGENT_NOTES_LENGTH, withNote } from '~/agents/gesture_review';
 import { AGENT_KIND_META } from '~/agents/agent_kinds';
 import { agent_model_id_schema, coerceAgentModelId, type AgentModelId } from '~/agents/models';
 import { ACTIVE_ITEM_STATUSES, isSignTransferToolCallId } from '~/agents/batch';
-import { proposed_gesture_schema, type ProposedGesture } from '~/agents/gesture_creator/schemas';
+import {
+  proposed_gesture_schema,
+  type DraftEditData,
+  type ProposedGesture
+} from '~/agents/gesture_creator/schemas';
+import {
+  draftFromEdit,
+  draftFromTrace,
+  type DraftSource
+} from '~/agents/gesture_creator/draft_source';
 import type { AgentUIMessage } from '~/agents/ui_message';
 import { DEFAULT_GESTURE_CATEGORY_LANG_ID, get_script_from_id } from '~/state/lang_list';
 import { getGestureForAgent } from './gestures';
-import { createAgentChat, findAgentChat, isChatStreaming, listChatsForGesture } from './chat_store';
+import {
+  createAgentChat,
+  findAgentChat,
+  isChatStreaming,
+  listChatsForGesture,
+  loadAgentMessages
+} from './chat_store';
 import { savedStrokeCount } from './stroke_count';
 
 /** Display names for admin ids; history still shows (without names) if the lookup fails. */
@@ -477,16 +492,121 @@ export const getGestureReviewData = Effect.fn('gesture_review.dialog')(function*
 });
 
 /**
- * Validate and prepare a focused chat for steering a gesture from the Review Dialog.
+ * The draft a proposal was made from — the agent's trace, or the admin's edit it proposed — for
+ * the review dialog's Fix tab. Null when the chat holds no such draft.
+ */
+export function findProposalDraft(
+  messages: readonly AgentUIMessage[],
+  proposeCallId: string
+): DraftSource | null {
+  let traceId: string | null = null;
+  for (const message of messages) {
+    for (const part of message.parts) {
+      if (
+        part.type === 'tool-propose_gesture' &&
+        part.toolCallId === proposeCallId &&
+        part.state === 'output-available'
+      ) {
+        traceId = part.input.trace_id;
+      }
+    }
+  }
+  if (!traceId) return null;
+  for (const message of messages) {
+    for (const part of message.parts) {
+      if (
+        part.type === 'tool-trace_strokes' &&
+        part.toolCallId === traceId &&
+        part.state === 'output-available'
+      ) {
+        return draftFromTrace(part.toolCallId, part.input, part.output);
+      }
+      if (part.type === 'data-draft_edit' && part.data.edit_id === traceId && part.data.trace) {
+        return draftFromEdit(part.data);
+      }
+    }
+  }
+  return null;
+}
+
+/** The draft behind a chat's proposal (see `findProposalDraft`), loaded on demand. */
+export const getProposalDraft = Effect.fn('gesture_review.proposal_draft')(function* (input: {
+  chatId: string;
+  toolCallId: string;
+}) {
+  const messages = yield* loadAgentMessages(input.chatId);
+  return findProposalDraft(messages, input.toolCallId);
+});
+
+/** Batch items whose run ended with a proposal (what a steered chat can follow on). */
+const SETTLED_WITH_PROPOSAL = ['proposed', 'applied', 'rejected', 'superseded'] as const;
+
+/** The steering message: the draft edit first (as the chat sends it), then the note. */
+function steerParts(draftEdit: DraftEditData | undefined, text: string): AgentUIMessage['parts'] {
+  const parts: AgentUIMessage['parts'] = [];
+  if (draftEdit) parts.push({ type: 'data-draft_edit', data: draftEdit });
+  if (text) parts.push({ type: 'text', text });
+  return parts;
+}
+
+/**
+ * A zero-LLM transfer has no chat: when it is steered, its batch item follows the steering chat,
+ * so the new proposal lands on the batch board in its place (see `followNewChatProposal`).
+ */
+const linkChatlessBatchItem = Effect.fn('gesture_review.steer_link_item')(function* (input: {
+  gestureId: number;
+  chatId: string;
+  batchId?: number;
+}) {
+  const [chatless] = yield* dbRun('gesture_review.steer_chatless_item', (client) =>
+    client
+      .select({ id: agent_batch_items.id })
+      .from(agent_batch_items)
+      .where(
+        and(
+          eq(agent_batch_items.text_gesture_id, input.gestureId),
+          isNull(agent_batch_items.chat_id),
+          inArray(agent_batch_items.status, [...SETTLED_WITH_PROPOSAL]),
+          input.batchId !== undefined ? eq(agent_batch_items.batch_id, input.batchId) : undefined
+        )
+      )
+      .orderBy(desc(agent_batch_items.id))
+      .limit(1)
+  );
+  if (!chatless) return;
+  yield* dbRun('gesture_review.steer_link_item', (client) =>
+    client
+      .update(agent_batch_items)
+      .set({ chat_id: input.chatId })
+      .where(and(eq(agent_batch_items.id, chatless.id), isNull(agent_batch_items.chat_id)))
+  );
+});
+
+/**
+ * Validate and prepare a focused chat for steering a gesture from the Review Dialog: a note, an
+ * edit of the proposal's draft (reorder, reverse, rings with notes), or both.
  * Refuses to interrupt a live streaming reply or an active (queued/running) batch item.
  */
 export const prepareSteerGestureRun = Effect.fn('gesture_review.prepare_steer')(function* (input: {
   gestureId: number;
   chatId?: string | null;
   text: string;
+  /** An edit of the draft behind the proposal; it must be in `chatId` */
+  draftEdit?: DraftEditData;
+  /** The batch the dialog reviews: a chat-less (zero-LLM) item of it follows the new chat */
+  batchId?: number;
   model?: AgentModelId;
   userId: string;
 }) {
+  const text = input.text.trim();
+  if (!text && !input.draftEdit) {
+    return yield* Effect.fail(BadRequestError.make({ message: 'Nothing to send' }));
+  }
+  if (input.draftEdit && input.draftEdit.gesture_id !== input.gestureId) {
+    return yield* Effect.fail(
+      BadRequestError.make({ message: 'That draft belongs to another gesture' })
+    );
+  }
   const gesture = yield* getGestureForAgent(input.gestureId);
 
   const activeBatch = yield* dbRun('gesture_review.steer_active_batch', (client) =>
@@ -539,6 +659,14 @@ export const prepareSteerGestureRun = Effect.fn('gesture_review.prepare_steer')(
     }
   }
 
+  if (input.draftEdit && (!targetChatId || targetChatId !== input.chatId)) {
+    return yield* Effect.fail(
+      BadRequestError.make({
+        message: 'The draft you edited is no longer in its chat. Steer with a note instead.'
+      })
+    );
+  }
+
   if (!targetChatId) {
     const script = get_script_from_id(gesture.script_id) ?? String(gesture.script_id);
     const created = yield* createAgentChat({
@@ -552,13 +680,19 @@ export const prepareSteerGestureRun = Effect.fn('gesture_review.prepare_steer')(
     targetChatId = created.id;
   }
 
+  yield* linkChatlessBatchItem({
+    gestureId: input.gestureId,
+    chatId: targetChatId,
+    batchId: input.batchId
+  });
+
   return {
     chatId: targetChatId,
     model: targetModel,
     message: {
       id: crypto.randomUUID(),
       role: 'user' as const,
-      parts: [{ type: 'text' as const, text: input.text.trim() }]
+      parts: steerParts(input.draftEdit, text)
     }
   };
 });

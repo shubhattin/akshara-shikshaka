@@ -32,7 +32,7 @@ import {
   type TracedStroke
 } from './schemas';
 import { buildSkeletonGraph, type GlyphMask, type SkeletonGraph } from './skeleton';
-import { buildStroke, pathLength } from './strokes';
+import { buildStroke, pathLength, type BuiltStroke } from './strokes';
 
 /**
  * The Gesture Creator's tools. They run on the server (see `server/gesture_harness.ts`), with the
@@ -234,6 +234,24 @@ const glyphOf = (gesture: HarnessGesture): TracedGlyph => ({
   text_center_offset: [...gesture.text_center_offset]
 });
 
+const turnName = (turn: 'cw' | 'ccw') => (turn === 'cw' ? 'clockwise' : 'anticlockwise');
+
+/**
+ * Loops forced against the pen's flow: the pen has to reverse into them, which shows as a pinch
+ * or a cusp. Not blocking (the admin may have asked for that direction), but the agent is told.
+ */
+export function loopIssues(built: readonly BuiltStroke[]): string[] {
+  return built.flatMap((stroke, index) =>
+    (stroke.loops ?? []).flatMap((loop) =>
+      loop.forced && loop.flow && loop.turn !== loop.flow
+        ? [
+            `Stroke ${index + 1}: the loop in ${loop.knot} is forced ${turnName(loop.turn)}, against the pen's flow: the pen arrives circling it ${turnName(loop.flow)}, so it has to reverse into the loop (a pinch). Leave the direction off ("${loop.knot}") so the loop flows on; only if the admin asked for ${turnName(loop.turn)}, draw this loop with waypoints that curve into it smoothly.`
+          ]
+        : []
+    )
+  );
+}
+
 export function createGestureHarness(deps: {
   env: CanvasEnv;
   loadGesture: (id: number) => Promise<HarnessGesture>;
@@ -336,7 +354,7 @@ export function createGestureHarness(deps: {
       }
     });
     const strokes = built.map((s) => s.points);
-    const evaluation = evaluateDraft({ graph, strokes, onInk });
+    const evaluation = evaluateDraft({ graph, strokes, onInk, clearance });
     const width = DEFAULTS.GESTURE_BRUSH_WIDTH;
     const drawn = strokes.map((points) => ({ points, width }));
     const output: TraceStrokesOutput = {
@@ -354,13 +372,15 @@ export function createGestureHarness(deps: {
         };
         const label = input.strokes[index]!.label;
         if (label) stroke.label = label;
+        const loops = built[index]!.loops;
+        if (loops) stroke.loops = loops.map(({ knot, turn }) => ({ knot, turn }));
         return stroke;
       }),
       coverage: evaluation.coverage,
       uncovered: evaluation.uncovered,
       retraced: evaluation.retraced,
       missed_dots: evaluation.missed_dots,
-      issues: evaluation.issues,
+      issues: [...evaluation.issues, ...loopIssues(built)],
       images: {}
     };
     return { output, mask, graph, drawn, gaps: evaluation.gaps };

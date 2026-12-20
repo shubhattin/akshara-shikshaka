@@ -29,5 +29,6 @@ Vowel signs
 Strokes
 - Most letters are one continuous stroke; even க is one stroke in native writers' traces.
   Lift the pen only where the letter is truly in separate pieces.
-- Loops and starting curls mostly turn clockwise (e.g. அ, ஆ, எ, ஒ, ெ, ே, ை).
+- Loops and starting curls mostly turn clockwise (e.g. அ, ஆ, எ, ஒ, ெ, ே, ை); the pen's flow at the
+  glyph decides.
 `;

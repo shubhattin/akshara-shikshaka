@@ -1,5 +1,7 @@
-import { and, eq, inArray } from 'drizzle-orm';
-import { agent_batch_items } from '~/db/schema';
+import { and, eq, inArray, sql } from 'drizzle-orm';
+import { agent_batch_items, text_gestures } from '~/db/schema';
+import { proposed_gesture_schema, type ProposedGesture } from '~/agents/gesture_creator/schemas';
+import type { AgentUIMessage } from '~/agents/ui_message';
 import type { DbTransaction } from '~/effect/database';
 import type { BatchItemStatus } from '~/agents/batch';
 
@@ -69,6 +71,57 @@ export async function settleBatchItemsOnSave(
       and(
         eq(agent_batch_items.text_gesture_id, input.gestureId),
         eq(agent_batch_items.status, 'proposed')
+      )
+    );
+}
+
+/** The newest successful `propose_gesture` call in these messages (searched newest first). */
+export function lastProposalIn(
+  messages: readonly AgentUIMessage[]
+): { proposal: ProposedGesture; toolCallId: string } | null {
+  for (const message of [...messages].reverse()) {
+    for (const part of [...message.parts].reverse()) {
+      if (part.type !== 'tool-propose_gesture' || part.state !== 'output-available') continue;
+      if (!part.output.ok) continue;
+      const parsed = proposed_gesture_schema.safeParse(part.output.proposal);
+      if (parsed.success) return { proposal: parsed.data, toolCallId: part.toolCallId };
+    }
+  }
+  return null;
+}
+
+/**
+ * A batch run's chat proposing again (the admin steered it from the board, the review dialog or
+ * the chat) puts that proposal on the batch board, so the board always shows — and Accept always
+ * saves — the newest one. An item already applied, rejected or superseded goes back to review:
+ * its chat has something newer that nobody has looked at. Runs still going settle themselves.
+ * Called inside the save of a turn's messages; only a proposal in the newest message counts.
+ */
+export async function followNewChatProposal(
+  tx: DbTransaction,
+  input: { chatId: string; newest: AgentUIMessage | undefined }
+) {
+  if (!input.newest || input.newest.role !== 'assistant') return;
+  const found = lastProposalIn([input.newest]);
+  if (!found) return;
+  await tx
+    .update(agent_batch_items)
+    .set({
+      status: 'proposed',
+      proposal: found.proposal,
+      tool_call_id: found.toolCallId,
+      // the new proposal replaces the version saved now
+      based_on_revision: sql`(select ${text_gestures.revision} from ${text_gestures} where ${text_gestures.id} = ${agent_batch_items.text_gesture_id})`,
+      error: null,
+      reviewed_by: null,
+      reviewed_at: null
+    })
+    .where(
+      and(
+        eq(agent_batch_items.chat_id, input.chatId),
+        eq(agent_batch_items.text_gesture_id, found.proposal.gesture_id),
+        inArray(agent_batch_items.status, PROPOSED_STATUSES),
+        sql`${agent_batch_items.tool_call_id} is distinct from ${found.toolCallId}`
       )
     );
 }

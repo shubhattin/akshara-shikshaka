@@ -442,12 +442,95 @@ function splitKnotSteps(graph: SkeletonGraph, path: readonly string[]) {
   return { steps, loops };
 }
 
+type Turn = 'cw' | 'ccw';
+
+/** How the loop in a knot was drawn: which way it turned, and which way the pen was flowing. */
+export type KnotLoopInfo = {
+  knot: string;
+  turn: Turn;
+  /** The way the pen already circles the knot where it meets the blob (null: no clear way) */
+  flow: Turn | null;
+  /** The plan named the direction ("K1:cw") */
+  forced: boolean;
+};
+
+const TAU = 2 * Math.PI;
+/** On screen (y down), a positive cross product of position and heading circles clockwise. */
+const cross = (a: Pt, b: Pt) => a[0] * b[1] - a[1] * b[0];
+const smoothstep = (x: number) => {
+  const t = Math.min(1, Math.max(0, x));
+  return t * t * (3 - 2 * t);
+};
+/** Loop radius candidates as a share of the knot's radius, largest first (a loop with a hole). */
+const LOOP_RADII = [0.85, 0.75, 0.65, 0.55, 0.45];
+/** Share of a loop's points that must lie on the ink for its radius to be taken. */
+const LOOP_ON_INK = 0.97;
+
+/** Unit heading of the stroke at `i`: arriving there (`-1`) or leaving it (`1`), over `span`. */
+function headingAt(pts: readonly Pt[], i: number, span: number, way: 1 | -1): Pt | null {
+  let j = i;
+  let travelled = 0;
+  while (travelled < span) {
+    const k = j + way;
+    if (k < 0 || k >= pts.length) break;
+    travelled += dist(pts[k]!, pts[j]!);
+    j = k;
+  }
+  const [a, b] = way === 1 ? [pts[i]!, pts[j]!] : [pts[j]!, pts[i]!];
+  const len = dist(a, b);
+  return len < 1e-6 ? null : [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
+}
+
 /**
- * A small closed loop where the stroke passes a knot, the way a hand draws the loop a font fills
- * in: leave the stroke, go once around inside the blob, come back and carry on. Without a
- * direction the loop turns the way the stroke is already curving round the knot, so it flows.
+ * The way the pen flows round a knot. A hand draws the loop a font fills in as a continuation of
+ * the movement it is already making — no reversal, no spike — so the loop turns the way the pen
+ * circles the knot's centre where it meets the blob (entering and leaving). A stroke heading
+ * straight at the centre gives no such sense; at a corner the loop overshoots it (the pen keeps
+ * going, curls back and crosses: against the corner's turn, the smaller total turn).
  */
-export function spliceLoop(pts: Pt[], knot: SkeletonKnot, dir: LoopDir, strokeWidth: number): Pt[] {
+function flowRound(input: {
+  centre: Pt;
+  entry: { at: Pt; heading: Pt } | null;
+  exit: { at: Pt; heading: Pt } | null;
+}): Turn | null {
+  const { centre, entry, exit } = input;
+  const sense = (side: { at: Pt; heading: Pt }) => {
+    const r: Pt = [side.at[0] - centre[0], side.at[1] - centre[1]];
+    const len = Math.hypot(r[0], r[1]);
+    return len < 1e-6 ? 0 : cross([r[0] / len, r[1] / len], side.heading);
+  };
+  const around = (entry ? sense(entry) : 0) + (exit ? sense(exit) : 0);
+  if (Math.abs(around) >= 0.2) return around > 0 ? 'cw' : 'ccw';
+  if (entry && exit) {
+    const corner = cross(entry.heading, exit.heading);
+    if (Math.abs(corner) >= 0.3) return corner > 0 ? 'ccw' : 'cw';
+  }
+  return null;
+}
+
+/**
+ * A closed loop where the stroke passes a knot, the way a hand draws the loop a font fills in:
+ * the part of the stroke inside the blob gives way to a turn round the knot's centre that leaves
+ * the stroke along its own heading, goes once round (crossing its own path) and rejoins it along
+ * its heading — so the line stays smooth (no corner, no reversal). A knot at the stroke's start or
+ * end is a curl the stroke starts or ends with. Without a direction the loop turns the way the pen
+ * flows (`flowRound`); a forced direction against the flow makes the pen reverse, which the trace
+ * reports.
+ */
+/** A stroke with a knot's loop spliced in, and how the loop was drawn. */
+export type SplicedLoop = { points: Pt[]; info: KnotLoopInfo };
+
+/** Where the stroke meets the blob, and how the pen moves there. */
+type KnotStretch = {
+  /** First and last point of the stroke inside the blob */
+  a: number;
+  b: number;
+  startsHere: boolean;
+  endsHere: boolean;
+  flow: Turn | null;
+};
+
+function stretchInKnot(pts: Pt[], knot: SkeletonKnot, strokeWidth: number): KnotStretch {
   const centre: Pt = [knot.x, knot.y];
   const { index, distance } = nearestIndex(pts, centre);
   if (distance > knot.r + strokeWidth * 0.6) {
@@ -455,41 +538,120 @@ export function spliceLoop(pts: Pt[], knot: SkeletonKnot, dir: LoopDir, strokeWi
       `This stroke does not pass ${knot.id} (it comes ${Math.round(distance)} px from its centre ${knot.x},${knot.y}); put ${knot.id} in the stroke that runs through it`
     );
   }
-  const at = pts[index]!;
-  const before = pts[Math.max(0, index - 3)]!;
-  const after = pts[Math.min(pts.length - 1, index + 3)]!;
-  const len = dist(before, after) || 1;
-  const t: Pt = [(after[0] - before[0]) / len, (after[1] - before[1]) / len];
-  // on screen (y down), the centre of a clockwise turn lies to the right of the travel direction
-  const rightOfTravel = (p: Pt) => t[0] * (p[1] - at[1]) - t[1] * (p[0] - at[0]) > 0;
-  let centreOfLoop: Pt;
-  let radius: number;
-  let clockwise: boolean;
-  if (distance >= 0.35 * knot.r) {
-    // the stroke runs past the blob: circle its centre
-    radius = Math.min(distance, 0.7 * knot.r);
-    const k = radius / distance;
-    centreOfLoop = [at[0] + (centre[0] - at[0]) * k, at[1] + (centre[1] - at[1]) * k];
-    clockwise = dir ? dir === 'cw' : rightOfTravel(centre);
-  } else {
-    // the stroke runs through the middle: a loop to one side of it, inside the blob
-    radius = Math.max(2, 0.5 * knot.r);
-    clockwise = dir !== 'ccw';
-    const side = clockwise ? 1 : -1;
-    centreOfLoop = [at[0] - t[1] * radius * side, at[1] + t[0] * radius * side];
-  }
-  const start = Math.atan2(at[1] - centreOfLoop[1], at[0] - centreOfLoop[0]);
-  const steps = Math.max(24, Math.ceil((2 * Math.PI * radius) / DENSE_STEP));
-  const loop: Pt[] = [];
-  for (let k = 1; k <= steps; k++) {
-    // angles grow clockwise on screen
-    const a = start + (clockwise ? 1 : -1) * ((2 * Math.PI * k) / steps);
-    loop.push([centreOfLoop[0] + Math.cos(a) * radius, centreOfLoop[1] + Math.sin(a) * radius]);
-  }
-  return [...pts.slice(0, index + 1), ...loop, ...pts.slice(index + 1)];
+  // the stretch of the stroke inside the blob (a stroke running past it: a short stretch)
+  const cut = Math.max(knot.r, distance + strokeWidth * 0.3);
+  let a = index;
+  while (a > 0 && dist(pts[a - 1]!, centre) < cut) a--;
+  let b = index;
+  while (b < pts.length - 1 && dist(pts[b + 1]!, centre) < cut) b++;
+  const startsHere = a === 0;
+  const endsHere = b === pts.length - 1 && !startsHere;
+  const span = Math.max(strokeWidth, 8);
+  const entryHeading = startsHere ? null : headingAt(pts, a, span, -1);
+  const exitHeading = endsHere ? null : headingAt(pts, b, span, 1);
+  const flow = flowRound({
+    centre,
+    entry: entryHeading ? { at: pts[a]!, heading: entryHeading } : null,
+    exit: exitHeading ? { at: pts[b]!, heading: exitHeading } : null
+  });
+  return { a, b, startsHere, endsHere, flow };
 }
 
-export type BuiltStroke = { points: Pt[]; startNode?: string; endNode?: string };
+/**
+ * The loop's points round the knot's centre for a loop radius `rho`: from where the stroke
+ * meets the blob, round once more than it needs to (so the pen crosses its path), to where it
+ * leaves; easing in and out over a quarter turn so it leaves and rejoins along the stroke.
+ */
+function loopPoints(
+  pts: Pt[],
+  knot: SkeletonKnot,
+  stretch: KnotStretch,
+  way: 1 | -1,
+  rho: number
+): Pt[] {
+  const { a, b, startsHere, endsHere } = stretch;
+  const centre: Pt = [knot.x, knot.y];
+  const angleOf = (p: Pt) => Math.atan2(p[1] - centre[1], p[0] - centre[0]);
+  let fromAngle = angleOf(pts[a]!);
+  let sweep = TAU;
+  if (startsHere) {
+    // a starting curl: one turn from inside the blob out to where the stroke leaves it
+    fromAngle = angleOf(pts[b]!) - way * sweep;
+  } else if (!endsHere) {
+    // through: round to where the stroke leaves, plus one full turn so the pen crosses its path
+    const between = (((way * (angleOf(pts[b]!) - fromAngle)) % TAU) + TAU) % TAU;
+    sweep = between < (4 / 3) * Math.PI ? between + TAU : between;
+  }
+  const rFrom = startsHere ? 0.35 * rho : dist(pts[a]!, centre);
+  const rTo = endsHere ? 0.35 * rho : dist(pts[b]!, centre);
+  const ease = Math.min(0.5, Math.PI / 2 / sweep);
+  const steps = Math.max(48, Math.ceil((sweep * Math.max(rho, rFrom, rTo)) / DENSE_STEP));
+  const loop: Pt[] = [];
+  for (let k = startsHere ? 0 : 1; k <= (endsHere ? steps : steps - 1); k++) {
+    const u = k / steps;
+    const radius =
+      rho +
+      (rFrom - rho) * (1 - smoothstep(u / ease)) +
+      (rTo - rho) * (1 - smoothstep((1 - u) / ease));
+    // angles grow clockwise on screen
+    const angle = fromAngle + way * sweep * u;
+    loop.push([centre[0] + Math.cos(angle) * radius, centre[1] + Math.sin(angle) * radius]);
+  }
+  return loop;
+}
+
+/** The largest loop that stays on the ink: a loop with a hole, not a blot. */
+function largestLoopOnInk(
+  build: (rho: number) => Pt[],
+  knot: SkeletonKnot,
+  onInk?: (p: Pt) => boolean
+): Pt[] {
+  if (!onInk) return build(0.7 * knot.r);
+  let best: { loop: Pt[]; share: number } | undefined;
+  for (const k of LOOP_RADII) {
+    const loop = build(Math.max(2, k * knot.r));
+    const share = loop.filter(onInk).length / loop.length;
+    if (share >= LOOP_ON_INK) return loop;
+    if (!best || share > best.share) best = { loop, share };
+  }
+  return best!.loop;
+}
+
+/**
+ * A closed loop where the stroke passes a knot, the way a hand draws the loop a font fills in:
+ * the part of the stroke inside the blob gives way to a turn round the knot's centre that leaves
+ * the stroke along its own heading, goes once round (crossing its own path) and rejoins it along
+ * its heading — so the line stays smooth (no corner, no reversal). A knot at the stroke's start or
+ * end is a curl the stroke starts or ends with. Without a direction the loop turns the way the pen
+ * flows (`flowRound`); a forced direction against the flow makes the pen reverse, which the trace
+ * reports.
+ */
+export function spliceLoop(
+  pts: Pt[],
+  knot: SkeletonKnot,
+  dir: LoopDir,
+  strokeWidth: number,
+  onInk?: (p: Pt) => boolean
+): SplicedLoop {
+  const stretch = stretchInKnot(pts, knot, strokeWidth);
+  const turn: Turn = dir ?? stretch.flow ?? 'cw';
+  const way = turn === 'cw' ? 1 : -1;
+  const loop = largestLoopOnInk((rho) => loopPoints(pts, knot, stretch, way, rho), knot, onInk);
+  const points = [
+    ...(stretch.startsHere ? [] : pts.slice(0, stretch.a + 1)),
+    ...loop,
+    ...(stretch.endsHere ? [] : pts.slice(stretch.b))
+  ];
+  return { points, info: { knot: knot.id, turn, flow: stretch.flow, forced: !!dir } };
+}
+
+export type BuiltStroke = {
+  points: Pt[];
+  startNode?: string;
+  endNode?: string;
+  /** The loops drawn in knots, in path order */
+  loops?: KnotLoopInfo[];
+};
 
 /** One stroke spec → finished points (canvas units, one decimal). */
 export function buildStroke(
@@ -546,7 +708,18 @@ export function buildStroke(
   if (freeEnd) pts = straightenAt(pts, false, graph.strokeWidth, clearance);
   if (freeStart) pts = extendEnd(pts, true, reach, onInk);
   if (freeEnd) pts = extendEnd(pts, false, reach, onInk);
-  for (const loop of loops) pts = spliceLoop(pts, loop.knot, loop.dir, graph.strokeWidth);
+  const drawnLoops: KnotLoopInfo[] = [];
+  for (const loop of loops) {
+    const spliced = spliceLoop(pts, loop.knot, loop.dir, graph.strokeWidth, onInk);
+    pts = spliced.points;
+    drawnLoops.push(spliced.info);
+  }
   if (loops.length > 0) pts = smooth(pts, WAYPOINT_SIGMA);
-  return { points: finish(pts), startNode: walk.startNode, endNode: walk.endNode };
+  const built: BuiltStroke = {
+    points: finish(pts),
+    startNode: walk.startNode,
+    endNode: walk.endNode
+  };
+  if (drawnLoops.length > 0) built.loops = drawnLoops;
+  return built;
 }

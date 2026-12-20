@@ -12,7 +12,7 @@ import { cn } from '~/lib/utils';
 import { get_script_from_id } from '~/state/lang_list';
 import { BatchStatusBadge } from '../batches/BatchStatusBadge';
 import { FilterSelect, type FilterOption } from '../gesture_hub/FilterSelect';
-import { ReviewBadge } from '../gesture_hub/ReviewBadge';
+import { useReviewDialog } from '../review/ReviewDialogContext';
 import {
   buildSidebarTree,
   hasPendingProposal,
@@ -32,10 +32,17 @@ import type { BatchItemStatus } from '~/agents/batch';
 const FILTERS_KEY = 'agents_sidebar_gesture_filters';
 const COLLAPSED_KEY = 'agents_sidebar_collapsed_groups';
 
+const statusSet = new Set<string>(SIDEBAR_STATUSES);
+
 const filters_schema = z.object({
   mode: z.enum(SIDEBAR_GROUP_MODES).catch('category'),
   script: z.union([z.literal('all'), z.int()]).catch('all'),
-  statuses: z.array(z.enum(SIDEBAR_STATUSES)).catch([])
+  statuses: z
+    .array(z.string())
+    .transform((items) =>
+      items.filter((s): s is (typeof SIDEBAR_STATUSES)[number] => statusSet.has(s))
+    )
+    .catch([])
 });
 const DEFAULT_FILTERS: z.infer<typeof filters_schema> = {
   mode: 'category',
@@ -105,10 +112,36 @@ function GlyphPreview({ gesture }: { gesture: SidebarGesture }) {
   );
 }
 
-/** Batch items already reviewed one way or another: the row shows the gesture's review instead. */
+/** Batch items already settled: show the gesture's saved/empty state instead. */
 const SETTLED_ITEM_STATUSES = new Set<BatchItemStatus>(['applied', 'rejected', 'superseded']);
 
-/** One gesture: glyph (hover preview), state, chats folded under it; the name opens its hub. */
+/** Compact right-side state indicator for a sidebar gesture row. */
+function GestureRowState({
+  gesture,
+  batchStatus
+}: {
+  gesture: SidebarGesture;
+  batchStatus: BatchItemStatus | null;
+}) {
+  if (batchStatus && !SETTLED_ITEM_STATUSES.has(batchStatus)) {
+    return <BatchStatusBadge status={batchStatus} stuck={false} />;
+  }
+  if (hasPendingProposal(gesture)) {
+    return (
+      <span className="inline-flex items-center rounded-md border border-amber-500/40 bg-amber-500/10 px-1.5 py-px text-[11px] leading-4 font-medium text-amber-700 dark:text-amber-300">
+        Proposal
+      </span>
+    );
+  }
+  if (gesture.strokes === 0) {
+    return <span className="text-[11px] text-muted-foreground/70">Empty</span>;
+  }
+  return (
+    <span className="text-[11px] text-muted-foreground tabular-nums">{gesture.strokes} str</span>
+  );
+}
+
+/** One gesture: glyph (hover preview), state, chats folded under it; clicking opens the Review Dialog. */
 function GestureRow({
   entry,
   chats,
@@ -116,7 +149,7 @@ function GestureRow({
   activeGestureId,
   showScript,
   renderChat,
-  onNavigate
+  onOpenReview
 }: {
   entry: SidebarEntry;
   chats: TreeChat[];
@@ -124,19 +157,17 @@ function GestureRow({
   activeGestureId: number | null;
   showScript: boolean;
   renderChat: RenderChat;
-  onNavigate?: () => void;
+  onOpenReview: () => void;
 }) {
   const { gesture, batchStatus } = entry;
   const containsActive = chats.some((chat) => chat.id === activeChatId);
   const [open, setOpen] = useState(containsActive);
-  // opening another chat unfolds its gesture once; folding it by hand afterwards sticks
   const [seenChat, setSeenChat] = useState(activeChatId);
   if (seenChat !== activeChatId) {
     setSeenChat(activeChatId);
     if (containsActive && !open) setOpen(true);
   }
-  const hubActive = activeGestureId === gesture.id;
-  const pending = hasPendingProposal(gesture);
+  const active = activeGestureId === gesture.id;
 
   return (
     <li>
@@ -144,7 +175,7 @@ function GestureRow({
         <div
           className={cn(
             'flex items-center gap-1 rounded-lg pr-1 transition-colors',
-            hubActive ? 'bg-muted' : 'hover:bg-muted/60'
+            active ? 'bg-muted ring-1 ring-primary/40' : 'hover:bg-muted/60'
           )}
         >
           <CollapsibleTrigger
@@ -160,11 +191,10 @@ function GestureRow({
             <ChevronRightIcon className={cn('transition-transform', open && 'rotate-90')} />
           </CollapsibleTrigger>
           <GlyphPreview gesture={gesture} />
-          <Link
-            to="/admin/agents/gestures/$gestureId"
-            params={{ gestureId: String(gesture.id) }}
-            onClick={onNavigate}
-            className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 text-sm text-foreground no-underline"
+          <button
+            type="button"
+            onClick={onOpenReview}
+            className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 py-1.5 text-left text-sm text-foreground"
           >
             <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
               {showScript ? `${scriptName(gesture.script_id)} · ` : ''}
@@ -176,18 +206,8 @@ function GestureRow({
                 className="size-1.5 shrink-0 animate-pulse rounded-full bg-primary"
               />
             ) : null}
-            {pending && !batchStatus ? (
-              <span
-                title="A batch proposal waits for review"
-                className="size-1.5 shrink-0 rounded-full bg-amber-500"
-              />
-            ) : null}
-            {batchStatus && !SETTLED_ITEM_STATUSES.has(batchStatus) ? (
-              <BatchStatusBadge status={batchStatus} stuck={false} />
-            ) : (
-              <ReviewBadge status={gesture.review_status} strokes={gesture.strokes} />
-            )}
-          </Link>
+            <GestureRowState gesture={gesture} batchStatus={batchStatus} />
+          </button>
         </div>
         <CollapsibleContent>
           <ul className="ml-3 flex flex-col gap-0.5 border-l border-border/70 py-0.5 pl-1.5">
@@ -210,6 +230,7 @@ function GroupSection({
   toggle,
   activeGestureId,
   activeChatId,
+  onNavigate,
   rowProps
 }: {
   group: SidebarGroup;
@@ -218,17 +239,19 @@ function GroupSection({
   toggle: (key: string, open: boolean) => void;
   activeGestureId: number | null;
   activeChatId: string | undefined;
-  rowProps: Omit<
-    Parameters<typeof GestureRow>[0],
-    'entry' | 'chats' | 'activeChatId' | 'activeGestureId'
-  > & { chatsOf: (gestureId: number) => TreeChat[] };
+  onNavigate?: () => void;
+  rowProps: {
+    chatsOf: (gestureId: number) => TreeChat[];
+    showScript: boolean;
+    renderChat: RenderChat;
+    openGroupReview: (entries: SidebarEntry[], index: number, batchId?: number) => void;
+  };
 }) {
   const containsActive = group.entries.some(
     (e) =>
       e.gesture.id === activeGestureId ||
       rowProps.chatsOf(e.gesture.id).some((chat) => chat.id === activeChatId)
   );
-  // navigating to a gesture or chat inside unfolds the group once; folding it by hand sticks
   const activeKey = `${activeGestureId}|${activeChatId}`;
   const [seenActive, setSeenActive] = useState(activeKey);
   const [forced, setForced] = useState(containsActive);
@@ -241,7 +264,6 @@ function GroupSection({
     if (!next) setForced(false);
     toggle(group.key, next);
   };
-  const { chatsOf, ...gestureRowProps } = rowProps;
   return (
     <section className={cn(depth === 0 ? 'mb-1.5' : 'mb-1 ml-2')}>
       <Collapsible open={open} onOpenChange={onOpenChange}>
@@ -280,7 +302,7 @@ function GroupSection({
                 <Link
                   to="/admin/agents/batches/$batchId"
                   params={{ batchId: String(group.batchId) }}
-                  onClick={rowProps.onNavigate}
+                  onClick={onNavigate}
                 />
               }
             >
@@ -299,19 +321,22 @@ function GroupSection({
                 toggle={toggle}
                 activeGestureId={activeGestureId}
                 activeChatId={activeChatId}
+                onNavigate={onNavigate}
                 rowProps={rowProps}
               />
             ))
           ) : (
             <ul className="flex max-h-72 flex-col gap-0.5 overflow-y-auto overscroll-contain">
-              {group.entries.map((entry) => (
+              {group.entries.map((entry, index) => (
                 <GestureRow
                   key={`${group.key}-${entry.gesture.id}`}
                   entry={entry}
-                  chats={chatsOf(entry.gesture.id)}
+                  chats={rowProps.chatsOf(entry.gesture.id)}
                   activeChatId={activeChatId}
                   activeGestureId={activeGestureId}
-                  {...gestureRowProps}
+                  showScript={rowProps.showScript}
+                  renderChat={rowProps.renderChat}
+                  onOpenReview={() => rowProps.openGroupReview(group.entries, index, group.batchId)}
                 />
               ))}
             </ul>
@@ -323,9 +348,9 @@ function GroupSection({
 }
 
 /**
- * The sidebar's Gestures tab: gestures with focused chats, grouped by script and lesson
- * category (in lesson order), by batch, or by recent activity; filtered by script and review
- * state. Filters and folded groups are remembered.
+ * The sidebar's Gestures tab: gestures with focused chats or batch runs, grouped by script and
+ * lesson category, by batch, or by recent activity. Clicking a gesture opens the Run-First
+ * Review Dialog right over the current page.
  */
 export function GestureTree({
   gestures,
@@ -346,6 +371,7 @@ export function GestureTree({
   renderChat: RenderChat;
   onNavigate?: () => void;
 }) {
+  const { openReview } = useReviewDialog();
   const [storedFilters, storeFilters] = useStoredValue(FILTERS_KEY);
   const filters = parseStored(storedFilters, filters_schema, DEFAULT_FILTERS);
   const setFilters = (next: Partial<SidebarFilters>) =>
@@ -386,6 +412,15 @@ export function GestureTree({
         ? filters.statuses.filter((s) => s !== status)
         : [...filters.statuses, status]
     });
+
+  const openGroupReview = (entries: SidebarEntry[], index: number, batchId?: number) => {
+    onNavigate?.();
+    openReview({
+      gestureIds: entries.map((e) => e.gesture.id),
+      index,
+      batchId
+    });
+  };
 
   return (
     <div className="flex flex-col gap-2">
@@ -445,7 +480,7 @@ export function GestureTree({
       {tree.length === 0 ? (
         <p className="px-2 py-6 text-center text-xs text-muted-foreground">
           {gestures.length === 0
-            ? 'No focused chats yet. Start one from New chat → Focus on one gesture.'
+            ? 'No focused chats or batches yet. Click + Batch or start a focused chat.'
             : 'No gestures match.'}
         </p>
       ) : (
@@ -459,11 +494,12 @@ export function GestureTree({
               toggle={toggle}
               activeGestureId={activeGestureId}
               activeChatId={activeChatId}
+              onNavigate={onNavigate}
               rowProps={{
                 chatsOf: (id) => chatsByGesture.get(id) ?? [],
                 showScript: filters.script === 'all' && filters.mode !== 'category',
                 renderChat,
-                onNavigate
+                openGroupReview
               }}
             />
           ))}

@@ -96,8 +96,6 @@ export const getGestureForAgent = Effect.fn('agents.get_gesture')(function* (id:
         gestures: text_gestures.gestures,
         text_key: text_gestures.text_key,
         revision: text_gestures.revision,
-        review_status: text_gestures.review_status,
-        review_note: text_gestures.review_note,
         agent_notes: text_gestures.agent_notes,
         updated_at: text_gestures.updated_at,
         category: lesson_categories.name
@@ -129,7 +127,7 @@ export const getGestureForAgent = Effect.fn('agents.get_gesture')(function* (id:
 /**
  * The base akṣara a gesture builds on: the same script's gesture for its text without the
  * trailing vowel sign, anusvāra, visarga or nukta (का → क, క్షి → క్ష), longest first, with saved
- * strokes. Approved ones come first; ones marked needs work are never used.
+ * strokes.
  */
 export const findBaseGesture = Effect.fn('agents.find_base_gesture')(function* (gesture: {
   id: number;
@@ -148,27 +146,20 @@ export const findBaseGesture = Effect.fn('agents.find_base_gesture')(function* (
         font_family: text_gestures.font_family,
         font_size: text_gestures.font_size,
         text_center_offset: text_gestures.text_center_offset,
-        gestures: text_gestures.gestures,
-        review_status: text_gestures.review_status
+        gestures: text_gestures.gestures
       })
       .from(text_gestures)
       .where(
         and(
           eq(text_gestures.script_id, gesture.script_id),
           inArray(text_gestures.text, texts),
-          ne(text_gestures.review_status, 'needs_work'),
           ne(text_gestures.id, gesture.id)
         )
       )
   );
   const usable = rows
     .filter((row) => row.gestures.some((g) => g.points.length > 0))
-    .sort(
-      (a, b) =>
-        texts.indexOf(a.text) - texts.indexOf(b.text) ||
-        Number(b.review_status === 'approved') - Number(a.review_status === 'approved') ||
-        a.id - b.id
-    );
+    .sort((a, b) => texts.indexOf(a.text) - texts.indexOf(b.text) || a.id - b.id);
   const base: HarnessBaseGesture | null = usable[0] ?? null;
   return base;
 });
@@ -197,13 +188,7 @@ export const countGesturesWithBase = Effect.fn('agents.count_gestures_with_base'
           client
             .select({ text: text_gestures.text, script_id: text_gestures.script_id })
             .from(text_gestures)
-            .where(
-              and(
-                inArray(text_gestures.text, allTexts),
-                ne(text_gestures.review_status, 'needs_work'),
-                sql`${savedStrokeCount} > 0`
-              )
-            )
+            .where(and(inArray(text_gestures.text, allTexts), sql`${savedStrokeCount} > 0`))
         );
   const ready = new Set(bases.map((b) => `${b.script_id}|${b.text}`));
   const needing = wanted.filter((g) => g.texts.length > 0);

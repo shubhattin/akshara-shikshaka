@@ -2,9 +2,8 @@ import { z } from 'zod';
 
 /**
  * Agent batches: one Gesture Creator run per gesture, each in its own focused chat, queued
- * through QStash. A run only drafts: its proposal waits on the batch page until an admin
- * accepts it (applied like a chat proposal) or rejects it — unless the batch auto-applies to
- * gestures that have no strokes yet.
+ * through QStash. A run only drafts: its proposal waits on the batch board until an admin
+ * accepts it (saved immediately as trusted strokes) or rejects it.
  */
 
 export const BATCH_ITEM_STATUSES = [
@@ -30,7 +29,7 @@ export const BATCH_ITEM_STATUS_META = {
   rejected: { label: 'Rejected', hint: 'Reviewed and not applied (kept in the chat)' },
   superseded: {
     label: 'Superseded',
-    hint: 'Not applied: the gesture was saved another way or approved as it was (kept in the chat)'
+    hint: 'Not applied: the gesture was saved another way (kept in the chat)'
   },
   cancelled: { label: 'Cancelled', hint: 'The batch was cancelled first' }
 } as const satisfies Record<BatchItemStatus, { label: string; hint: string }>;
@@ -50,14 +49,6 @@ export const BATCH_REFERENCE_META = {
     hint: 'Shows the saved strokes to critique (gestures without strokes get the glyph only)'
   }
 } as const satisfies Record<BatchReference, { label: string; hint: string }>;
-
-/**
- * `when_empty`: a proposal for a gesture without strokes is saved right away (as Unreviewed),
- * nothing to lose. Proposals for gestures that have strokes always wait for review.
- */
-export const BATCH_AUTO_APPLY = ['never', 'when_empty'] as const;
-export type BatchAutoApply = (typeof BATCH_AUTO_APPLY)[number];
-export const batch_auto_apply_schema = z.enum(BATCH_AUTO_APPLY);
 
 /**
  * Agents running at once per batch. Each run is one long OpenRouter tool loop plus canvas
@@ -98,7 +89,6 @@ export const create_batch_input_schema = z.object({
   model: z.string(),
   prompt: z.string().trim().min(1).max(2000),
   reference: batch_reference_schema,
-  auto_apply: batch_auto_apply_schema,
   parallelism: z.int().min(BATCH_PARALLELISM.min).max(BATCH_PARALLELISM.max),
   title: z.string().trim().max(120).optional()
 });

@@ -1,18 +1,18 @@
-import { useState } from 'react';
+import { useDeferredValue, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
+import { SearchIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTRPC } from '~/api/client';
 import {
-  BATCH_AUTO_APPLY,
   BATCH_PARALLELISM,
   BATCH_REFERENCE_META,
   BATCH_REFERENCES,
   DEFAULT_BATCH_PROMPT,
   MAX_BATCH_GESTURES,
-  type BatchAutoApply,
   type BatchReference
 } from '~/agents/batch';
+import { matchesCategory, type CategoryFilter } from '~/agents/gesture_review';
 import { AGENT_KIND_META } from '~/agents/agent_kinds';
 import type { AgentModelId } from '~/agents/models';
 import { Button } from '~/components/ui/button';
@@ -27,34 +27,84 @@ import {
 import { Input } from '~/components/ui/input';
 import { Label } from '~/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '~/components/ui/radio-group';
+import { Skeleton } from '~/components/ui/skeleton';
 import { Spinner } from '~/components/ui/spinner';
 import { Textarea } from '~/components/ui/textarea';
+import { cn } from '~/lib/utils';
+import { get_script_from_id, script_list_obj } from '~/state/lang_list';
 import { ModelPicker } from '../chat/ModelPicker';
+import { FilterSelect, type FilterOption } from '../gesture_hub/FilterSelect';
 
-/** Queue one Gesture Creator run per selected gesture, each in its own focused chat. */
+type StrokeFilter = 'empty' | 'saved' | 'all';
+
+const DEFAULT_SCRIPT = script_list_obj.Devanagari;
+const INITIAL_VISIBLE_LIMIT = 180;
+
+/**
+ * Self-contained `+ New Batch` dialog with built-in gesture picker (Script, Category, Empty/Saved,
+ * Search) and run settings.
+ */
 export function StartBatchDialog({
-  gestureIds,
   open,
-  onOpenChange
+  onOpenChange,
+  initialGestureIds
 }: {
-  gestureIds: number[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  initialGestureIds?: number[];
 }) {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+
+  const [script, setScript] = useState<number | 'all'>(DEFAULT_SCRIPT);
+  const [category, setCategory] = useState<CategoryFilter>('all');
+  const [strokeFilter, setStrokeFilter] = useState<StrokeFilter>('empty');
+  const [search, setSearch] = useState('');
+  const [selectedIds, setSelectedIds] = useState<number[]>(() => initialGestureIds ?? []);
+  const [showAllVisible, setShowAllVisible] = useState(false);
+
   const [title, setTitle] = useState('');
   const [model, setModel] = useState<AgentModelId>(AGENT_KIND_META.gesture_creator.defaultModel);
   const [prompt, setPrompt] = useState(DEFAULT_BATCH_PROMPT);
   const [reference, setReference] = useState<BatchReference>('none');
-  const [autoApply, setAutoApply] = useState<BatchAutoApply>('never');
   const [parallelism, setParallelism] = useState<number>(BATCH_PARALLELISM.default);
+
+  const picker_q = useQuery(
+    trpc.agents.batch_picker_gestures.queryOptions(undefined, { enabled: open })
+  );
+
+  const all = useMemo(() => picker_q.data?.gestures ?? [], [picker_q.data]);
+
+  const inScript = useMemo(
+    () => (script === 'all' ? all : all.filter((g) => g.script_id === script)),
+    [all, script]
+  );
+
+  const inCategory = useMemo(
+    () => inScript.filter((g) => matchesCategory(g.category_id, category)),
+    [inScript, category]
+  );
+
+  const visible = useMemo(() => {
+    const needle = search.trim().toLowerCase();
+    return inCategory.filter((g) => {
+      if (strokeFilter === 'empty' && g.strokes > 0) return false;
+      if (strokeFilter === 'saved' && g.strokes === 0) return false;
+      if (!needle) return true;
+      const scriptLabel = get_script_from_id(g.script_id) ?? '';
+      return `${g.text} ${g.text_key} #${g.id} ${scriptLabel}`.toLowerCase().includes(needle);
+    });
+  }, [inCategory, search, strokeFilter]);
+
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const cappedIds = useMemo(() => selectedIds.slice(0, MAX_BATCH_GESTURES), [selectedIds]);
+  const deferredCappedIds = useDeferredValue(cappedIds);
 
   const base_q = useQuery(
     trpc.agents.batch_base_coverage.queryOptions(
-      { gesture_ids: gestureIds },
-      { enabled: open && gestureIds.length > 0 && gestureIds.length <= MAX_BATCH_GESTURES }
+      { gesture_ids: deferredCappedIds },
+      { enabled: open && deferredCappedIds.length > 0 }
     )
   );
 
@@ -62,6 +112,7 @@ export function StartBatchDialog({
     trpc.agents.create_batch.mutationOptions({
       onSuccess: (result) => {
         void queryClient.invalidateQueries({ queryKey: trpc.agents.list_batches.queryKey() });
+        void queryClient.invalidateQueries({ queryKey: trpc.agents.sidebar_gestures.queryKey() });
         toast.success(`Batch started with ${result.items} gestures`);
         onOpenChange(false);
         void navigate({
@@ -73,13 +124,57 @@ export function StartBatchDialog({
     })
   );
 
+  const scriptOptions: FilterOption[] = [
+    { value: 'all', label: 'All scripts', count: all.length },
+    ...[...new Set(all.map((g) => g.script_id))]
+      .sort((a, b) => a - b)
+      .map((id) => ({
+        value: String(id),
+        label: get_script_from_id(id) ?? String(id),
+        count: all.filter((g) => g.script_id === id).length
+      }))
+  ];
+
+  const categoryOptions: FilterOption[] = [
+    { value: 'all', label: 'All categories', count: inScript.length },
+    ...(picker_q.data?.categories ?? []).map((c) => ({
+      value: String(c.id),
+      label: c.name,
+      count: inScript.filter((g) => g.category_id === c.id).length
+    })),
+    {
+      value: 'none',
+      label: 'Uncategorized',
+      count: inScript.filter((g) => g.category_id === null).length
+    }
+  ];
+
+  const emptyCount = inCategory.filter((g) => g.strokes === 0).length;
+  const savedCount = inCategory.length - emptyCount;
+
+  const toggleOne = (id: number) =>
+    setSelectedIds((current) =>
+      current.includes(id) ? current.filter((x) => x !== id) : [...current, id]
+    );
+
+  const selectVisible = () =>
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      for (const g of visible) next.add(g.id);
+      return [...next];
+    });
+
   const submit = () => {
     const clampedParallelism = Math.min(
       BATCH_PARALLELISM.max,
       Math.max(BATCH_PARALLELISM.min, Math.floor(parallelism) || BATCH_PARALLELISM.default)
     );
     const trimmedTitle = title.trim();
-    if (gestureIds.length > MAX_BATCH_GESTURES) {
+    if (selectedIds.length === 0) {
+      toast.error('Select at least one gesture.');
+      return;
+    }
+    if (selectedIds.length > MAX_BATCH_GESTURES) {
       toast.error(`A batch takes at most ${MAX_BATCH_GESTURES} gestures; select fewer.`);
       return;
     }
@@ -89,11 +184,10 @@ export function StartBatchDialog({
       return;
     }
     create_mut.mutate({
-      gesture_ids: gestureIds,
+      gesture_ids: selectedIds,
       model,
       prompt: trimmedPrompt,
       reference,
-      auto_apply: autoApply,
       parallelism: clampedParallelism,
       title: trimmedTitle === '' ? undefined : trimmedTitle
     });
@@ -101,118 +195,239 @@ export function StartBatchDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="flex max-h-[92dvh] flex-col gap-3 overflow-hidden sm:max-w-5xl">
         <DialogHeader>
-          <DialogTitle>Run agents on {gestureIds.length} gestures</DialogTitle>
+          <DialogTitle>New batch run</DialogTitle>
           <DialogDescription>
-            One Gesture Creator run per gesture, each in its own focused chat. Runs queue through
-            QStash and leave a proposal for review.
+            Pick gestures to trace in parallel. Every proposal lands on the Series Review Board for
+            1-click or bulk acceptance — nothing is saved until you accept it.
           </DialogDescription>
         </DialogHeader>
-        <div className="flex flex-col gap-4">
-          {base_q.data && base_q.data.needs_base > 0 ? <BaseCoverageNote {...base_q.data} /> : null}
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="batch-title">Title (optional)</Label>
-            <Input
-              id="batch-title"
-              value={title}
-              onChange={(event) => setTitle(event.currentTarget.value)}
-              maxLength={120}
-              placeholder="e.g. Trace Devanagari vowels"
-            />
-          </div>
-          <div className="flex items-center gap-2">
-            <Label id="batch-model-label">Model</Label>
-            <span aria-labelledby="batch-model-label">
-              <ModelPicker value={model} onChange={setModel} />
-            </span>
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="batch-prompt">Prompt</Label>
-            <Textarea
-              id="batch-prompt"
-              value={prompt}
-              onChange={(event) => setPrompt(event.currentTarget.value)}
-              maxLength={2000}
-              rows={3}
-              className="text-sm"
-            />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <Label>Reference</Label>
-            <RadioGroup
-              value={reference}
-              onValueChange={(next) => {
-                const parsed = BATCH_REFERENCES.find((id) => id === next);
-                if (parsed) setReference(parsed);
-              }}
-            >
-              {BATCH_REFERENCES.map((id) => (
-                <label key={id} className="flex cursor-pointer items-start gap-2 text-sm">
-                  <RadioGroupItem value={id} aria-label={BATCH_REFERENCE_META[id].label} />
-                  <span>
-                    <span className="font-medium">{BATCH_REFERENCE_META[id].label}</span>
-                    <span className="block text-xs text-muted-foreground">
-                      {BATCH_REFERENCE_META[id].hint}
-                    </span>
-                  </span>
-                </label>
+
+        <div className="grid min-h-0 flex-1 gap-4 overflow-y-auto md:grid-cols-[1.25fr_1fr] md:overflow-hidden">
+          {/* Left: Gesture picker */}
+          <div className="flex min-h-0 flex-col gap-2 rounded-xl border border-border/70 p-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <FilterSelect
+                label="Script"
+                value={String(script)}
+                options={scriptOptions}
+                onChange={(value) => setScript(value === 'all' ? 'all' : Number(value))}
+                className="min-w-32 flex-1"
+              />
+              <FilterSelect
+                label="Category"
+                value={String(category)}
+                options={categoryOptions}
+                onChange={(value) =>
+                  setCategory(value === 'all' || value === 'none' ? value : Number(value))
+                }
+                className="min-w-36 flex-1"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: 'empty', label: 'Empty', count: emptyCount },
+                  { id: 'saved', label: 'Saved', count: savedCount },
+                  { id: 'all', label: 'All', count: inCategory.length }
+                ] as const
+              ).map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  onClick={() => setStrokeFilter(option.id)}
+                  className={cn(
+                    'rounded-full border px-2.5 py-0.5 text-xs transition-colors',
+                    strokeFilter === option.id
+                      ? 'border-primary/60 bg-primary/10 font-medium text-foreground'
+                      : 'border-border/70 text-muted-foreground hover:bg-muted/60'
+                  )}
+                >
+                  {option.label}
+                  <span className="ml-1 tabular-nums opacity-70">{option.count}</span>
+                </button>
               ))}
-            </RadioGroup>
+              <div className="relative ml-auto min-w-32 flex-1 sm:max-w-44">
+                <SearchIcon className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  value={search}
+                  onChange={(event) => setSearch(event.currentTarget.value)}
+                  placeholder="Filter…"
+                  className="h-7 pl-7 text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 text-xs text-muted-foreground">
+              <span>
+                <strong className="text-foreground tabular-nums">{selectedIds.length}</strong>{' '}
+                selected
+                {selectedIds.length > MAX_BATCH_GESTURES ? ` (max ${MAX_BATCH_GESTURES})` : ''}
+              </span>
+              <span className="flex-1" />
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={visible.length === 0}
+                onClick={selectVisible}
+              >
+                Select visible ({visible.length})
+              </Button>
+              {selectedIds.length > 0 ? (
+                <Button size="xs" variant="ghost" onClick={() => setSelectedIds([])}>
+                  Clear
+                </Button>
+              ) : null}
+            </div>
+
+            <div className="min-h-48 flex-1 overflow-y-auto rounded-lg border border-border/60 bg-muted/20 p-2">
+              {picker_q.isPending ? (
+                <div className="grid grid-cols-5 gap-1.5">
+                  {Array.from({ length: 20 }, (_, i) => (
+                    <Skeleton key={i} className="h-12 w-full" />
+                  ))}
+                </div>
+              ) : visible.length === 0 ? (
+                <p className="py-10 text-center text-xs text-muted-foreground">
+                  No gestures match these filters.
+                </p>
+              ) : (
+                <>
+                  <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6">
+                    {(showAllVisible ? visible : visible.slice(0, INITIAL_VISIBLE_LIMIT)).map(
+                      (g) => {
+                        const checked = selectedSet.has(g.id);
+                        return (
+                          <button
+                            key={g.id}
+                            type="button"
+                            onClick={() => toggleOne(g.id)}
+                            title={`${g.text} (${get_script_from_id(g.script_id) ?? g.script_id} #${g.id})`}
+                            className={cn(
+                              'relative flex cursor-pointer flex-col items-center justify-center rounded-lg border px-1 py-1.5 transition-colors',
+                              checked
+                                ? 'border-primary bg-primary/12 text-foreground ring-1 ring-primary/50'
+                                : 'border-border/60 bg-card text-foreground hover:bg-muted/60'
+                            )}
+                          >
+                            {g.has_pending_proposal ? (
+                              <span
+                                title="Already has a pending batch proposal"
+                                className="absolute top-1 right-1 size-1.5 rounded-full bg-amber-500"
+                              />
+                            ) : null}
+                            <span className="text-lg leading-tight font-medium">{g.text}</span>
+                            <span className="text-[10px] text-muted-foreground tabular-nums">
+                              {g.strokes > 0 ? `${g.strokes} str` : 'empty'}
+                            </span>
+                          </button>
+                        );
+                      }
+                    )}
+                  </div>
+                  {!showAllVisible && visible.length > INITIAL_VISIBLE_LIMIT ? (
+                    <div className="mt-2 flex justify-center">
+                      <Button size="xs" variant="ghost" onClick={() => setShowAllVisible(true)}>
+                        Show all {visible.length} gestures
+                      </Button>
+                    </div>
+                  ) : null}
+                </>
+              )}
+            </div>
+
+            {base_q.data && base_q.data.needs_base > 0 ? (
+              <BaseCoverageNote {...base_q.data} />
+            ) : null}
           </div>
-          <div className="flex flex-col gap-1.5">
-            <Label>Auto-apply</Label>
-            <RadioGroup
-              value={autoApply}
-              onValueChange={(next) => {
-                const parsed = BATCH_AUTO_APPLY.find((id) => id === next);
-                if (parsed) setAutoApply(parsed);
-              }}
-            >
-              <label className="flex cursor-pointer items-start gap-2 text-sm">
-                <RadioGroupItem value="never" aria-label="Never auto-apply" />
-                <span>
-                  <span className="font-medium">Never</span>
-                  <span className="block text-xs text-muted-foreground">
-                    Every proposal waits for review.
-                  </span>
+
+          {/* Right: Run settings */}
+          <div className="flex flex-col gap-3 overflow-y-auto pr-0.5">
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="batch-title">Title (optional)</Label>
+              <Input
+                id="batch-title"
+                value={title}
+                onChange={(event) => setTitle(event.currentTarget.value)}
+                maxLength={120}
+                placeholder="e.g. Devanagari Expansions क–च"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex flex-col gap-1.5">
+                <Label id="batch-model-label">Model</Label>
+                <span aria-labelledby="batch-model-label">
+                  <ModelPicker value={model} onChange={setModel} />
                 </span>
-              </label>
-              <label className="flex cursor-pointer items-start gap-2 text-sm">
-                <RadioGroupItem value="when_empty" aria-label="Auto-apply when empty" />
-                <span>
-                  <span className="font-medium">When empty</span>
-                  <span className="block text-xs text-muted-foreground">
-                    Gestures without strokes get the proposal saved right away as Unreviewed.
-                  </span>
-                </span>
-              </label>
-            </RadioGroup>
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="batch-parallelism">Agents at once</Label>
-            <Input
-              id="batch-parallelism"
-              type="number"
-              min={BATCH_PARALLELISM.min}
-              max={BATCH_PARALLELISM.max}
-              value={parallelism}
-              onChange={(event) => setParallelism(Number(event.currentTarget.value))}
-              className="w-28"
-            />
-            <p className="text-xs text-muted-foreground">
-              {BATCH_PARALLELISM.min}–{BATCH_PARALLELISM.max}, {BATCH_PARALLELISM.default}{' '}
-              recommended; QStash free plan allows up to 10 across all apps.
-            </p>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="batch-parallelism">Parallelism</Label>
+                <Input
+                  id="batch-parallelism"
+                  type="number"
+                  min={BATCH_PARALLELISM.min}
+                  max={BATCH_PARALLELISM.max}
+                  value={parallelism}
+                  onChange={(event) => setParallelism(Number(event.currentTarget.value))}
+                  className="w-24"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="batch-prompt">Prompt</Label>
+              <Textarea
+                id="batch-prompt"
+                value={prompt}
+                onChange={(event) => setPrompt(event.currentTarget.value)}
+                maxLength={2000}
+                rows={3}
+                className="text-sm"
+              />
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <Label>Reference</Label>
+              <RadioGroup
+                value={reference}
+                onValueChange={(next) => {
+                  const parsed = BATCH_REFERENCES.find((id) => id === next);
+                  if (parsed) setReference(parsed);
+                }}
+              >
+                {BATCH_REFERENCES.map((id) => (
+                  <label key={id} className="flex cursor-pointer items-start gap-2 text-sm">
+                    <RadioGroupItem value={id} aria-label={BATCH_REFERENCE_META[id].label} />
+                    <span>
+                      <span className="font-medium">{BATCH_REFERENCE_META[id].label}</span>
+                      <span className="block text-xs text-muted-foreground">
+                        {BATCH_REFERENCE_META[id].hint}
+                      </span>
+                    </span>
+                  </label>
+                ))}
+              </RadioGroup>
+            </div>
           </div>
         </div>
+
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button onClick={submit} disabled={create_mut.isPending || gestureIds.length === 0}>
+          <Button
+            onClick={submit}
+            disabled={
+              create_mut.isPending ||
+              selectedIds.length === 0 ||
+              selectedIds.length > MAX_BATCH_GESTURES
+            }
+          >
             {create_mut.isPending ? <Spinner /> : null}
-            Start batch
+            Start batch{selectedIds.length > 0 ? ` (${selectedIds.length})` : ''}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -238,15 +453,15 @@ function BaseCoverageNote({
     <p
       className={
         all
-          ? 'rounded-md bg-emerald-50 px-3 py-2 text-xs text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
-          : 'rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-950/40 dark:text-amber-300'
+          ? 'rounded-md bg-emerald-50 px-3 py-1.5 text-xs text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
+          : 'rounded-md bg-amber-50 px-3 py-1.5 text-xs text-amber-800 dark:bg-amber-950/40 dark:text-amber-300'
       }
     >
       {with_base} of {needs_base} akṣaras with a sign (का on क) will build on their base’s strokes.
       {all ? null : (
         <>
           {' '}
-          The rest trace from the glyph alone; draw their base first:{' '}
+          Missing bases:{' '}
           <span className="font-medium">
             {missing.slice(0, 12).join(' ')}
             {missing.length > 12 ? ` +${missing.length - 12}` : ''}

@@ -10,7 +10,6 @@ const chat = (id: string, focus: [number, string, number, string] | null): Sideb
   focus_text: focus?.[1] ?? null,
   focus_script_id: focus?.[2] ?? null,
   focus_text_key: focus?.[3] ?? null,
-  focus_review_status: focus ? 'unreviewed' : null,
   focus_strokes: focus ? 2 : null
 });
 

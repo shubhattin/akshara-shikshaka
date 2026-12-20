@@ -248,12 +248,11 @@ describe('splitSignText', () => {
 });
 
 describe('canTrySignTransfer', () => {
-  it('only allows default-prompt, glyph-only, note-free, non-needs_work, first-attempt runs', () => {
+  it('only allows default-prompt, glyph-only, note-free, first-attempt runs', () => {
     const ok = {
       prompt: DEFAULT_BATCH_PROMPT,
       reference: 'none' as const,
       agentNotes: '',
-      reviewStatus: 'unreviewed',
       attempts: 1,
       chatId: null
     };
@@ -261,7 +260,6 @@ describe('canTrySignTransfer', () => {
     expect(canTrySignTransfer({ ...ok, prompt: 'Draw the headline first' })).toBe(false);
     expect(canTrySignTransfer({ ...ok, reference: 'saved' })).toBe(false);
     expect(canTrySignTransfer({ ...ok, agentNotes: '- Start at the top' })).toBe(false);
-    expect(canTrySignTransfer({ ...ok, reviewStatus: 'needs_work' })).toBe(false);
     expect(canTrySignTransfer({ ...ok, attempts: 2 })).toBe(false);
     expect(canTrySignTransfer({ ...ok, chatId: 'chat-1' })).toBe(false);
   });

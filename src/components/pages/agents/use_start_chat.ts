@@ -27,10 +27,10 @@ export function useStartChat(onCreated: (chatId: string) => void) {
       onSuccess: (chat) => {
         void queryClient.invalidateQueries({ queryKey: trpc.agents.list_chats.queryKey() });
         if (chat.focus_gesture_id !== null) {
+          void queryClient.invalidateQueries(trpc.agents.gesture_review.pathFilter());
           void queryClient.invalidateQueries({
-            queryKey: trpc.agents.gesture_hub.queryKey({ gesture_id: chat.focus_gesture_id })
+            queryKey: trpc.agents.sidebar_gestures.queryKey()
           });
-          void queryClient.invalidateQueries({ queryKey: trpc.agents.review_queue.queryKey() });
         }
         onCreated(chat.id);
       },

@@ -1,5 +1,3 @@
-import type { ReviewStatus } from '~/agents/gesture_review';
-
 /** A sidebar chat row as `agents.list_chats` returns it. */
 export type SidebarChat = {
   id: string;
@@ -10,7 +8,6 @@ export type SidebarChat = {
   focus_text: string | null;
   focus_text_key: string | null;
   focus_script_id: number | null;
-  focus_review_status: ReviewStatus | null;
   focus_strokes: number | null;
 };
 

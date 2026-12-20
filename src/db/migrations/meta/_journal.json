@@ -176,6 +176,13 @@
       "when": 1797699096331,
       "tag": "0024_drop_font_family_default",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797785500558,
+      "tag": "0025_drop_gesture_review_status",
+      "breakpoints": true
     }
   ]
 }

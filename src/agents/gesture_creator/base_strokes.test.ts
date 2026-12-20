@@ -53,7 +53,7 @@ async function tracedBase(base: HarnessGesture): Promise<HarnessBaseGesture> {
     simulate_pressure: false,
     points: stroke.points
   }));
-  return { ...base, gestures, review_status: 'unreviewed' };
+  return { ...base, gestures };
 }
 
 describe('baseTexts', () => {

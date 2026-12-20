@@ -92,8 +92,8 @@ export function DeleteChatDialog({ chat, onClose }: { chat: ChatRef | null; onCl
         for (const filter of [
           trpc.agents.sidebar_gestures.pathFilter(),
           trpc.agents.chats_for_gesture.pathFilter(),
-          trpc.agents.gesture_hub.pathFilter(),
-          trpc.agents.review_queue.pathFilter(),
+          trpc.agents.gesture_review.pathFilter(),
+          trpc.agents.batch_picker_gestures.pathFilter(),
           trpc.agents.get_batch.pathFilter(),
           trpc.agents.batch_proposals.pathFilter()
         ]) {

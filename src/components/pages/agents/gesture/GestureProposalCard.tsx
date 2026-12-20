@@ -1,6 +1,13 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { CheckCircle2Icon, ExternalLinkIcon, PenToolIcon, TriangleAlertIcon } from 'lucide-react';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import {
+  CheckCircle2Icon,
+  CheckIcon,
+  ExternalLinkIcon,
+  PenToolIcon,
+  TriangleAlertIcon
+} from 'lucide-react';
+import { toast } from 'sonner';
 import { useTRPC } from '~/api/client';
 import type { ProposedGesture } from '~/agents/gesture_creator/schemas';
 import { GesturePreview } from '~/components/gesture/GesturePreview';
@@ -10,6 +17,7 @@ import { get_script_from_id } from '~/state/lang_list';
 import type { Gesture } from '~/tools/stroke_data/types';
 import { useAgentChatContext } from '../chat/agent_chat_context';
 import type { AgentToolPart } from '../chat/message_parts';
+import { useRefreshGesture } from '../gesture_hub/use_refresh_gesture';
 import { ApplyGestureDialog } from './ApplyGestureDialog';
 import { useAppliedRevisions } from './FocusBar';
 import { useGlyphBackground } from './use_glyph_background';
@@ -25,7 +33,7 @@ const sameStrokes = (a: Gesture[], b: Gesture[]) =>
       g.points.every((p, k) => p[0] === b[i]!.points[k]![0] && p[1] === b[i]!.points[k]![1])
   );
 
-/** A Gesture Creator proposal: preview, stroke order summary, and the Apply button. */
+/** A Gesture Creator proposal: preview, stroke summary, instant 1-click Apply, and Compare/Practice dialog. */
 export function GestureProposalCard({
   part,
   streaming
@@ -62,14 +70,28 @@ export function GestureProposalCard({
 
 function ProposalBody({ proposal, toolCallId }: { proposal: ProposedGesture; toolCallId: string }) {
   const trpc = useTRPC();
-  const { replying } = useAgentChatContext();
+  const { chatId, replying, onGestureSaved } = useAgentChatContext();
+  const refreshGesture = useRefreshGesture();
   const [open, setOpen] = useState(false);
   const background = useGlyphBackground(proposal);
   const current_q = useQuery(trpc.agents.get_gesture.queryOptions({ id: proposal.gesture_id }));
-  const savedNow = current_q.data ? sameStrokes(current_q.data.gestures, proposal.gestures) : false;
+  const current = current_q.data;
+  const savedNow = current ? sameStrokes(current.gestures, proposal.gestures) : false;
+  const hasSaved = current ? current.gestures.some((g) => g.points.length > 0) : false;
   const appliedAs = useAppliedRevisions(proposal.gesture_id).get(toolCallId);
   const applied = savedNow || appliedAs !== undefined;
   const first = proposal.gestures[0];
+
+  const apply_mut = useMutation(
+    trpc.agents.apply_gesture.mutationOptions({
+      onSuccess: () => {
+        toast.success(`Saved ${proposal.text}`);
+        refreshGesture(proposal.gesture_id);
+        onGestureSaved?.(proposal.gesture_id);
+      },
+      onError: (error) => toast.error(error.message)
+    })
+  );
 
   return (
     <div className="flex flex-col gap-3 rounded-xl border border-primary/30 bg-card p-3 sm:flex-row">
@@ -111,8 +133,26 @@ function ProposalBody({ proposal, toolCallId }: { proposal: ProposedGesture; too
             : ''}
         </p>
         <div className="mt-auto flex flex-wrap items-center gap-2">
-          <Button size="sm" onClick={() => setOpen(true)} disabled={replying}>
-            {applied ? 'Review / apply again' : 'Apply gesture'}
+          {!savedNow ? (
+            <Button
+              size="sm"
+              disabled={replying || !current || apply_mut.isPending}
+              onClick={() => {
+                if (!current) return;
+                apply_mut.mutate({
+                  chat_id: chatId,
+                  tool_call_id: toolCallId,
+                  replace_existing: hasSaved,
+                  expected_revision: current.revision
+                });
+              }}
+            >
+              {apply_mut.isPending ? <Spinner className="size-3.5" /> : <CheckIcon />}
+              {hasSaved ? 'Replace & save' : 'Accept & save'}
+            </Button>
+          ) : null}
+          <Button size="sm" variant="outline" onClick={() => setOpen(true)} disabled={replying}>
+            Compare &amp; practice
           </Button>
           {replying ? (
             <span className="text-xs text-muted-foreground">

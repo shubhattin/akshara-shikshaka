@@ -1,19 +1,3 @@
-import { z } from 'zod';
-
-/**
- * Where a gesture stands in review. Strokes applied from a chat or restored from history start
- * as `unreviewed`; an admin marks them `approved` or `needs_work` (with a note).
- */
-export const REVIEW_STATUSES = ['unreviewed', 'needs_work', 'approved'] as const;
-export type ReviewStatus = (typeof REVIEW_STATUSES)[number];
-export const review_status_schema = z.enum(REVIEW_STATUSES);
-
-export const REVIEW_STATUS_META = {
-  unreviewed: { label: 'Unreviewed' },
-  needs_work: { label: 'Needs work' },
-  approved: { label: 'Approved' }
-} as const satisfies Record<ReviewStatus, { label: string }>;
-
 /** How a saved version of a gesture came to be. */
 export const REVISION_SOURCES = ['initial', 'manual', 'agent', 'revert', 'font'] as const;
 export type RevisionSource = (typeof REVISION_SOURCES)[number];
@@ -38,3 +22,9 @@ export function withNote(notes: string, note: string) {
   }
   return current ? `${current}\n- ${line}` : `- ${line}`;
 }
+
+/** `all`, one lesson category's id, or `none` for gestures in no category. */
+export type CategoryFilter = 'all' | 'none' | number;
+
+export const matchesCategory = (categoryId: number | null, filter: CategoryFilter) =>
+  filter === 'all' || (filter === 'none' ? categoryId === null : categoryId === filter);

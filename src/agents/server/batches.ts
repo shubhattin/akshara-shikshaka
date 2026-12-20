@@ -38,7 +38,6 @@ import type { AgentUIMessage } from '~/agents/ui_message';
 import { appRuntime } from '~/effect/runtime';
 import { createAgentChat, liveStreaming, loadAgentMessages, requestChatStop } from './chat_store';
 import { getGestureForAgent, saveProposal } from './gestures';
-import { setGestureReview } from './gesture_review';
 import { startAgentTurn } from './run_turn';
 import { canTrySignTransfer, trySignTransferForGesture } from './sign_transfer';
 
@@ -169,7 +168,6 @@ export const createBatch = Effect.fn('batches.create')(function* (
         model: model.data,
         prompt: input.prompt,
         reference: input.reference,
-        auto_apply: input.auto_apply,
         parallelism: input.parallelism
       })
       .returning()
@@ -343,14 +341,13 @@ export const runBatchItem = Effect.fn('batches.run_item')(function* (
     const strokes = gesture.gestures.filter((stroke) => stroke.points.length > 0).length;
     yield* updateItem(item.id, { based_on_revision: gesture.revision });
 
-    // Conservative zero-LLM fast path for Expansions: reuse an approved donor's sign strokes
+    // Conservative zero-LLM fast path for Expansions: reuse a saved donor's sign strokes
     // when base integrity, per-sign two-way ink match, and strict evaluateDraft all pass.
     if (
       canTrySignTransfer({
         prompt: batch.prompt,
         reference: batch.reference,
         agentNotes: gesture.agent_notes,
-        reviewStatus: gesture.review_status,
         attempts: item.attempts,
         chatId: item.chat_id
       })
@@ -375,25 +372,6 @@ export const runBatchItem = Effect.fn('batches.run_item')(function* (
           proposal: transferred.proposal,
           tool_call_id: toolCallId
         } satisfies Partial<typeof agent_batch_items.$inferInsert>;
-        if (batch.auto_apply === 'when_empty' && strokes === 0) {
-          const applied = yield* Effect.result(
-            saveProposal({
-              proposal: transferred.proposal,
-              chatId: null,
-              toolCallId,
-              userId: batch.user_id,
-              replaceExisting: false,
-              expectedRevision: gesture.revision,
-              batchItemId: item.id
-            })
-          );
-          if (applied._tag === 'Success') {
-            return yield* finish('applied', {
-              ...set,
-              applied_revision: applied.success.revision
-            });
-          }
-        }
         const latest = yield* getGestureForAgent(gesture.id);
         if (latest.revision !== gesture.revision) return yield* finish('superseded', set);
         return yield* finish('proposed', set);
@@ -458,22 +436,6 @@ export const runBatchItem = Effect.fn('batches.run_item')(function* (
       proposal: found.proposal,
       tool_call_id: found.toolCallId
     } satisfies Partial<typeof agent_batch_items.$inferInsert>;
-    if (batch.auto_apply === 'when_empty' && strokes === 0) {
-      const applied = yield* Effect.result(
-        saveProposal({
-          proposal: found.proposal,
-          chatId,
-          toolCallId: found.toolCallId,
-          userId: batch.user_id,
-          replaceExisting: false,
-          expectedRevision: gesture.revision
-        })
-      );
-      // refused: the gesture was saved meanwhile (settled just below)
-      if (applied._tag === 'Success') {
-        return yield* finish('applied', { ...set, applied_revision: applied.success.revision });
-      }
-    }
     // saved while the agent ran: the proposal replaces a version that is gone
     const latest = yield* getGestureForAgent(gesture.id);
     if (latest.revision !== gesture.revision) return yield* finish('superseded', set);
@@ -654,14 +616,12 @@ export const rerunItems = Effect.fn('batches.rerun')(function* (input: {
 // ---------------------------------------------------------------- review
 
 /**
- * Save the item's proposal to its gesture (as a chat proposal would be) and approve it. Refused
- * when the gesture was saved since the run: the proposal replaced a version that is gone.
+ * Save the item's proposal to its gesture (as a chat proposal would be). Refused when the
+ * gesture was saved since the run: the proposal replaced a version that is gone.
  */
 export const acceptItem = Effect.fn('batches.accept')(function* (input: {
   itemId: number;
   userId: string;
-  /** Also mark the gesture Approved (else it stays Unreviewed) */
-  approve: boolean;
 }) {
   const item = yield* findItem(input.itemId);
   if (item.status !== 'proposed' || !item.proposal) {
@@ -673,7 +633,7 @@ export const acceptItem = Effect.fn('batches.accept')(function* (input: {
       ConflictError.make({
         message: item.chat_id
           ? `${current.text} was saved again since this run (now v${current.revision}). Compare it in the chat before applying.`
-          : `${current.text} was saved again since this run (now v${current.revision}). Compare it on the gesture page before applying.`
+          : `${current.text} was saved again since this run (now v${current.revision}). Compare it before applying.`
       })
     );
   }
@@ -686,14 +646,6 @@ export const acceptItem = Effect.fn('batches.accept')(function* (input: {
     expectedRevision: current.revision,
     batchItemId: item.id
   });
-  if (input.approve) {
-    yield* setGestureReview({
-      gestureId: current.id,
-      status: 'approved',
-      note: '',
-      userId: input.userId
-    });
-  }
   yield* updateItem(item.id, {
     status: 'applied',
     applied_revision: saved.revision,
@@ -821,7 +773,6 @@ export const getBatch = Effect.fn('batches.get')(function* (batchId: number) {
         based_on_revision: agent_batch_items.based_on_revision,
         applied_revision: agent_batch_items.applied_revision,
         current_revision: text_gestures.revision,
-        review_status: text_gestures.review_status,
         started_at: agent_batch_items.started_at,
         finished_at: agent_batch_items.finished_at,
         reviewed_at: agent_batch_items.reviewed_at,
@@ -880,6 +831,8 @@ export const listBatchProposals = Effect.fn('batches.proposals')(function* (inpu
         text_gesture_id: agent_batch_items.text_gesture_id,
         status: agent_batch_items.status,
         chat_id: agent_batch_items.chat_id,
+        tool_call_id: agent_batch_items.tool_call_id,
+        cost: agent_batch_items.cost,
         proposal: agent_batch_items.proposal,
         based_on_revision: agent_batch_items.based_on_revision,
         /** Order of the key's chapter in the default language (null: uncategorized) */
@@ -897,7 +850,6 @@ export const listBatchProposals = Effect.fn('batches.proposals')(function* (inpu
           text: text_gestures.text,
           script_id: text_gestures.script_id,
           revision: text_gestures.revision,
-          review_status: text_gestures.review_status,
           gestures: text_gestures.gestures,
           font_family: text_gestures.font_family,
           font_size: text_gestures.font_size,
@@ -923,7 +875,10 @@ export const listBatchProposals = Effect.fn('batches.proposals')(function* (inpu
           eq(agent_batch_items.batch_id, input.batchId),
           input.itemIds
             ? inArray(agent_batch_items.id, input.itemIds)
-            : sql`${agent_batch_items.proposal} is not null`
+            : and(
+                eq(agent_batch_items.status, 'proposed'),
+                sql`${agent_batch_items.proposal} is not null`
+              )
         )
       )
       .orderBy(asc(text_gestures.script_id), asc(agent_batch_items.id))

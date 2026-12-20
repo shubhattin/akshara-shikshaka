@@ -1,27 +1,51 @@
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
-import { ArrowLeftIcon, ExternalLinkIcon, XIcon } from 'lucide-react';
+import { ArrowLeftIcon, XIcon } from 'lucide-react';
 import { useTRPC } from '~/api/client';
+import { AGENT_KIND_META } from '~/agents/agent_kinds';
+import type { AgentModelId } from '~/agents/models';
 import { Button } from '~/components/ui/button';
 import { Skeleton } from '~/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '~/components/ui/tabs';
+import { ChatComposer } from '../chat/ChatComposer';
+import { ModelPicker } from '../chat/ModelPicker';
 import { ChatPage } from '../ChatPage';
+import { useStartChat } from '../use_start_chat';
 import { GestureChats } from './GestureChats';
-import { NewFocusedChat } from './GestureHub';
 import { GestureHistory } from './GestureHistory';
-import { AgentNotesEditor, ReviewControls } from './GestureReview';
-import { ReviewBadge } from './ReviewBadge';
+import { AgentNotesEditor } from './GestureReview';
 
-/** What the panel shows: the chat list, one chat, the history or the review. */
+/** What the panel shows: the chat list, one chat, the history, or the agent notes. */
 export type AgentPanelView = 'list' | 'history' | 'review' | `chat:${string}`;
 
 export const panelChatId = (view: AgentPanelView) =>
   view.startsWith('chat:') ? view.slice('chat:'.length) : null;
 
+function NewFocusedChat({
+  gestureId,
+  onCreated
+}: {
+  gestureId: number;
+  onCreated: (chatId: string) => void;
+}) {
+  const [model, setModel] = useState<AgentModelId>(AGENT_KIND_META.gesture_creator.defaultModel);
+  const { start, pending } = useStartChat(onCreated);
+  return (
+    <ChatComposer
+      busy={pending}
+      mentions={false}
+      onSend={(message) =>
+        start({ agentKind: 'gesture_creator', model, focusGestureId: gestureId, message })
+      }
+      placeholder="New focused chat: say how to draw it, or “Trace it”…"
+      toolbar={<ModelPicker value={model} onChange={setModel} />}
+    />
+  );
+}
+
 /**
- * The agents beside the gesture editor: this gesture's chats (open one and work with it exactly
- * as on the agents page), its version history and its review. Saves made here reload the
- * editor (`onGestureSaved`); saves made in the editor refresh the panel.
+ * The agents beside the gesture editor: this gesture's chats, version history, and agent notes.
+ * Saves made here reload the editor (`onGestureSaved`); saves made in the editor refresh the panel.
  */
 export function GestureAgentPanel({
   gestureId,
@@ -38,8 +62,8 @@ export function GestureAgentPanel({
 }) {
   const trpc = useTRPC();
   const chatId = panelChatId(view);
-  const hub_q = useQuery(
-    trpc.agents.gesture_hub.queryOptions(
+  const review_q = useQuery(
+    trpc.agents.gesture_review.queryOptions(
       { gesture_id: gestureId },
       {
         refetchInterval: (query) =>
@@ -47,7 +71,7 @@ export function GestureAgentPanel({
       }
     )
   );
-  const gesture = hub_q.data?.gesture;
+  const gesture = review_q.data?.gesture;
 
   if (chatId) {
     return (
@@ -84,26 +108,6 @@ export function GestureAgentPanel({
             </span>
           ) : null}
         </h2>
-        <ReviewBadge
-          status={gesture?.review_status ?? null}
-          strokes={gesture?.gestures.filter((g) => g.points.length > 0).length ?? 0}
-        />
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          nativeButton={false}
-          aria-label="Open the gesture hub"
-          title="Open the gesture hub"
-          render={
-            <Link
-              to="/admin/agents/gestures/$gestureId"
-              params={{ gestureId: String(gestureId) }}
-              target="_blank"
-            />
-          }
-        >
-          <ExternalLinkIcon />
-        </Button>
         <Button variant="ghost" size="icon-sm" aria-label="Close the panel" onClick={onClose}>
           <XIcon />
         </Button>
@@ -118,10 +122,10 @@ export function GestureAgentPanel({
         <TabsList className="mx-3 mt-2 w-[calc(100%-1.5rem)]">
           <TabsTrigger value="list">Chats</TabsTrigger>
           <TabsTrigger value="history">History</TabsTrigger>
-          <TabsTrigger value="review">Review</TabsTrigger>
+          <TabsTrigger value="review">Notes</TabsTrigger>
         </TabsList>
         <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
-          {!hub_q.data || !gesture ? (
+          {!review_q.data || !gesture ? (
             <div className="flex flex-col gap-2">
               <Skeleton className="h-24 w-full" />
               <Skeleton className="h-10 w-full" />
@@ -134,7 +138,7 @@ export function GestureAgentPanel({
                   onCreated={(id) => onViewChange(`chat:${id}`)}
                 />
                 <GestureChats
-                  chats={hub_q.data.chats}
+                  chats={review_q.data.chats}
                   renderLink={(chat, content, className) => (
                     <button
                       type="button"
@@ -155,13 +159,6 @@ export function GestureAgentPanel({
                 />
               </TabsContent>
               <TabsContent value="review" className="flex flex-col gap-4">
-                <ReviewControls
-                  key={`${gesture.review_status}|${gesture.review_note}`}
-                  strokes={gesture.gestures.filter((g) => g.points.length > 0).length}
-                  gestureId={gestureId}
-                  status={gesture.review_status}
-                  note={gesture.review_note}
-                />
                 <AgentNotesEditor gestureId={gestureId} notes={gesture.agent_notes} />
               </TabsContent>
             </>

@@ -110,7 +110,6 @@ export const listAgentChats = Effect.fn('agents.list_chats')(function* () {
         focus_text: text_gestures.text,
         focus_text_key: text_gestures.text_key,
         focus_script_id: text_gestures.script_id,
-        focus_review_status: text_gestures.review_status,
         // null for free chats (no focus gesture joined)
         focus_strokes: sql<
           number | null

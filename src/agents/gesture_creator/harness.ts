@@ -51,8 +51,8 @@ export type HarnessGesture = {
   gestures: Gesture[];
 };
 
-/** A base akṣara as the harness reads it: a gesture with saved strokes and its review status. */
-export type HarnessBaseGesture = HarnessGesture & { review_status: string };
+/** A base akṣara as the harness reads it: a gesture with saved strokes. */
+export type HarnessBaseGesture = HarnessGesture;
 
 type Pt = [number, number];
 
@@ -212,7 +212,6 @@ async function lineUpBase(
     info: {
       gesture_id: base.id,
       text: base.text,
-      review_status: base.review_status,
       match: alignment.match,
       pace_ms: saved[0]!.duration,
       anim_fn: saved[0]!.anim_fn,

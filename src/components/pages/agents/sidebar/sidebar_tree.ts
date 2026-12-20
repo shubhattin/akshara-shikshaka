@@ -1,5 +1,4 @@
 import { ACTIVE_ITEM_STATUSES, type BatchItemStatus } from '~/agents/batch';
-import type { ReviewStatus } from '~/agents/gesture_review';
 
 /** A gesture of the sidebar's Gestures tab, as `agents.sidebar_gestures` returns it. */
 export type SidebarGesture = {
@@ -7,7 +6,6 @@ export type SidebarGesture = {
   text: string;
   text_key: string;
   script_id: number;
-  review_status: ReviewStatus;
   revision: number;
   updated_at: Date | string;
   strokes: number;
@@ -16,6 +14,7 @@ export type SidebarGesture = {
   chats: number;
   latest_activity: Date | string;
   streaming: boolean;
+  has_pending_chat_proposal: boolean;
   /** Batches it ran in, newest first */
   batches: {
     batch_id: number;
@@ -37,26 +36,19 @@ export const SIDEBAR_GROUP_META = {
   recent: { label: 'Recent', hint: 'Most recently active first' }
 } as const satisfies Record<SidebarGroupMode, { label: string; hint: string }>;
 
-export const SIDEBAR_STATUSES = [
-  'to_review',
-  'unreviewed',
-  'needs_work',
-  'approved',
-  'empty'
-] as const;
+export const SIDEBAR_STATUSES = ['to_review', 'saved', 'empty'] as const;
 export type SidebarStatus = (typeof SIDEBAR_STATUSES)[number];
 
 export const SIDEBAR_STATUS_META = {
-  to_review: { label: 'To review', hint: 'A batch proposal waits for review' },
-  unreviewed: { label: 'Unreviewed', hint: 'Saved strokes nobody checked yet' },
-  needs_work: { label: 'Needs work', hint: 'An admin flagged it' },
-  approved: { label: 'Approved', hint: 'Checked and approved' },
-  empty: { label: 'No strokes', hint: 'Nothing saved yet' }
+  to_review: { label: 'To review', hint: 'A batch or chat proposal waits for review' },
+  saved: { label: 'Saved', hint: 'Has saved strokes' },
+  empty: { label: 'Empty', hint: 'No strokes saved yet' }
 } as const satisfies Record<SidebarStatus, { label: string; hint: string }>;
 
-/** A batch proposal for this gesture waits for review. */
-export const hasPendingProposal = (g: Pick<SidebarGesture, 'batches'>) =>
-  g.batches.some((batch) => batch.status === 'proposed');
+/** A batch or chat proposal for this gesture waits for review. */
+export const hasPendingProposal = (
+  g: Pick<SidebarGesture, 'batches' | 'has_pending_chat_proposal'>
+) => g.has_pending_chat_proposal || g.batches.some((batch) => batch.status === 'proposed');
 
 /** A batch run for this gesture still waits or runs. */
 const ACTIVE = new Set<BatchItemStatus>(ACTIVE_ITEM_STATUSES);
@@ -67,7 +59,7 @@ export const hasActiveBatchRun = (g: Pick<SidebarGesture, 'batches'>) =>
 export function matchesStatus(g: SidebarGesture, status: SidebarStatus): boolean {
   if (status === 'to_review') return hasPendingProposal(g);
   if (status === 'empty') return g.strokes === 0;
-  return g.strokes > 0 && g.review_status === status;
+  return g.strokes > 0;
 }
 
 /** One row: a gesture, and (grouped by batch) its item's state in that batch. */
@@ -187,7 +179,6 @@ function batchGroups(
   for (const gesture of gestures) {
     if (gesture.batches.length === 0) loose.push(entry(gesture));
     for (const item of gesture.batches) {
-      // "To review" lists a gesture only under the batch whose proposal waits
       if (!entryMatches(entry(gesture, item.status), statuses)) continue;
       let batch = batches.get(item.batch_id);
       if (!batch) batches.set(item.batch_id, (batch = { title: item.batch_title, entries: [] }));
@@ -251,9 +242,7 @@ export function statusCounts(all: readonly SidebarGesture[], script: number | 'a
   const count = (status: SidebarStatus) => inScript.filter((g) => matchesStatus(g, status)).length;
   return {
     to_review: count('to_review'),
-    unreviewed: count('unreviewed'),
-    needs_work: count('needs_work'),
-    approved: count('approved'),
+    saved: count('saved'),
     empty: count('empty')
   } satisfies Record<SidebarStatus, number>;
 }

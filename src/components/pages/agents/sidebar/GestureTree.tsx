@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { PreviewCard } from '@base-ui/react/preview-card';
 import { Link } from '@tanstack/react-router';
-import { ChevronRightIcon, ExternalLinkIcon } from 'lucide-react';
+import { CheckIcon, ChevronRightIcon, ExternalLinkIcon } from 'lucide-react';
 import { z } from 'zod';
 import { GestureInspectByIdDialog, LazyGestureThumb } from '~/components/gesture/LazyGestureThumb';
 import { Button } from '~/components/ui/button';
@@ -15,6 +15,7 @@ import { BatchStatusBadge } from '../batches/BatchStatusBadge';
 import { FilterSelect, type FilterOption } from '../gesture_hub/FilterSelect';
 import { useReviewDialog } from '../review/ReviewDialogContext';
 import {
+  BATCH_ROW_STATES,
   buildSidebarTree,
   hasPendingProposal,
   SIDEBAR_GROUP_META,
@@ -22,6 +23,7 @@ import {
   SIDEBAR_STATUS_META,
   SIDEBAR_STATUSES,
   statusCounts,
+  type BatchRowState,
   type SidebarCategory,
   type SidebarEntry,
   type SidebarFilters,
@@ -150,6 +152,103 @@ function GestureRowState({
   );
 }
 
+const BATCH_STATE_META = {
+  to_review: {
+    label: 'To review',
+    hint: 'A proposal waits for your review',
+    pill: 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300',
+    bar: 'bg-amber-500'
+  },
+  working: {
+    label: 'Working',
+    hint: 'An agent is working on it now',
+    pill: 'border-primary/40 bg-primary/10 text-primary',
+    bar: 'bg-primary'
+  },
+  failed: {
+    label: 'Failed',
+    hint: 'The run failed or ended without a proposal',
+    pill: 'border-destructive/40 bg-destructive/10 text-destructive',
+    bar: 'bg-destructive'
+  },
+  rejected: {
+    label: 'Rejected',
+    hint: 'Rejected, or replaced by a later save',
+    pill: 'border-border bg-muted/60 text-muted-foreground',
+    bar: 'bg-muted-foreground/40'
+  },
+  applied: {
+    label: 'Applied',
+    hint: 'Saved from this batch',
+    pill: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+    bar: 'bg-emerald-500'
+  }
+} as const satisfies Record<
+  BatchRowState,
+  { label: string; hint: string; pill: string; bar: string }
+>;
+
+/** A row's state in its batch, as a pill. */
+function BatchRowPill({ state }: { state: BatchRowState }) {
+  const meta = BATCH_STATE_META[state];
+  return (
+    <span
+      title={meta.hint}
+      className={cn(
+        'inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-px text-[11px] leading-4 font-medium',
+        meta.pill
+      )}
+    >
+      {state === 'working' ? <Spinner className="size-2.5" /> : null}
+      {meta.label}
+    </span>
+  );
+}
+
+const progressTotal = (progress: Record<BatchRowState, number>) =>
+  BATCH_ROW_STATES.reduce((sum, state) => sum + progress[state], 0);
+
+/** How far a batch is: a stacked bar of its items' states, and what still needs you. */
+function BatchProgressBar({ progress }: { progress: Record<BatchRowState, number> }) {
+  const total = progressTotal(progress);
+  if (total === 0) return null;
+  const open = BATCH_ROW_STATES.filter((state) => state !== 'applied' && progress[state] > 0);
+  return (
+    <div className="flex flex-col gap-0.5 px-1.5 pb-1">
+      <div className="flex h-1 w-full overflow-hidden rounded-full bg-muted">
+        {BATCH_ROW_STATES.map((state) =>
+          progress[state] > 0 ? (
+            <span
+              key={state}
+              title={`${progress[state]} ${BATCH_STATE_META[state].label.toLowerCase()}`}
+              className={BATCH_STATE_META[state].bar}
+              style={{ width: `${(progress[state] / total) * 100}%` }}
+            />
+          ) : null
+        )}
+      </div>
+      <p className="truncate text-[10.5px] text-muted-foreground tabular-nums">
+        {progress.applied}/{total} applied
+        {open.map(
+          (state) => ` · ${progress[state]} ${BATCH_STATE_META[state].label.toLowerCase()}`
+        )}
+      </p>
+    </div>
+  );
+}
+
+/** What a batch row says between the glyph and its pill: its script, saved → proposed strokes. */
+function batchRowDetail(entry: SidebarEntry, showScript: boolean) {
+  const parts: string[] = [];
+  if (showScript) parts.push(scriptName(entry.gesture.script_id));
+  if (entry.state === 'to_review' && entry.proposedStrokes != null) {
+    parts.push(`${entry.gesture.strokes}→${entry.proposedStrokes} str`);
+  } else if (entry.state === 'applied') {
+    parts.push(`${entry.gesture.strokes} str`);
+  }
+  return parts.join(' · ');
+}
+
 /** One gesture: glyph (hover preview), state, chats folded under it; clicking opens the Review Dialog. */
 function GestureRow({
   entry,
@@ -205,11 +304,22 @@ function GestureRow({
             onClick={onOpenReview}
             className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 py-1.5 text-left text-sm text-foreground"
           >
-            <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-              {showScript ? `${scriptName(gesture.script_id)} · ` : ''}
-              {chats.length} {chats.length === 1 ? 'chat' : 'chats'}
-            </span>
-            <GestureRowState gesture={gesture} batchStatus={batchStatus} />
+            {entry.state ? (
+              <>
+                <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground tabular-nums">
+                  {batchRowDetail(entry, showScript)}
+                </span>
+                {entry.state === 'applied' ? null : <BatchRowPill state={entry.state} />}
+              </>
+            ) : (
+              <>
+                <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+                  {showScript ? `${scriptName(gesture.script_id)} · ` : ''}
+                  {chats.length} {chats.length === 1 ? 'chat' : 'chats'}
+                </span>
+                <GestureRowState gesture={gesture} batchStatus={batchStatus} />
+              </>
+            )}
           </button>
         </div>
         <CollapsibleContent>
@@ -233,11 +343,14 @@ function GroupSection({
   toggle,
   activeGestureId,
   activeChatId,
+  activeBatchId,
   onNavigate,
   rowProps
 }: {
   group: SidebarGroup;
   depth: number;
+  /** The batch whose page is open: its group stays open */
+  activeBatchId?: number;
   collapsed: ReadonlySet<string>;
   toggle: (key: string, open: boolean) => void;
   activeGestureId: number | null;
@@ -250,12 +363,19 @@ function GroupSection({
     openGroupReview: (entries: SidebarEntry[], index: number, batchId?: number) => void;
   };
 }) {
-  const containsActive = group.entries.some(
-    (e) =>
-      e.gesture.id === activeGestureId ||
-      rowProps.chatsOf(e.gesture.id).some((chat) => chat.id === activeChatId)
-  );
-  const activeKey = `${activeGestureId}|${activeChatId}`;
+  const settled = group.settled ?? [];
+  const containsActive =
+    (activeBatchId !== undefined && group.batchId === activeBatchId) ||
+    [...group.entries, ...settled].some(
+      (e) =>
+        e.gesture.id === activeGestureId ||
+        rowProps.chatsOf(e.gesture.id).some((chat) => chat.id === activeChatId)
+    );
+  const settledActive = settled.some((e) => e.gesture.id === activeGestureId);
+  const [showSettled, setShowSettled] = useState(false);
+  const settledOpen = showSettled || settledActive;
+  const showScript = group.batchId !== undefined ? !!group.multiScript : rowProps.showScript;
+  const activeKey = `${activeGestureId}|${activeChatId}|${activeBatchId}`;
   const [seenActive, setSeenActive] = useState(activeKey);
   const [forced, setForced] = useState(containsActive);
   if (seenActive !== activeKey) {
@@ -290,7 +410,9 @@ function GroupSection({
               </span>
             ) : null}
             <span className="font-normal text-muted-foreground tabular-nums">
-              {new Set(group.entries.map((e) => e.gesture.id)).size}
+              {group.progress
+                ? progressTotal(group.progress)
+                : new Set(group.entries.map((e) => e.gesture.id)).size}
             </span>
           </CollapsibleTrigger>
           {group.batchId !== undefined ? (
@@ -313,6 +435,7 @@ function GroupSection({
             </Button>
           ) : null}
         </div>
+        {group.progress ? <BatchProgressBar progress={group.progress} /> : null}
         <CollapsibleContent>
           {group.children ? (
             group.children.map((child) => (
@@ -324,6 +447,7 @@ function GroupSection({
                 toggle={toggle}
                 activeGestureId={activeGestureId}
                 activeChatId={activeChatId}
+                activeBatchId={activeBatchId}
                 onNavigate={onNavigate}
                 rowProps={rowProps}
               />
@@ -337,11 +461,41 @@ function GroupSection({
                   chats={rowProps.chatsOf(entry.gesture.id)}
                   activeChatId={activeChatId}
                   activeGestureId={activeGestureId}
-                  showScript={rowProps.showScript}
+                  showScript={showScript}
                   renderChat={rowProps.renderChat}
                   onOpenReview={() => rowProps.openGroupReview(group.entries, index, group.batchId)}
                 />
               ))}
+              {settled.length > 0 ? (
+                <li>
+                  <button
+                    type="button"
+                    aria-expanded={settledOpen}
+                    onClick={() => setShowSettled((open) => !open)}
+                    className="flex w-full cursor-pointer items-center gap-1.5 rounded-lg px-1.5 py-1 text-left text-xs text-muted-foreground hover:bg-muted/60"
+                  >
+                    <ChevronRightIcon
+                      className={cn('size-3.5 transition-transform', settledOpen && 'rotate-90')}
+                    />
+                    <CheckIcon className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+                    {settled.length} applied
+                  </button>
+                </li>
+              ) : null}
+              {settledOpen
+                ? settled.map((entry, index) => (
+                    <GestureRow
+                      key={`${group.key}-done-${entry.gesture.id}`}
+                      entry={entry}
+                      chats={rowProps.chatsOf(entry.gesture.id)}
+                      activeChatId={activeChatId}
+                      activeGestureId={activeGestureId}
+                      showScript={showScript}
+                      renderChat={rowProps.renderChat}
+                      onOpenReview={() => rowProps.openGroupReview(settled, index, group.batchId)}
+                    />
+                  ))
+                : null}
             </ul>
           )}
         </CollapsibleContent>
@@ -362,10 +516,13 @@ export function GestureTree({
   needle,
   activeChatId,
   activeGestureId,
+  activeBatchId,
   renderChat,
   onNavigate
 }: {
   gestures: SidebarGesture[];
+  /** The batch whose page is open */
+  activeBatchId?: number;
   categories: SidebarCategory[];
   chats: TreeChat[];
   needle: string;
@@ -398,6 +555,24 @@ export function GestureTree({
   }, [chats]);
 
   const tree = buildSidebarTree(gestures, categories, { ...filters, needle }, scriptName);
+
+  // Opening a batch's page folds the other batches away (its own stays open: see GroupSection).
+  const latest = useRef({ collapsed, storeCollapsed, tree, mode: filters.mode });
+  // effects run in order: this keeps the values fresh for the one below
+  useEffect(() => {
+    latest.current = { collapsed, storeCollapsed, tree, mode: filters.mode };
+  });
+  useEffect(() => {
+    const { collapsed: now, storeCollapsed: store, tree: groups, mode } = latest.current;
+    if (activeBatchId === undefined || mode !== 'batch') return;
+    const next = new Set(now);
+    for (const g of groups) {
+      if (g.batchId === undefined) continue;
+      if (g.batchId === activeBatchId) next.delete(g.key);
+      else next.add(g.key);
+    }
+    store(JSON.stringify([...next]));
+  }, [activeBatchId]);
   const counts = statusCounts(gestures, filters.script);
   const scriptOptions: FilterOption[] = [
     { value: 'all', label: 'All scripts', count: gestures.length },
@@ -497,6 +672,7 @@ export function GestureTree({
               toggle={toggle}
               activeGestureId={activeGestureId}
               activeChatId={activeChatId}
+              activeBatchId={activeBatchId}
               onNavigate={onNavigate}
               rowProps={{
                 chatsOf: (id) => chatsByGesture.get(id) ?? [],

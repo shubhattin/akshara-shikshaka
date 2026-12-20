@@ -20,6 +20,8 @@ export type SidebarGesture = {
     batch_id: number;
     status: BatchItemStatus;
     chat_id: string | null;
+    /** Strokes of the item's proposal while it waits for review (null otherwise) */
+    proposed_strokes?: number | null;
     batch_title: string;
     batch_created_at: Date | string;
   }[];
@@ -71,12 +73,46 @@ export function matchesStatus(g: SidebarGesture, status: SidebarStatus): boolean
   return g.strokes > 0;
 }
 
+/**
+ * What a gesture's item in a batch needs from the admin, most urgent first: a proposal to
+ * review, an agent at work, a run that failed, a proposal turned down; or nothing (applied).
+ */
+export const BATCH_ROW_STATES = ['to_review', 'working', 'failed', 'rejected', 'applied'] as const;
+export type BatchRowState = (typeof BATCH_ROW_STATES)[number];
+
 /** One row: a gesture, and (grouped by batch) its item's state in that batch. */
-export type SidebarEntry = { gesture: SidebarGesture; batchStatus: BatchItemStatus | null };
+export type SidebarEntry = {
+  gesture: SidebarGesture;
+  batchStatus: BatchItemStatus | null;
+  /** Grouped by batch: what the item needs (see `batchRowState`) */
+  state?: BatchRowState;
+  /** Grouped by batch, a proposal waiting: its stroke count (saved → proposed) */
+  proposedStrokes?: number | null;
+};
+
+/**
+ * The state of a gesture's item in one batch. A chat proposal newer than the last save counts
+ * for the gesture's newest batch only (it was steered from that run, or after it).
+ */
+export function batchRowState(
+  gesture: Pick<SidebarGesture, 'streaming' | 'has_pending_chat_proposal'>,
+  status: BatchItemStatus,
+  newestBatch: boolean
+): BatchRowState {
+  if (status === 'queued' || status === 'running' || (newestBatch && gesture.streaming)) {
+    return 'working';
+  }
+  if (status === 'proposed' || (newestBatch && gesture.has_pending_chat_proposal)) {
+    return 'to_review';
+  }
+  if (status === 'failed' || status === 'no_proposal' || status === 'cancelled') return 'failed';
+  if (status === 'rejected' || status === 'superseded') return 'rejected';
+  return 'applied';
+}
 
 /** Is this row's proposal waiting? Under a batch, only that batch's own item counts. */
 const entryToReview = (e: SidebarEntry) =>
-  e.batchStatus !== null ? e.batchStatus === 'proposed' : hasPendingProposal(e.gesture);
+  e.state !== undefined ? e.state === 'to_review' : hasPendingProposal(e.gesture);
 
 /** Does the row show under any of these status chips (none selected: all)? */
 function entryMatches(e: SidebarEntry, statuses: readonly SidebarStatus[]) {
@@ -96,6 +132,12 @@ export type SidebarGroup = {
   toReview: number;
   /** Nested groups (script → category when every script is shown) */
   children?: SidebarGroup[];
+  /** A batch: how many of its items are in each state (all of them, whatever the filters) */
+  progress?: Record<BatchRowState, number>;
+  /** A batch: the applied rows, folded away under the ones that need attention (`entries`) */
+  settled?: SidebarEntry[];
+  /** A batch spanning several scripts (rows then name their script) */
+  multiScript?: boolean;
 };
 
 export type SidebarFilters = {
@@ -173,6 +215,13 @@ function categoryRank(categories: readonly SidebarCategory[]) {
     g.category_id === null ? categories.length : (rank.get(g.category_id) ?? categories.length);
 }
 
+const stateRank = (e: SidebarEntry) => BATCH_ROW_STATES.indexOf(e.state ?? 'applied');
+
+/**
+ * A batch inbox: one group per batch (newest first) with its progress; inside, the rows that
+ * need attention (to review, working, failed, rejected — in that order), the applied ones folded
+ * into `settled`. Status chips filter the rows; the progress always counts the whole batch.
+ */
 function batchGroups(
   gestures: SidebarGesture[],
   categories: readonly SidebarCategory[],
@@ -180,30 +229,64 @@ function batchGroups(
 ): SidebarGroup[] {
   const rank = categoryRank(categories);
   const order = (a: SidebarEntry, b: SidebarEntry) =>
+    stateRank(a) - stateRank(b) ||
     a.gesture.script_id - b.gesture.script_id ||
     rank(a.gesture) - rank(b.gesture) ||
     byLessonOrder(a.gesture, b.gesture);
-  const batches = new Map<number, { title: string; entries: SidebarEntry[] }>();
+  type Batch = {
+    title: string;
+    entries: SidebarEntry[];
+    progress: Record<BatchRowState, number>;
+    scripts: Set<number>;
+  };
+  const batches = new Map<number, Batch>();
   const loose: SidebarEntry[] = [];
   for (const gesture of gestures) {
-    if (gesture.batches.length === 0) loose.push(entry(gesture));
-    for (const item of gesture.batches) {
-      if (!entryMatches(entry(gesture, item.status), statuses)) continue;
-      let batch = batches.get(item.batch_id);
-      if (!batch) batches.set(item.batch_id, (batch = { title: item.batch_title, entries: [] }));
-      batch.entries.push(entry(gesture, item.status));
+    if (gesture.batches.length === 0 && entryMatches(entry(gesture), statuses)) {
+      loose.push(entry(gesture));
     }
+    gesture.batches.forEach((item, index) => {
+      let batch = batches.get(item.batch_id);
+      if (!batch) {
+        batch = {
+          title: item.batch_title,
+          entries: [],
+          progress: { to_review: 0, working: 0, failed: 0, rejected: 0, applied: 0 },
+          scripts: new Set()
+        };
+        batches.set(item.batch_id, batch);
+      }
+      // batches come newest first
+      const state = batchRowState(gesture, item.status, index === 0);
+      batch.progress[state] += 1;
+      batch.scripts.add(gesture.script_id);
+      const row: SidebarEntry = {
+        gesture,
+        batchStatus: item.status,
+        state,
+        proposedStrokes: state === 'to_review' ? (item.proposed_strokes ?? null) : null
+      };
+      if (entryMatches(row, statuses)) batch.entries.push(row);
+    });
   }
   const groups = [...batches]
     .sort(([a], [b]) => b - a)
-    .map(([id, batch]) =>
-      group(
+    .map(([id, batch]) => {
+      const rows = batch.entries.sort(order);
+      return group(
         `batch:${id}`,
         batch.title ? `#${id} ${batch.title}` : `Batch #${id}`,
-        batch.entries.sort(order),
-        { batchId: id }
-      )
-    );
+        rows.filter((row) => row.state !== 'applied'),
+        {
+          batchId: id,
+          progress: batch.progress,
+          settled: rows.filter((row) => row.state === 'applied'),
+          multiScript: batch.scripts.size > 1
+        }
+      );
+    })
+    // a batch shows while any of its rows passes the filters
+    .filter((g) => g.entries.length + (g.settled?.length ?? 0) > 0);
   if (loose.length > 0) groups.push(group('batch:none', 'Not in a batch', loose.sort(order)));
   return groups;
 }
@@ -218,11 +301,15 @@ export function buildSidebarTree(
   filters: SidebarFilters,
   scriptName: (id: number) => string
 ): SidebarGroup[] {
-  const gestures = all.filter(
+  const inView = all.filter(
     (g) =>
       (filters.script === 'all' || g.script_id === filters.script) &&
-      (filters.statuses.length === 0 || filters.statuses.some((s) => matchesStatus(g, s))) &&
       matchesSidebarSearch(g, filters.needle ?? '', scriptName(g.script_id))
+  );
+  // by batch, the chips filter rows (a gesture's state differs per batch) and progress counts all
+  if (filters.mode === 'batch') return batchGroups(inView, categories, filters.statuses);
+  const gestures = inView.filter(
+    (g) => filters.statuses.length === 0 || filters.statuses.some((s) => matchesStatus(g, s))
   );
   if (filters.mode === 'recent') {
     const entries = [...gestures]
@@ -230,7 +317,6 @@ export function buildSidebarTree(
       .map((g) => entry(g));
     return entries.length > 0 ? [group('recent', 'Recent', entries)] : [];
   }
-  if (filters.mode === 'batch') return batchGroups(gestures, categories, filters.statuses);
   if (filters.script !== 'all') return categoryGroups(gestures, categories, '');
   const scripts = [...new Set(gestures.map((g) => g.script_id))].sort((a, b) => a - b);
   return scripts.map((scriptId) => {

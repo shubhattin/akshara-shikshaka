@@ -129,6 +129,9 @@ export const listSidebarGestures = Effect.fn('agents.sidebar_gestures')(function
             batch_id: agent_batch_items.batch_id,
             status: agent_batch_items.status,
             chat_id: agent_batch_items.chat_id,
+            /** Strokes of a proposal waiting for review (the sidebar shows saved → proposed) */
+            proposed_strokes: sql<number | null>`case when ${agent_batch_items.status} = 'proposed'
+              then jsonb_array_length(${agent_batch_items.proposal} -> 'gestures') end`,
             batch_title: agent_batches.title,
             batch_created_at: agent_batches.created_at
           })

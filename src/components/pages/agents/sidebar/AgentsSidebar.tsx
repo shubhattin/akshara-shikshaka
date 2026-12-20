@@ -287,6 +287,7 @@ function ChatHistory({ onNavigate }: { onNavigate?: () => void }) {
               needle={needle}
               activeChatId={params.chatId}
               activeGestureId={activeGestureId}
+              activeBatchId={params.batchId ? Number(params.batchId) : undefined}
               onNavigate={onNavigate}
               renderChat={(chat) => {
                 const listed = all.find((c) => c.id === chat.id);

@@ -84,9 +84,59 @@ describe('buildSidebarTree', () => {
     );
     expect(tree.map((t) => t.key)).toEqual(['batch:2', 'batch:1', 'batch:none']);
     expect(tree[0]!.toReview).toBe(1);
-    expect(tree[1]!.entries.map((e) => e.batchStatus)).toEqual(['applied', 'failed']);
+    // what needs attention stays listed; applied rows fold away
+    expect(tree[1]!.entries.map((e) => e.batchStatus)).toEqual(['failed']);
+    expect(tree[1]!.settled!.map((e) => e.batchStatus)).toEqual(['applied']);
     // gesture 1 waits for review in batch 2 only
     expect(tree[1]!.toReview).toBe(0);
+  });
+
+  it('works as an inbox: attention first, progress over the whole batch, newest batch owns chat proposals', () => {
+    const gestures = [
+      g({ id: 1, batches: [batch(5, 'applied')] }),
+      g({ id: 2, batches: [batch(5, 'failed')] }),
+      g({ id: 3, batches: [batch(5, 'running')] }),
+      g({ id: 4, batches: [{ ...batch(5, 'proposed'), proposed_strokes: 6 }] }),
+      // applied here, then steered: the chat's newer proposal waits (this is the newest batch)
+      g({
+        id: 5,
+        has_pending_chat_proposal: true,
+        batches: [batch(5, 'applied'), batch(4, 'applied')]
+      })
+    ];
+    const [inbox, older] = buildSidebarTree(
+      gestures,
+      categories,
+      { mode: 'batch', script: 'all', statuses: [] },
+      name
+    );
+    expect(inbox!.entries.map((e) => [e.gesture.id, e.state])).toEqual([
+      [4, 'to_review'],
+      [5, 'to_review'],
+      [3, 'working'],
+      [2, 'failed']
+    ]);
+    expect(inbox!.entries[0]!.proposedStrokes).toBe(6);
+    expect(inbox!.settled!.map((e) => e.gesture.id)).toEqual([1]);
+    expect(inbox!.progress).toEqual({
+      to_review: 2,
+      working: 1,
+      failed: 1,
+      rejected: 0,
+      applied: 1
+    });
+    expect(inbox!.toReview).toBe(2);
+    expect(older!.settled!.map((e) => e.gesture.id)).toEqual([5]);
+
+    // chips filter the rows, never the progress
+    const [filtered] = buildSidebarTree(
+      gestures,
+      categories,
+      { mode: 'batch', script: 'all', statuses: ['running'] },
+      name
+    );
+    expect(ids(filtered!.entries)).toEqual([3]);
+    expect(filtered!.progress).toEqual(inbox!.progress);
   });
 
   it('lists a gesture under "To review" only in the batch whose proposal waits', () => {

@@ -113,6 +113,15 @@ export default function AddGestureDialog({ open, onOpenChange, init_script_id }:
       const textKey = await transliterate(trimmed, script, 'Normal');
       const glyph = newGlyphForScript(script_list_obj[script]);
       if (!glyph) throw new Error(`No gesture font for ${script}`);
+      // a wide akṣara starts smaller, so it stays on the canvas
+      const [{ fitGlyphFontSize }, { browserCanvasEnv }] = await Promise.all([
+        import('~/agents/gesture_creator/glyph_raster'),
+        import('~/agents/gesture_creator/browser_canvas')
+      ]);
+      const fontSize = await fitGlyphFontSize(
+        { text: trimmed, ...glyph, text_center_offset: [0, 0] },
+        browserCanvasEnv
+      );
       add_mut.mutate(
         {
           text: trimmed,
@@ -120,7 +129,7 @@ export default function AddGestureDialog({ open, onOpenChange, init_script_id }:
           gestures: [],
           scriptID: script_list_obj[script],
           fontFamily: glyph.font_family,
-          fontSize: glyph.font_size,
+          fontSize,
           textCenterOffset: [0, 0]
         },
         {

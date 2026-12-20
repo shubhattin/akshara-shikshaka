@@ -14,23 +14,33 @@ export type GlyphSource = {
 };
 
 /**
- * Draw the background glyph where the editor's Konva text puts it: box = text width × font size
+ * Where the editor's Konva text puts the background glyph: box = text width × font size
  * (Konva's single-line client rect), positioned by `glyphTextPosition` and rounded, drawn on the
  * alphabetic baseline at Konva's offset of (ascent − descent) / 2 + lineHeight / 2 with the
- * font-box metrics of "M".
+ * font-box metrics of "M". Sets the context's font and text alignment.
  */
-function drawGlyphText(ctx: CanvasRenderingContext2D, source: GlyphSource) {
+function placeGlyphText(ctx: CanvasRenderingContext2D, source: GlyphSource) {
   const fontSize = source.font_size * GLYPH_FONT_SCALE;
   ctx.font = `normal normal ${fontSize}px ${source.font_family}`;
-  const box = { width: ctx.measureText(source.text).width, height: fontSize };
+  ctx.textBaseline = 'alphabetic';
+  ctx.textAlign = 'left';
+  const metrics = ctx.measureText(source.text);
+  const box = { width: metrics.width, height: fontSize };
   const [x, y] = glyphTextPosition(box, source.text_center_offset);
   const m = ctx.measureText('M');
   const ascent = m.fontBoundingBoxAscent ?? m.actualBoundingBoxAscent;
   const descent = m.fontBoundingBoxDescent ?? m.actualBoundingBoxDescent;
-  ctx.textBaseline = 'alphabetic';
-  ctx.textAlign = 'left';
+  return {
+    x: Math.round(x),
+    y: Math.round(y) + (ascent - descent) / 2 + fontSize / 2,
+    metrics
+  };
+}
+
+function drawGlyphText(ctx: CanvasRenderingContext2D, source: GlyphSource) {
+  const { x, y } = placeGlyphText(ctx, source);
   ctx.fillStyle = 'black';
-  ctx.fillText(source.text, Math.round(x), Math.round(y) + (ascent - descent) / 2 + fontSize / 2);
+  ctx.fillText(source.text, x, y);
 }
 
 /** Render the gesture's background glyph, placed exactly like the editor, into an ink mask. */
@@ -78,4 +88,75 @@ export function inkClearance(mask: GlyphMask) {
     if (px < 0 || py < 0 || px >= width || py >= height) return 0;
     return dt[py * width + px]! / scale;
   };
+}
+
+/** Ink bounding box [x0, y0, x1, y1] in canvas units, or null for a glyph without ink. */
+export function inkBox(mask: GlyphMask): [number, number, number, number] | null {
+  const { data, width, height, scale } = mask;
+  let [x0, y0, x1, y1] = [width, height, -1, -1];
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (!data[y * width + x]) continue;
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      if (y > y1) y1 = y;
+    }
+  }
+  return x1 < 0 ? null : [x0 / scale, y0 / scale, (x1 + 1) / scale, (y1 + 1) / scale];
+}
+
+/** Canvas units a glyph keeps clear of every canvas edge. */
+export const GLYPH_EDGE_PAD = 8;
+const MIN_FONT_SIZE = 4;
+
+/**
+ * Ink box [x0, y0, x1, y1] of the glyph as placed on the canvas, from the font's outline bounds
+ * (no pixels read: reading a Skia canvas's pixels leaks native memory on the server, 2.8 MB a
+ * call in @napi-rs/canvas 1.0). Within a pixel of the rendered ink.
+ */
+export async function glyphInkBox(
+  source: GlyphSource,
+  env: CanvasEnv
+): Promise<[number, number, number, number]> {
+  await env.loadGlyphFont(source.font_family);
+  const ctx = context2d(env.createCanvas(1, 1));
+  const { x, y, metrics: m } = placeGlyphText(ctx, source);
+  return [
+    x - m.actualBoundingBoxLeft,
+    y - m.actualBoundingBoxAscent,
+    x + m.actualBoundingBoxRight,
+    y + m.actualBoundingBoxDescent
+  ];
+}
+
+/**
+ * The largest `font_size` up to the given one at which the glyph stays `pad` units inside the
+ * 400×400 canvas: wide akṣaras (Malayalam കൈ, Kannada ಘೋ) run off it at their script's size.
+ * The glyph is laid out around the canvas centre (moved by its offset), so its reach from there
+ * shrinks with the size: jump to about the size that fits, then step down until it does.
+ */
+export async function fitGlyphFontSize(
+  source: GlyphSource,
+  env: CanvasEnv,
+  pad = GLYPH_EDGE_PAD
+): Promise<number> {
+  const { width: W, height: H } = CANVAS_DIMS;
+  const cx = W / 2 + source.text_center_offset[0];
+  const cy = H / 2 + source.text_center_offset[1];
+  let size = source.font_size;
+  while (size > MIN_FONT_SIZE) {
+    const [x0, y0, x1, y1] = await glyphInkBox({ ...source, font_size: size }, env);
+    if (x1 <= x0 || Math.min(x0, y0, W - x1, H - y1) >= pad) return size;
+    // room over reach, per side (the canvas edge less the pad, from the layout centre)
+    const ratio = Math.min(
+      (cx - pad) / Math.max(cx - x0, 1e-6),
+      (W - pad - cx) / Math.max(x1 - cx, 1e-6),
+      (cy - pad) / Math.max(cy - y0, 1e-6),
+      (H - pad - cy) / Math.max(y1 - cy, 1e-6)
+    );
+    // rounded up: the next check steps down one more if the pixel rounding of the layout needs it
+    size = Math.max(MIN_FONT_SIZE, Math.min(size - 1, Math.ceil(size * ratio)));
+  }
+  return size;
 }

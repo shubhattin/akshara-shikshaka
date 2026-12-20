@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentUIMessage } from '~/agents/ui_message';
 import type { Gesture } from '~/tools/stroke_data/types';
-import { guidedScripts, renderReferencedGesture, withoutSavedStrokes } from './gesture_refs';
+import {
+  guidedBefore,
+  guidedScripts,
+  renderReferencedGesture,
+  withoutSavedStrokes,
+  withoutStyleGuides
+} from './gesture_refs';
 
 const stroke: Gesture = {
   index: 0,
@@ -102,5 +108,32 @@ describe('style guides', () => {
       '<stroke_style_guide script="Sinhala">\nNo style guide for this script yet'
     );
     expect(text).toContain('Vowel signs by default');
+  });
+});
+
+describe('style guides a focused chat’s instructions carry', () => {
+  const guided = renderReferencedGesture(KSHA, { savedStrokes: false, styleGuide: true });
+
+  it('never sends the instructions’ script guide with a mention', () => {
+    expect([...guidedBefore([], new Set([1]))]).toEqual([1]);
+    expect([...guidedBefore([mention(guided, 2)], new Set([1]))].sort()).toEqual([1, 2]);
+    expect([...guidedBefore([], new Set())]).toEqual([]);
+  });
+
+  it('drops the guide stored with an older first mention, for that script only', () => {
+    const [devanagari] = withoutStyleGuides([mention(guided, 1)], new Set([1]));
+    const context =
+      devanagari!.parts[0]!.type === 'data-gesture_ref' && devanagari!.parts[0]!.data.context;
+    expect(context).not.toContain('stroke_style_guide');
+    expect(context).toMatch(/<\/referenced_gesture>$/);
+    const [telugu] = withoutStyleGuides([mention(guided, 2)], new Set([1]));
+    expect(telugu!.parts[0]!.type === 'data-gesture_ref' && telugu!.parts[0]!.data.context).toBe(
+      guided
+    );
+  });
+
+  it('leaves the messages alone when the instructions carry no guide', () => {
+    const messages = [mention(guided, 1)];
+    expect(withoutStyleGuides(messages, new Set())).toBe(messages);
   });
 });

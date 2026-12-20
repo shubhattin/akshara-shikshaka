@@ -51,7 +51,10 @@ export const AGENT_MODELS = {
     hint: 'Default for gestures — matches Hydrogen quality at ~45% lower cost and 2× speed',
     providerModelId: 'google/gemini-helium',
     gestureEffort: 'medium',
-    imageView: 'canvas'
+    imageView: 'canvas',
+    // A/B (2026-12-20, 15 akṣaras incl. loops and knots): same stroke plans, loop directions and
+    // scores as the default detail, no extra retraces, ~half the image tokens (~10% per run).
+    mediaResolution: 'MEDIA_RESOLUTION_MEDIUM'
   },
   'gpt-6-luna': {
     label: 'GPT-6 Luna',

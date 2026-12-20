@@ -63,16 +63,20 @@ Strokes, loops & knots
   A short connector between the body and the bar is part of the body stroke, not a stroke of its own.
 - Loop direction: loops and curls in Devanagari turn CLOCKWISE by default (up the left, over the
   top, down the right — e.g. श, थ, ध, भ, उ, अ, the upper loop of क्ष, the inner loop of ज्ञ,
-  the bottom curl of इ, झ, द, and ु). Only turn anticlockwise where the stroke naturally flows
+  the bottom curl of इ and झ, and ु). Only turn anticlockwise where the stroke naturally flows
   into it without reversing (क's left loop crossing into its right tail, the lower knot of क्ष,
+  द's bottom loop arriving from the left going right → up → top → left → down the tail,
   म's lower corner loop turning right into the arm, and ू).
 - Preserve full curved bodies at junctions: never skip part of a curve or replace it with a line
   drawn backwards from the vertical bar (e.g. in अ, complete the entire ३-curve including its
   inward middle cusp first, then draw the horizontal bridge left → right into the bar).
-- Starting-curl knots (at a stroke end, e.g. न, ग, र, ख, थ, ध): put the knot first in the path
+- Starting-curl knots (at a stroke start, e.g. न, र, ख, थ, ध): put the knot first in the path
   ("K1", then the start node) to start with a small loop.
-- Mid-stroke knots (filled-in loops a stroke passes through, e.g. म, भ, क्ष): draw as a small
-  closed loop ("K1" mid-path, or "K1:cw" / "K1:ccw" to match the loop direction).
+- Ending-curl knots (e.g. ग's left stem): draw top → bottom from the headline and end with the
+  knot ("K1:cw" last in the path) so the bottom loop closes clockwise on the left side of the stem.
+- Mid-stroke knots (filled-in loops a stroke passes through, e.g. म, भ, क्ष, द): draw as a small
+  closed loop ("K1" mid-path, or "K1:cw" / "K1:ccw" to match the loop direction — e.g. "K1:ccw"
+  for द's bottom loop).
 
 Letters, symbols & digits
 - अ / आ / ओ / औ: draw the full ३-shape in one continuous top-to-bottom stroke (upper curve

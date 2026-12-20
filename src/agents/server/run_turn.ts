@@ -8,7 +8,8 @@ import { Effect } from 'effect';
 import { dataPartToModel, AGENT_DATA_SCHEMAS } from '~/agents/gesture_refs';
 import { findTraceInMessages } from '~/agents/gesture_creator/harness';
 import { AGENT_MODELS, type AgentModelId } from '~/agents/models';
-import { createAgent } from '~/agents/server/create_agent';
+import { createAgent, type AgentTools } from '~/agents/server/create_agent';
+import type { InspectGlyphOutput } from '~/agents/gesture_creator/schemas';
 import {
   findAgentChat,
   isChatStopRequested,
@@ -20,13 +21,23 @@ import {
 } from '~/agents/server/chat_store';
 import {
   closeDanglingToolCalls,
+  liftServerInspections,
+  needsInspection,
   newMessageRefs,
   pruneHarnessImages,
+  SERVER_INSPECT_PREFIX,
+  serverInspectPart,
   withHistoryCacheBreakpoint,
+  withLeadingToolPart,
   withResolvedRefs
 } from '~/agents/server/chat_messages';
 import { resolveDraftEdit, withoutDraftParts } from '~/agents/server/draft_edits';
-import { resolveGestureRefs, withoutSavedStrokes } from '~/agents/server/gesture_refs';
+import {
+  resolveGestureRefs,
+  withoutSavedStrokes,
+  withoutStyleGuides
+} from '~/agents/server/gesture_refs';
+import { systemStyleGuideScripts } from '~/agents/prompts/instructions';
 import { createServerGestureHarness } from '~/agents/tools/gesture_creator_tools';
 import { focusedRefs } from '~/agents/focus';
 import { loadFocusContext } from '~/agents/server/focus';
@@ -91,6 +102,21 @@ function watchForStop(chatId: string, controller: AbortController, pollMs = STOP
   const clear = () => clearInterval(timer);
   controller.signal.addEventListener('abort', clear, { once: true });
   return clear;
+}
+
+/** Run the chat's inspect_glyph tool on the server (null when the chat has none). */
+async function inspectOnServer(
+  tools: AgentTools,
+  gestureId: number
+): Promise<InspectGlyphOutput | null> {
+  const execute = tools.inspect_glyph?.execute;
+  if (!execute) return null;
+  const output = await execute(
+    { gesture_id: gestureId },
+    { toolCallId: SERVER_INSPECT_PREFIX, messages: [] }
+  );
+  // our tool returns its output once, never as a stream of partial outputs
+  return Symbol.asyncIterator in output ? null : output;
 }
 
 /** How the turn ended, once its messages are saved. */
@@ -169,10 +195,12 @@ export const startAgentTurn = Effect.fn('agents.start_turn')(function* (input: {
   // else is deleted, so a turn another admin saved meanwhile in this shared chat stays.
   const kept = new Set(validated.map((message) => message.id));
   const replacedIds = previous.filter((message) => !kept.has(message.id)).map((m) => m.id);
+  // A focused chat's instructions carry its script's style guide: mentions don't repeat it.
+  const guidedByInstructions = systemStyleGuideScripts(chat.agent_kind, focus);
   // Fill a new message's @ mentions from the database, never from the client.
   const withRefs = withResolvedRefs(
     validated.at(-1)!,
-    yield* resolveGestureRefs(refs, chat.agent_kind, earlier)
+    yield* resolveGestureRefs(refs, chat.agent_kind, earlier, guidedByInstructions)
   );
   // An admin's draft edit is traced here; the client's copy of the result is never used.
   const edited =
@@ -195,12 +223,33 @@ export const startAgentTurn = Effect.fn('agents.start_turn')(function* (input: {
   // Saved strokes the admin chose to show (focused chats only), drawn here.
   const incoming = yield* resolveSavedView(edited, focus, AGENT_MODELS[model].imageView);
   const messages = [...earlier, incoming];
-  // What the model reads: older images dropped; the Gesture Creator never sees saved strokes.
+  // What the model reads: older images dropped; the Gesture Creator never sees saved strokes,
+  // style guides its instructions carry, or the server's inspections as calls of its own.
   const modelView = (all: AgentUIMessage[]) => {
     const pruned = pruneHarnessImages(all);
-    return chat.agent_kind === 'gesture_creator' ? withoutSavedStrokes(pruned) : pruned;
+    if (chat.agent_kind !== 'gesture_creator') return pruned;
+    return liftServerInspections(
+      withoutStyleGuides(withoutSavedStrokes(pruned), guidedByInstructions)
+    );
   };
   known = messages;
+
+  // A focused chat's glyph is known up front: inspect it here (unless the chat already has this
+  // glyph inspected) so the model's first step can trace. A failure leaves it to the model.
+  const inspection =
+    focus && chat.agent_kind === 'gesture_creator'
+      ? yield* Effect.tryPromise(() => inspectOnServer(tools, focus.gesture.id)).pipe(
+          Effect.orElseSucceed(() => null)
+        )
+      : null;
+  const preInspection =
+    inspection && needsInspection(earlier, inspection)
+      ? serverInspectPart(generateMessageId(), inspection)
+      : null;
+  // The reply starts with the inspection: the stream continues this message.
+  const replyStart: AgentUIMessage[] = preInspection
+    ? [...messages, { id: generateMessageId(), role: 'assistant', parts: [preInspection] }]
+    : messages;
 
   // Title the chat in parallel with the first reply.
   const titlePromise =
@@ -221,7 +270,7 @@ export const startAgentTurn = Effect.fn('agents.start_turn')(function* (input: {
   const result = yield* Effect.promise(async () =>
     agent.stream({
       prompt: withHistoryCacheBreakpoint(
-        await convertToModelMessages<AgentUIMessage>(modelView(messages), {
+        await convertToModelMessages<AgentUIMessage>(modelView(replyStart), {
           tools,
           convertDataPart: dataPartToModel
         })
@@ -237,8 +286,8 @@ export const startAgentTurn = Effect.fn('agents.start_turn')(function* (input: {
 
   const outcome: TurnOutcome = { error: null, aborted: false };
   let progress: ReturnType<typeof trackReplyProgress<AgentUIMessage>> | undefined;
-  const stream = result.toUIMessageStream<AgentUIMessage>({
-    originalMessages: messages,
+  const replyStream = result.toUIMessageStream<AgentUIMessage>({
+    originalMessages: replyStart,
     generateMessageId,
     // Actual cost and tokens of every step.
     messageMetadata: ({ part }) => meter(part),
@@ -263,6 +312,10 @@ export const startAgentTurn = Effect.fn('agents.start_turn')(function* (input: {
       return message;
     }
   });
+
+  // The saved reply already starts with the inspection (it continues `replyStart`); the client
+  // and the progress saves build the reply from chunks, so they get it as chunks too.
+  const stream = preInspection ? withLeadingToolPart(replyStream, preInspection) : replyStream;
 
   // One copy to the client (if any), one read here to the end: the reply keeps generating (and
   // is saved after every step) even if the admin closes or reloads the tab.

@@ -21,10 +21,10 @@ Vowel signs
 - ാ ി ീ on the right come after the consonant.
   ാ: from the top down round the hook.
 - ു ൂ ൃ: after the consonant.
-  ു / ൂ: the small curl below the letter, turning anticlockwise.
-  In many letters they fuse with the consonant into one shape (കു രു ക്കു …):
-  write that as one letter, the consonant's part first, running on into the curl
-  where the ink is unbroken.
+  The glyph (Noto Sans, reformed script) shows them as separate signs to the right
+  of the consonant (കു രു മു ശു): write the consonant, lift, then the sign.
+  If a glyph does fuse one with the consonant into one shape, write that as one letter,
+  the consonant's part first, running on into the sign where the ink is unbroken.
 - Chandrakkala (്: small hook at top-right, drawn top-left → bottom-right),
   anusvāra (ം) and visarga (ഃ: top dot then bottom dot) come last.
 

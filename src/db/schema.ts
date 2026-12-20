@@ -23,8 +23,8 @@ import type { Gesture } from '~/tools/stroke_data/types';
 import type { AgentModelId } from '~/agents/models';
 import type { AgentKind } from '~/agents/agent_kinds';
 import type { AgentMessageMetadata, AgentUIMessage } from '~/agents/ui_message';
-import type { ReviewStatus, RevisionSource } from '~/agents/gesture_review';
-import type { BatchAutoApply, BatchItemStatus, BatchReference } from '~/agents/batch';
+import type { RevisionSource } from '~/agents/gesture_review';
+import type { BatchItemStatus, BatchReference } from '~/agents/batch';
 import type { ProposedGesture } from '~/agents/gesture_creator/schemas';
 
 export const text_gestures = pgTable(
@@ -48,8 +48,6 @@ export const text_gestures = pgTable(
     // no order of its own: a gesture takes the order of its key's lesson in each language
     /** Bumped on every save; writers pass the revision they saw, so no save silently overwrites another. */
     revision: integer().notNull().default(1),
-    review_status: text().notNull().default('unreviewed').$type<ReviewStatus>(),
-    review_note: text().notNull().default(''),
     /** Admin-kept notes the Gesture Creator reads in chats focused on this gesture. */
     agent_notes: text().notNull().default('')
   },
@@ -358,7 +356,6 @@ export const agent_batches = pgTable('agent_batches', {
   /** The first message of every run's chat. */
   prompt: text().notNull(),
   reference: text().notNull().default('none').$type<BatchReference>(),
-  auto_apply: text().notNull().default('never').$type<BatchAutoApply>(),
   parallelism: smallint().notNull(),
   /** No run starts once the batch has cost this much (USD). */
   budget_usd: real(),

@@ -6,13 +6,13 @@ import {
   ArrowLeftIcon,
   BookOpenIcon,
   LayersIcon,
-  ListChecksIcon,
   MoreHorizontalIcon,
   PanelLeftIcon,
   PencilIcon,
   PlusIcon,
   RefreshCwIcon,
   SearchIcon,
+  SparklesIcon,
   SplineIcon,
   Trash2Icon
 } from 'lucide-react';
@@ -33,6 +33,7 @@ import type { AgentKind } from '~/agents/agent_kinds';
 import { useStoredValue } from '~/hooks/use_stored_value';
 import { cn } from '~/lib/utils';
 import { get_script_from_id } from '~/state/lang_list';
+import { useReviewDialog } from '../review/ReviewDialogContext';
 import { DeleteChatDialog, RenameChatDialog } from './ChatActionsDialogs';
 import { groupChatsByDate } from './chat_groups';
 import { freeChats, type SidebarChat } from './gesture_groups';
@@ -131,17 +132,16 @@ function ChatHistory({ onNavigate }: { onNavigate?: () => void }) {
   const trpc = useTRPC();
   const params = useParams({ strict: false });
   const queryClient = useQueryClient();
+  const { openNewBatch, activeGestureId } = useReviewDialog();
+
   const chats_q = useQuery(
     trpc.agents.list_chats.queryOptions(undefined, {
-      // While any chat streams in the background, keep the list fresh.
       refetchInterval: (query) => (query.state.data?.some((chat) => chat.streaming) ? 3000 : false)
     })
   );
   const anyStreaming = chats_q.data?.some((chat) => chat.streaming) ?? false;
   const gestures_q = useQuery(
     trpc.agents.sidebar_gestures.queryOptions(undefined, {
-      // also while batch runs wait or run: between runs no chat streams, and a run's item
-      // settles after its chat stops streaming
       refetchInterval: (query) =>
         anyStreaming || query.state.data?.gestures.some(hasActiveBatchRun) ? 5000 : false
     })
@@ -158,10 +158,8 @@ function ChatHistory({ onNavigate }: { onNavigate?: () => void }) {
 
   const all: ListedChat[] = chats_q.data ?? [];
   const activeChat = all.find((chat) => chat.id === params.chatId);
-  const activeGestureId = params.gestureId ? Number(params.gestureId) : null;
   const [storedTab, storeTab] = useStoredValue(TAB_KEY);
   const pickedTab = parseTab(storedTab);
-  // An open focused chat or gesture hub shows the Gestures tab until another one is picked.
   const tab: SidebarTab =
     pickedTab ??
     (activeChat?.focus_gesture_id != null || activeGestureId !== null ? 'gestures' : 'chats');
@@ -169,7 +167,6 @@ function ChatHistory({ onNavigate }: { onNavigate?: () => void }) {
 
   const needle = search.trim().toLowerCase();
   const chats = all.filter((chat) => matchesSearch(chat, needle));
-  // While searching, the Chats tab finds focused chats too.
   const free = needle ? chats : freeChats(chats);
   const rowProps = { onNavigate, onRename: setRenaming, onDelete: setDeleting };
 
@@ -215,26 +212,28 @@ function ChatHistory({ onNavigate }: { onNavigate?: () => void }) {
             render={<Link to="/admin/agents" onClick={onNavigate} />}
             nativeButton={false}
             variant="outline"
+            size="sm"
             className="flex-1 justify-start"
           >
             <PlusIcon />
-            New chat
+            Chat
           </Button>
           <Button
-            render={<Link to="/admin/agents/queue" onClick={onNavigate} />}
-            nativeButton={false}
-            variant="outline"
-            size="icon"
-            aria-label="Review queue"
-            title="Review queue"
+            size="sm"
+            onClick={() => {
+              onNavigate?.();
+              openNewBatch();
+            }}
+            title="Start a new batch run"
           >
-            <ListChecksIcon />
+            <SparklesIcon />
+            Batch
           </Button>
           <Button
             render={<Link to="/admin/agents/batches" onClick={onNavigate} />}
             nativeButton={false}
             variant="outline"
-            size="icon"
+            size="icon-sm"
             aria-label="Batches"
             title="Batches"
           >
@@ -242,7 +241,7 @@ function ChatHistory({ onNavigate }: { onNavigate?: () => void }) {
           </Button>
           <Button
             variant="outline"
-            size="icon"
+            size="icon-sm"
             aria-label="Refresh"
             title="Refresh chats, gestures and batches"
             onClick={refresh}

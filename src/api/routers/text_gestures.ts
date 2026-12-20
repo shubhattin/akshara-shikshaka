@@ -79,9 +79,7 @@ export const addTextGestureData = Effect.fn('addTextGestureData')(function* (inp
         script_id: input.scriptID,
         font_family: fontFamily,
         font_size: input.fontSize,
-        text_center_offset: input.textCenterOffset,
-        // drawn by an admin in the editor: nothing to review
-        review_status: 'approved'
+        text_center_offset: input.textCenterOffset
       })
       .returning();
 
@@ -143,17 +141,6 @@ type GestureSaveOutcome =
   | { ok: false; reason: 'missing' }
   | { ok: false; reason: 'font' };
 
-/** Review state after a save: the admin's own edits keep it; strokes they did not draw wait for a review. */
-function reviewStatusAfterSave(input: GestureSaveInput) {
-  const keep = sql`${text_gestures.review_status}`;
-  switch (input.provenance.source) {
-    case 'manual':
-      return keep;
-    default:
-      return 'unreviewed';
-  }
-}
-
 /**
  * One gesture save inside a transaction: updates the gesture when it is still at
  * `expectedRevision`, bumps its revision and records the new version.
@@ -181,7 +168,6 @@ async function saveGestureInTx(
       font_size: input.fontSize,
       text_center_offset: input.textCenterOffset,
       revision: sql`${text_gestures.revision} + 1`,
-      review_status: reviewStatusAfterSave(input),
       updated_at: new Date()
     })
     .where(and(match, eq(text_gestures.revision, input.expectedRevision)))

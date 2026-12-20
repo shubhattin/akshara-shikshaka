@@ -1,11 +1,13 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
+import { SparklesIcon } from 'lucide-react';
 import { useTRPC } from '~/api/client';
 import { agent_model_id_schema, AGENT_MODELS } from '~/agents/models';
 import { Button } from '~/components/ui/button';
 import { Skeleton } from '~/components/ui/skeleton';
 import { MobileHistoryButton } from '../sidebar/AgentsSidebar';
 import { timeAgo } from '../gesture_hub/time';
+import { useReviewDialog } from '../review/ReviewDialogContext';
 import { BatchProgress } from './BatchProgress';
 import { formatUsd } from './batch_format';
 
@@ -18,6 +20,7 @@ function modelLabel(model: string): string {
 /** Every batch, newest first, with its progress. Polls while any batch still runs. */
 export function BatchList() {
   const trpc = useTRPC();
+  const { openNewBatch } = useReviewDialog();
   const batches_q = useQuery(
     trpc.agents.list_batches.queryOptions(undefined, {
       refetchInterval: (query) =>
@@ -31,13 +34,9 @@ export function BatchList() {
       <header className="flex items-center gap-2 border-b border-border/70 px-3 py-2">
         <MobileHistoryButton />
         <h1 className="flex-1 text-sm font-semibold">Batches</h1>
-        <Button
-          size="sm"
-          variant="outline"
-          nativeButton={false}
-          render={<Link to="/admin/agents/queue" />}
-        >
-          Pick gestures
+        <Button size="sm" onClick={() => openNewBatch()}>
+          <SparklesIcon />
+          New batch
         </Button>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
@@ -49,9 +48,15 @@ export function BatchList() {
               ))}
             </div>
           ) : batches.length === 0 ? (
-            <p className="py-10 text-center text-sm text-muted-foreground">
-              No batches yet. Select gestures in the review queue and run the agents on them.
-            </p>
+            <div className="flex flex-col items-center gap-3 py-12 text-center">
+              <p className="text-sm text-muted-foreground">
+                No batches yet. Start a batch to generate and review gestures in series.
+              </p>
+              <Button size="sm" onClick={() => openNewBatch()}>
+                <SparklesIcon />
+                Start a batch
+              </Button>
+            </div>
           ) : (
             <ul className="flex flex-col gap-2">
               {batches.map((batch) => {

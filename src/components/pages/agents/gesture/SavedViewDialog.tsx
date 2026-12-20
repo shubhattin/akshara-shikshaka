@@ -60,7 +60,7 @@ function SourcePicker({
   onChange: (source: Source) => void;
 }) {
   const trpc = useTRPC();
-  const hub_q = useQuery(trpc.agents.gesture_hub.queryOptions({ gesture_id: focusId }));
+  const review_q = useQuery(trpc.agents.gesture_review.queryOptions({ gesture_id: focusId }));
   const options: (Source & { label: string; disabled: boolean })[] = [
     {
       gesture_id: focusId,
@@ -68,7 +68,7 @@ function SourcePicker({
       label: `This gesture — point out what’s wrong`,
       disabled: false
     },
-    ...(hub_q.data?.siblings ?? []).map((s) => ({
+    ...(review_q.data?.siblings ?? []).map((s) => ({
       gesture_id: s.id,
       purpose: 'sibling' as const,
       label: `${s.text} in ${get_script_from_id(s.script_id) ?? s.script_id} — follow its order${s.strokes > 0 ? '' : ' (no strokes)'}`,

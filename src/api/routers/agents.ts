@@ -24,15 +24,15 @@ import {
 } from '~/agents/server/chat_store';
 import {
   addGestureAgentNote,
-  getGestureHub,
-  getReviewQueue,
+  getGestureReviewData,
+  listBatchPickerGestures,
   listGestureRevisions,
   revertGestureRevision,
   setGestureAgentNotes,
-  setGestureReview
+  steerGestureRun
 } from '~/agents/server/gesture_review';
 import { loadFocusContext } from '~/agents/server/focus';
-import { MAX_AGENT_NOTES_LENGTH, review_status_schema } from '~/agents/gesture_review';
+import { MAX_AGENT_NOTES_LENGTH } from '~/agents/gesture_review';
 import { create_batch_input_schema, MAX_BATCH_GESTURES } from '~/agents/batch';
 import {
   acceptItem,
@@ -53,7 +53,7 @@ const gesture_id_schema = z.int().positive();
 /** Every chat (chats are shared between admins), newest first. */
 const list_chats_route = protectedAdminProcedure.query(() => runTrpcEffect(listAgentChats()));
 
-/** The sidebar's Gestures tab: gestures with focused chats, their category and batches. */
+/** The sidebar's Gestures tab: gestures with focused chats or batch runs. */
 const sidebar_gestures_route = protectedAdminProcedure.query(() =>
   runTrpcEffect(listSidebarGestures())
 );
@@ -151,10 +151,39 @@ const chats_for_gesture_route = protectedAdminProcedure
   .input(z.object({ gesture_id: gesture_id_schema }))
   .query(({ input }) => runTrpcEffect(listChatsForGesture(input.gesture_id)));
 
-/** The gesture hub: the gesture with review fields, its sibling scripts and its chats. */
-const gesture_hub_route = protectedAdminProcedure
-  .input(z.object({ gesture_id: gesture_id_schema }))
-  .query(({ input }) => runTrpcEffect(getGestureHub(input.gesture_id)));
+/** Everything the Run-First Review Dialog (and editor agent panel) shows about one gesture. */
+const gesture_review_route = protectedAdminProcedure
+  .input(
+    z.object({
+      gesture_id: gesture_id_schema,
+      batch_id: z.int().positive().optional()
+    })
+  )
+  .query(({ input }) =>
+    runTrpcEffect(getGestureReviewData({ gestureId: input.gesture_id, batchId: input.batch_id }))
+  );
+
+/** Send follow-up instructions for a gesture from the Review Dialog in the background. */
+const steer_gesture_route = protectedAdminProcedure
+  .input(
+    z.object({
+      gesture_id: gesture_id_schema,
+      chat_id: chat_id_schema.nullable().optional(),
+      text: z.string().trim().min(1).max(2000),
+      model: agent_model_id_schema.optional()
+    })
+  )
+  .mutation(({ input, ctx }) =>
+    runTrpcEffect(
+      steerGestureRun({
+        gestureId: input.gesture_id,
+        chatId: input.chat_id,
+        text: input.text,
+        model: input.model,
+        userId: ctx.user.id
+      })
+    )
+  );
 
 const list_revisions_route = protectedAdminProcedure
   .input(z.object({ gesture_id: gesture_id_schema }))
@@ -174,25 +203,6 @@ const revert_revision_route = protectedAdminProcedure
         gestureId: input.gesture_id,
         revisionId: input.revision_id,
         expectedRevision: input.expected_revision,
-        userId: ctx.user.id
-      })
-    )
-  );
-
-const set_review_route = protectedAdminProcedure
-  .input(
-    z.object({
-      gesture_id: gesture_id_schema,
-      status: review_status_schema,
-      note: z.string().max(1000).default('')
-    })
-  )
-  .mutation(({ input, ctx }) =>
-    runTrpcEffect(
-      setGestureReview({
-        gestureId: input.gesture_id,
-        status: input.status,
-        note: input.note,
         userId: ctx.user.id
       })
     )
@@ -224,8 +234,10 @@ const add_agent_note_route = protectedAdminProcedure
     runTrpcEffect(addGestureAgentNote({ gestureId: input.gesture_id, note: input.note }))
   );
 
-/** Every gesture with what the review queue ranks it by. */
-const review_queue_route = protectedAdminProcedure.query(() => runTrpcEffect(getReviewQueue()));
+/** Every gesture with its category and stroke count, for the New Batch picker dialog. */
+const batch_picker_gestures_route = protectedAdminProcedure.query(() =>
+  runTrpcEffect(listBatchPickerGestures())
+);
 
 // ---------------------------------------------------------------- batches
 
@@ -248,7 +260,7 @@ const get_batch_route = protectedAdminProcedure
   .input(z.object({ batch_id: batch_id_schema }))
   .query(({ input }) => runTrpcEffect(getBatch(input.batch_id)));
 
-/** Proposals with the strokes saved now, for the review grid. */
+/** Proposals with the strokes saved now, for the review board. */
 const batch_proposals_route = protectedAdminProcedure
   .input(
     z.object({
@@ -281,13 +293,11 @@ const rerun_batch_items_route = protectedAdminProcedure
     runTrpcEffect(rerunItems({ batchId: input.batch_id, itemIds: input.item_ids }))
   );
 
-/** Save an item's proposal to its gesture (and approve it). */
+/** Save an item's proposal to its gesture. */
 const accept_batch_item_route = protectedAdminProcedure
-  .input(z.object({ item_id: z.int().positive(), approve: z.boolean().default(true) }))
+  .input(z.object({ item_id: z.int().positive() }))
   .mutation(({ input, ctx }) =>
-    runTrpcEffect(
-      acceptItem({ itemId: input.item_id, userId: ctx.user.id, approve: input.approve })
-    )
+    runTrpcEffect(acceptItem({ itemId: input.item_id, userId: ctx.user.id }))
   );
 
 const reject_batch_item_route = protectedAdminProcedure
@@ -299,6 +309,7 @@ const reject_batch_item_route = protectedAdminProcedure
 export const agents_router = t.router({
   create_batch: create_batch_route,
   batch_base_coverage: batch_base_coverage_route,
+  batch_picker_gestures: batch_picker_gestures_route,
   list_batches: list_batches_route,
   get_batch: get_batch_route,
   batch_proposals: batch_proposals_route,
@@ -319,11 +330,10 @@ export const agents_router = t.router({
   get_gesture: get_gesture_route,
   apply_gesture: apply_gesture_route,
   chats_for_gesture: chats_for_gesture_route,
-  gesture_hub: gesture_hub_route,
+  gesture_review: gesture_review_route,
+  steer_gesture: steer_gesture_route,
   list_revisions: list_revisions_route,
   revert_revision: revert_revision_route,
-  set_review: set_review_route,
   set_agent_notes: set_agent_notes_route,
-  add_agent_note: add_agent_note_route,
-  review_queue: review_queue_route
+  add_agent_note: add_agent_note_route
 });

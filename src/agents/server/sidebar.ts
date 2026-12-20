@@ -3,6 +3,7 @@ import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import {
   agent_batch_items,
   agent_batches,
+  agent_chat_gestures,
   agent_chats,
   gesture_text_key_lesson_category_join,
   lesson_categories,
@@ -16,9 +17,9 @@ import { savedStrokeCount } from './stroke_count';
 
 /**
  * The sidebar's Gestures tab: every gesture with focused chats or batch runs (a run's chat may
- * be deleted while its proposal waits), with what it is grouped and
- * filtered by — its lesson category and lesson order (default language), its review state, and
- * the batches it ran in. Aggregated per gesture, so no chat limit cuts gestures off.
+ * be deleted while its proposal waits), with its lesson category and lesson order (default
+ * language), whether a proposal is waiting (from a batch or an unapplied chat run), and the
+ * batches it ran in.
  */
 export const listSidebarGestures = Effect.fn('agents.sidebar_gestures')(function* () {
   const [gestures, categories, batchItems] = yield* Effect.all(
@@ -35,6 +36,18 @@ export const listSidebarGestures = Effect.fn('agents.sidebar_gestures')(function
           .where(sql`${agent_chats.focus_gesture_id} is not null`)
           .groupBy(agent_chats.focus_gesture_id)
           .as('focused');
+        const chatProposals = client
+          .select({
+            gesture_id: agent_chat_gestures.text_gesture_id,
+            latest_unapplied_proposal:
+              sql<Date | null>`max(${agent_chat_gestures.last_proposal_at}) filter (
+              where ${agent_chat_gestures.last_proposal_at} is not null
+                and (${agent_chat_gestures.applied_at} is null or ${agent_chat_gestures.last_proposal_at} > ${agent_chat_gestures.applied_at})
+            )`.as('latest_unapplied_proposal')
+          })
+          .from(agent_chat_gestures)
+          .groupBy(agent_chat_gestures.text_gesture_id)
+          .as('chat_proposals');
         const batched = client
           .select({
             gesture_id: agent_batch_items.text_gesture_id,
@@ -52,7 +65,6 @@ export const listSidebarGestures = Effect.fn('agents.sidebar_gestures')(function
             text: text_gestures.text,
             text_key: text_gestures.text_key,
             script_id: text_gestures.script_id,
-            review_status: text_gestures.review_status,
             revision: text_gestures.revision,
             updated_at: text_gestures.updated_at,
             strokes: savedStrokeCount,
@@ -63,10 +75,15 @@ export const listSidebarGestures = Effect.fn('agents.sidebar_gestures')(function
             >`case when ${text_lessons.category_id} = ${gesture_text_key_lesson_category_join.lesson_category_id} then ${text_lessons.order} end`,
             chats: sql<number>`coalesce(${focused.chats}, 0)`,
             latest_activity: sql<Date>`coalesce(${focused.latest_activity}, ${batched.latest_run})`,
-            streaming: sql<boolean>`coalesce(${focused.streaming}, false)`
+            streaming: sql<boolean>`coalesce(${focused.streaming}, false)`,
+            has_pending_chat_proposal: sql<boolean>`(
+              ${chatProposals.latest_unapplied_proposal} is not null
+              and ${chatProposals.latest_unapplied_proposal} > ${text_gestures.updated_at}
+            )`.mapWith(Boolean)
           })
           .from(text_gestures)
           .leftJoin(focused, eq(focused.gesture_id, text_gestures.id))
+          .leftJoin(chatProposals, eq(chatProposals.gesture_id, text_gestures.id))
           .leftJoin(batched, eq(batched.gesture_id, text_gestures.id))
           .leftJoin(
             gesture_text_key_lesson_category_join,
@@ -124,6 +141,7 @@ export const listSidebarGestures = Effect.fn('agents.sidebar_gestures')(function
       ...gesture,
       latest_activity: new Date(gesture.latest_activity),
       streaming: !!gesture.streaming,
+      has_pending_chat_proposal: !!gesture.has_pending_chat_proposal,
       /** Batches it ran in, newest first */
       batches: batchesBy.get(gesture.id) ?? []
     }))

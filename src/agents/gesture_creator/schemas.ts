@@ -103,7 +103,8 @@ export type BaseStrokeInfo = {
 export type BaseInfo = {
   gesture_id: number;
   text: string;
-  review_status: string;
+  /** Legacy field kept optional for previously saved chat messages. */
+  review_status?: string;
   /** Share of the base glyph's ink inside this glyph, where it lines up best */
   match: number;
   /** The base's animation, to keep the two alike */

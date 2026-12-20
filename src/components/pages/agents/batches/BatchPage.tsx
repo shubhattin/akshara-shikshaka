@@ -5,12 +5,8 @@ import { CopyIcon, RotateCcwIcon, Trash2Icon } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTRPC } from '~/api/client';
 import type { AppRouter } from '~/api/trpc_router';
-import {
-  BATCH_ITEM_STATUSES,
-  BATCH_ITEM_STATUS_META,
-  isSignTransferToolCallId,
-  type BatchItemStatus
-} from '~/agents/batch';
+import { isSignTransferToolCallId, type BatchItemStatus } from '~/agents/batch';
+import { matchesCategory, type CategoryFilter } from '~/agents/gesture_review';
 import { agent_model_id_schema, AGENT_MODELS } from '~/agents/models';
 import {
   AlertDialog,
@@ -29,10 +25,10 @@ import { get_script_from_id } from '~/state/lang_list';
 import type { inferRouterOutputs } from '@trpc/server';
 import { MobileHistoryButton } from '../sidebar/AgentsSidebar';
 import { timeAgo } from '../gesture_hub/time';
+import { useReviewDialog } from '../review/ReviewDialogContext';
 import { BatchProgress } from './BatchProgress';
 import { BatchReviewGrid } from './BatchReviewGrid';
 import { FilterSelect, type FilterOption } from '../gesture_hub/FilterSelect';
-import { matchesCategory, type CategoryFilter } from '~/agents/review_queue';
 import { BatchStatusBadge } from './BatchStatusBadge';
 import { formatDuration, formatEta, formatUsd, runSeconds } from './batch_format';
 import { invalidateBatch } from './batch_invalidate';
@@ -41,7 +37,16 @@ type RouterOutputs = inferRouterOutputs<AppRouter>;
 type BatchDetail = RouterOutputs['agents']['get_batch'];
 type BatchItem = BatchDetail['items'][number];
 
-type ItemFilter = 'all' | BatchItemStatus;
+type BoardTab = 'review' | 'runs' | 'done';
+
+const RUN_STATUSES = new Set<BatchItemStatus>([
+  'queued',
+  'running',
+  'failed',
+  'no_proposal',
+  'cancelled'
+]);
+const DONE_STATUSES = new Set<BatchItemStatus>(['applied', 'rejected', 'superseded']);
 
 /** Label of a stored model, or the raw id when it no longer exists. */
 function modelLabel(model: string): string {
@@ -49,15 +54,17 @@ function modelLabel(model: string): string {
   return parsed.success ? AGENT_MODELS[parsed.data].label : model;
 }
 
-/** One item of the batch: its state, run stats, and links to its chat and gesture hub. */
+/** One item of the batch: its state, run stats, and dialog/chat links. */
 function BatchItemRow({
   item,
   rerunPending,
-  onRerun
+  onRerun,
+  onOpenReview
 }: {
   item: BatchItem;
   rerunPending: boolean;
   onRerun: () => void;
+  onOpenReview: () => void;
 }) {
   const seconds = runSeconds(item.started_at, item.finished_at);
   const duration = formatDuration(seconds);
@@ -68,16 +75,23 @@ function BatchItemRow({
     item.stuck;
   return (
     <li className="flex items-center gap-3 rounded-lg border border-border/60 px-3 py-2">
-      <span className="w-8 text-center text-xl leading-none">{item.text}</span>
+      <button
+        type="button"
+        onClick={onOpenReview}
+        className="w-8 cursor-pointer text-center text-xl leading-none hover:text-primary"
+        title="Open in review dialog"
+      >
+        {item.text}
+      </button>
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <p className="flex flex-wrap items-center gap-x-2 text-sm">
-          <Link
-            to="/admin/agents/gestures/$gestureId"
-            params={{ gestureId: String(item.text_gesture_id) }}
-            className="font-medium text-foreground no-underline hover:text-primary"
+          <button
+            type="button"
+            onClick={onOpenReview}
+            className="cursor-pointer font-medium text-foreground hover:text-primary"
           >
             {get_script_from_id(item.script_id) ?? item.script_id} #{item.text_gesture_id}
-          </Link>
+          </button>
           <BatchStatusBadge status={item.status} stuck={item.stuck} />
           {item.category ? (
             <span className="text-xs text-muted-foreground">{item.category}</span>
@@ -140,12 +154,17 @@ function BatchItemRow({
   );
 }
 
-/** The monitoring page of one batch: progress, per-item states, and the review grid. */
+/**
+ * The batch workspace: opens directly on the visual Series Review Board whenever proposals exist
+ * (and automatically switches there as soon as proposals arrive unless the user picked another
+ * tab), with Runs & Issues and Done tabs alongside it.
+ */
 export function BatchPage({ batchId }: { batchId: number }) {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const [filter, setFilter] = useState<ItemFilter>('all');
+  const { openReview } = useReviewDialog();
+  const [pickedTab, setPickedTab] = useState<BoardTab | null>(null);
   const [script, setScript] = useState<number | 'all'>('all');
   const [category, setCategory] = useState<CategoryFilter>('all');
   const [confirmCancel, setConfirmCancel] = useState(false);
@@ -206,28 +225,37 @@ export function BatchPage({ batchId }: { batchId: number }) {
   }
   if (!batch_q.data) {
     return (
-      <div className="mx-auto flex w-full max-w-4xl flex-col gap-4 px-4 py-6">
+      <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 px-4 py-6">
         <Skeleton className="h-10 w-64" />
         <Skeleton className="h-24 w-full" />
-        <Skeleton className="h-24 w-full" />
+        <Skeleton className="h-64 w-full" />
       </div>
     );
   }
 
   const { batch, counts, eta_seconds, items } = batch_q.data;
   const active = counts.queued + counts.running > 0;
-  const done = counts.total - counts.queued - counts.running;
+  const doneCount = counts.total - counts.queued - counts.running;
   const stuckCount = items.filter((item) => item.stuck).length;
   const rerunnable = counts.failed + counts.no_proposal + counts.cancelled + stuckCount;
   const avg = formatDuration(counts.avg_seconds);
   const eta = formatEta(eta_seconds);
-  // script and category narrow everything below; the status tabs count within them
+
   const scoped = items.filter(
     (item) =>
       (script === 'all' || item.script_id === script) && matchesCategory(item.category_id, category)
   );
   const scopedIds = new Set(scoped.map((item) => item.id));
-  const rows = filter === 'all' ? scoped : scoped.filter((item) => item.status === filter);
+  const reviewItems = scoped.filter((item) => item.status === 'proposed');
+  const runItems = scoped.filter((item) => RUN_STATUSES.has(item.status));
+  const doneItems = scoped.filter((item) => DONE_STATUSES.has(item.status));
+
+  const defaultTab: BoardTab =
+    reviewItems.length > 0 ? 'review' : runItems.length > 0 ? 'runs' : 'done';
+  const tab = pickedTab ?? defaultTab;
+
+  const listRows = tab === 'runs' ? runItems : doneItems;
+
   const scriptOptions: FilterOption[] = [
     { value: 'all', label: 'All scripts', count: items.length },
     ...[...new Set(items.map((item) => item.script_id))]
@@ -239,7 +267,6 @@ export function BatchPage({ batchId }: { batchId: number }) {
       }))
   ];
   const inScript = items.filter((item) => script === 'all' || item.script_id === script);
-  // categories in the order the items list them (lesson order within a script)
   const categories = [
     ...new Map(
       items.flatMap((item) =>
@@ -276,7 +303,7 @@ export function BatchPage({ batchId }: { batchId: number }) {
             onClick={() => rerun_mut.mutate({ batch_id: batchId })}
           >
             {rerun_mut.isPending ? <Spinner className="size-3.5" /> : <RotateCcwIcon />}
-            Re-run failed
+            Re-run failed ({rerunnable})
           </Button>
         ) : null}
         {active ? (
@@ -296,7 +323,7 @@ export function BatchPage({ batchId }: { batchId: number }) {
         )}
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex w-full max-w-4xl flex-col gap-4 px-4 py-4">
+        <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 px-4 py-4">
           <section className="flex flex-col gap-2 rounded-xl border border-border/70 p-3">
             <p className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
               <span>
@@ -313,7 +340,7 @@ export function BatchPage({ batchId }: { batchId: number }) {
             <BatchProgress counts={counts} />
             <p className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
               <span>
-                <span className="font-medium text-foreground">{done}</span>/{counts.total} done
+                <span className="font-medium text-foreground">{doneCount}</span>/{counts.total} done
               </span>
               {avg ? <span>avg run {avg}</span> : null}
               {eta ? <span>ETA {eta}</span> : null}
@@ -322,65 +349,80 @@ export function BatchPage({ batchId }: { batchId: number }) {
               ) : null}
             </p>
           </section>
+
           <div className="flex flex-wrap items-center gap-2">
-            <FilterSelect
-              label="Script"
-              value={String(script)}
-              options={scriptOptions}
-              onChange={(value) => setScript(value === 'all' ? 'all' : Number(value))}
-            />
-            <FilterSelect
-              label="Category"
-              value={String(category)}
-              options={categoryOptions}
-              onChange={(value) =>
-                setCategory(value === 'all' || value === 'none' ? value : Number(value))
+            <Tabs
+              value={tab}
+              onValueChange={(value) =>
+                setPickedTab(value === 'runs' || value === 'done' ? value : 'review')
               }
-              className="min-w-44"
-            />
-          </div>
-          <Tabs
-            value={filter}
-            onValueChange={(value) =>
-              setFilter(
-                value === 'all' ? 'all' : (BATCH_ITEM_STATUSES.find((s) => s === value) ?? 'all')
-              )
-            }
-          >
-            <TabsList className="flex-wrap">
-              <TabsTrigger value="all">
-                All
-                <span className="ml-1 text-xs text-muted-foreground">{scoped.length}</span>
-              </TabsTrigger>
-              {BATCH_ITEM_STATUSES.map((status) => (
-                <TabsTrigger key={status} value={status}>
-                  {BATCH_ITEM_STATUS_META[status].label}
-                  <span className="ml-1 text-xs text-muted-foreground">
-                    {scoped.filter((item) => item.status === status).length}
+            >
+              <TabsList>
+                <TabsTrigger value="review">
+                  Review Board
+                  <span className="ml-1 text-xs text-muted-foreground tabular-nums">
+                    {reviewItems.length}
                   </span>
                 </TabsTrigger>
-              ))}
-            </TabsList>
-          </Tabs>
-          {filter === 'proposed' ? (
+                <TabsTrigger value="runs">
+                  Runs &amp; Issues
+                  <span className="ml-1 text-xs text-muted-foreground tabular-nums">
+                    {runItems.length}
+                  </span>
+                </TabsTrigger>
+                <TabsTrigger value="done">
+                  Done
+                  <span className="ml-1 text-xs text-muted-foreground tabular-nums">
+                    {doneItems.length}
+                  </span>
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
+            <div className="ml-auto flex flex-wrap items-center gap-2">
+              <FilterSelect
+                label="Script"
+                value={String(script)}
+                options={scriptOptions}
+                onChange={(value) => setScript(value === 'all' ? 'all' : Number(value))}
+              />
+              <FilterSelect
+                label="Category"
+                value={String(category)}
+                options={categoryOptions}
+                onChange={(value) =>
+                  setCategory(value === 'all' || value === 'none' ? value : Number(value))
+                }
+                className="min-w-40"
+              />
+            </div>
+          </div>
+
+          {tab === 'review' ? (
             <BatchReviewGrid batchId={batchId} visibleIds={scopedIds} />
-          ) : null}
-          {rows.length === 0 ? (
+          ) : listRows.length === 0 ? (
             <p className="py-10 text-center text-sm text-muted-foreground">Nothing here.</p>
           ) : (
             <ul className="flex flex-col gap-1">
-              {rows.map((item) => (
+              {listRows.map((item, index) => (
                 <BatchItemRow
                   key={item.id}
                   item={item}
                   rerunPending={rerun_mut.isPending}
                   onRerun={() => rerun_mut.mutate({ batch_id: batchId, item_ids: [item.id] })}
+                  onOpenReview={() =>
+                    openReview({
+                      gestureIds: listRows.map((row) => row.text_gesture_id),
+                      index,
+                      batchId
+                    })
+                  }
                 />
               ))}
             </ul>
           )}
         </div>
       </div>
+
       <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -403,6 +445,7 @@ export function BatchPage({ batchId }: { batchId: number }) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
       <AlertDialog open={confirmCancel} onOpenChange={setConfirmCancel}>
         <AlertDialogContent>
           <AlertDialogHeader>

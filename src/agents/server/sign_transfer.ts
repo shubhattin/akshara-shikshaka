@@ -49,8 +49,7 @@ const metaColumns = {
   id: text_gestures.id,
   text: text_gestures.text,
   font_size: text_gestures.font_size,
-  revision: text_gestures.revision,
-  review_status: text_gestures.review_status
+  revision: text_gestures.revision
 };
 
 const gestureColumns = {
@@ -62,8 +61,7 @@ const gestureColumns = {
   font_size: text_gestures.font_size,
   text_center_offset: text_gestures.text_center_offset,
   gestures: text_gestures.gestures,
-  revision: text_gestures.revision,
-  review_status: text_gestures.review_status
+  revision: text_gestures.revision
 };
 
 export type ServerTransferResult = Extract<TransferOutcome, { ok: true }> & {
@@ -72,13 +70,12 @@ export type ServerTransferResult = Extract<TransferOutcome, { ok: true }> & {
 
 /**
  * Only attempt zero-LLM deterministic transfer when no custom instructions, critique reference,
- * per-gesture admin notes, `needs_work` review status, or manual re-run are involved.
+ * per-gesture admin notes, or manual re-run are involved.
  */
 export function canTrySignTransfer(input: {
   prompt: string;
   reference: BatchReference;
   agentNotes: string;
-  reviewStatus: string;
   attempts: number;
   chatId: string | null;
 }): boolean {
@@ -86,7 +83,6 @@ export function canTrySignTransfer(input: {
     input.prompt.trim() === DEFAULT_BATCH_PROMPT.trim() &&
     input.reference === 'none' &&
     input.agentNotes.trim() === '' &&
-    input.reviewStatus !== 'needs_work' &&
     input.attempts === 1 &&
     input.chatId === null
   );
@@ -95,20 +91,21 @@ export function canTrySignTransfer(input: {
 const yieldEventLoop = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 /**
- * Attempt deterministic sign transfer for `target` using an explicitly approved donor with the
- * same trailing sign in the same script. Returns null whenever no suitable donor passes all
+ * Attempt deterministic sign transfer for `target` using a saved donor with the same trailing
+ * sign in the same script. Because batch proposals are never auto-applied, every saved gesture
+ * was manually drawn or explicitly accepted. Returns null whenever no suitable donor passes all
  * conservative geometry & grading gates (caller falls back to the LLM Gesture Creator).
  */
 export const trySignTransferForGesture = Effect.fn('agents.try_sign_transfer')(function* (
-  target: TransferGestureInput & { agent_notes: string; review_status: string }
+  target: TransferGestureInput & { agent_notes: string }
 ) {
-  if (target.agent_notes.trim() !== '' || target.review_status === 'needs_work') return null;
+  if (target.agent_notes.trim() !== '') return null;
   const split = splitSignText(target.text);
   if (!split) return null;
 
   // Lightweight queries first (no `gestures` JSONB for candidate donors) + check if an earlier
   // deterministic transfer for this gesture was explicitly rejected (if so, let the LLM handle it).
-  const [targetBaseRows, approvedMeta, rejectedTransfer] = yield* Effect.all(
+  const [targetBaseRows, donorMeta, rejectedTransfer] = yield* Effect.all(
     [
       dbRun('agents.sign_transfer.target_base', (client) =>
         client
@@ -118,7 +115,6 @@ export const trySignTransferForGesture = Effect.fn('agents.try_sign_transfer')(f
             and(
               eq(text_gestures.script_id, target.script_id),
               eq(text_gestures.text, split.base),
-              ne(text_gestures.review_status, 'needs_work'),
               ne(text_gestures.id, target.id),
               sql`${savedStrokeCount} > 0`
             )
@@ -132,7 +128,6 @@ export const trySignTransferForGesture = Effect.fn('agents.try_sign_transfer')(f
           .where(
             and(
               eq(text_gestures.script_id, target.script_id),
-              eq(text_gestures.review_status, 'approved'),
               ne(text_gestures.id, target.id),
               sql`${savedStrokeCount} > 0`
             )
@@ -166,14 +161,14 @@ export const trySignTransferForGesture = Effect.fn('agents.try_sign_transfer')(f
   const baseRow = targetBaseRows[0];
   if (!baseRow) return null;
 
-  // Keep approved gestures sharing the exact same trailing sign (NFC-normalized)
-  const matchingDonors = approvedMeta
+  // Keep saved gestures sharing the exact same trailing sign (NFC-normalized)
+  const matchingDonors = donorMeta
     .map((row) => ({ row, parts: splitSignText(row.text) }))
     .filter(
       (
         entry
       ): entry is {
-        row: (typeof approvedMeta)[number];
+        row: (typeof donorMeta)[number];
         parts: NonNullable<ReturnType<typeof splitSignText>>;
       } =>
         entry.parts !== null && entry.parts.sign === split.sign && entry.parts.base !== split.base
@@ -189,7 +184,6 @@ export const trySignTransferForGesture = Effect.fn('agents.try_sign_transfer')(f
         and(
           eq(text_gestures.script_id, target.script_id),
           inArray(text_gestures.text, donorBaseTexts),
-          ne(text_gestures.review_status, 'needs_work'),
           sql`${savedStrokeCount} > 0`
         )
       )
@@ -203,8 +197,6 @@ export const trySignTransferForGesture = Effect.fn('agents.try_sign_transfer')(f
     })
     .sort(
       (a, b) =>
-        Number(b.donorBase.review_status === 'approved') -
-          Number(a.donorBase.review_status === 'approved') ||
         Math.abs(a.donorTarget.font_size - target.font_size) -
           Math.abs(b.donorTarget.font_size - target.font_size) ||
         a.donorTarget.id - b.donorTarget.id

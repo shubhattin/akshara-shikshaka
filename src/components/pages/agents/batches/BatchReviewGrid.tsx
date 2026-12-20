@@ -4,15 +4,18 @@ import { Link } from '@tanstack/react-router';
 import {
   CheckIcon,
   ChevronRightIcon,
-  ExternalLinkIcon,
+  ExpandIcon,
   MessagesSquareIcon,
+  SparklesIcon,
   TriangleAlertIcon,
-  XIcon
+  XIcon,
+  ZapIcon
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTRPC } from '~/api/client';
 import type { AppRouter } from '~/api/trpc_router';
-import { GesturePreview, type InspectOptions } from '~/components/gesture/GesturePreview';
+import { isSignTransferToolCallId } from '~/agents/batch';
+import { GesturePreview } from '~/components/gesture/GesturePreview';
 import { Button, buttonVariants } from '~/components/ui/button';
 import { Checkbox } from '~/components/ui/checkbox';
 import { Skeleton } from '~/components/ui/skeleton';
@@ -22,6 +25,7 @@ import { cn } from '~/lib/utils';
 import { get_script_from_id } from '~/state/lang_list';
 import type { inferRouterOutputs } from '@trpc/server';
 import { useGlyphBackground } from '../gesture/use_glyph_background';
+import { useReviewDialog } from '../review/ReviewDialogContext';
 import { invalidateBatch } from './batch_invalidate';
 import {
   REVIEW_VIEWS,
@@ -46,10 +50,15 @@ type GroupedRow = {
 
 const scriptName = (scriptId: number) => get_script_from_id(scriptId) ?? String(scriptId);
 
+const isCleanProposal = (row: ProposalRow) => {
+  const hasSaved = row.current.gestures.some((g) => g.points.length > 0);
+  const changedSinceRun =
+    row.based_on_revision !== null && row.current.revision !== row.based_on_revision;
+  return !hasSaved && !changedSinceRun;
+};
+
 /**
- * What a proposal shows and does, shared by the full card and the compact tile: the strokes
- * saved now and the proposed ones (each on its glyph), the compare panes, whether the gesture
- * was saved again since the run, and its Accept / Reject.
+ * Shared state and instant 1-click Accept / Reject actions for a batch proposal card or tile.
  */
 function useProposalReview(row: ProposalRow, batchId: number) {
   const trpc = useTRPC();
@@ -61,7 +70,6 @@ function useProposalReview(row: ProposalRow, batchId: number) {
     .sort((a, b) => a.index - b.index)
     .filter((gesture) => gesture.points.length > 0);
   const proposalBackground = useGlyphBackground(row.proposal);
-  // nothing saved yet: no "saved now" pane, so its glyph is not rendered
   const currentBackground = useGlyphBackground(
     savedNow.length > 0
       ? {
@@ -72,30 +80,15 @@ function useProposalReview(row: ProposalRow, batchId: number) {
         }
       : null
   );
-  const proposalPane = {
-    label: 'Proposal',
-    gestures: proposed,
-    backgroundSrc: proposalBackground,
-    accent: true
-  };
-  const compare: InspectOptions =
-    savedNow.length > 0
-      ? {
-          title: `${row.current.text} — saved now vs proposal`,
-          panes: [
-            { label: 'Saved now', gestures: savedNow, backgroundSrc: currentBackground },
-            proposalPane
-          ]
-        }
-      : { title: `${row.current.text} — proposal`, panes: [proposalPane] };
   const changedSinceRun =
     row.based_on_revision !== null && row.current.revision !== row.based_on_revision;
+  const isTransfer = isSignTransferToolCallId(row.tool_call_id);
 
   const accept_mut = useMutation(
     trpc.agents.accept_batch_item.mutationOptions({
-      onSuccess: (_data, input) => {
+      onSuccess: () => {
         invalidateBatch(queryClient, trpc, batchId);
-        toast.success(input.approve ? 'Accepted and approved' : 'Applied as unreviewed');
+        toast.success(`Saved ${row.current.text}`);
       },
       onError: (error) => toast.error(error.message)
     })
@@ -104,7 +97,7 @@ function useProposalReview(row: ProposalRow, batchId: number) {
     trpc.agents.reject_batch_item.mutationOptions({
       onSuccess: () => {
         invalidateBatch(queryClient, trpc, batchId);
-        toast.success('Rejected');
+        toast.success(`Rejected ${row.current.text}`);
       },
       onError: (error) => toast.error(error.message)
     })
@@ -115,9 +108,9 @@ function useProposalReview(row: ProposalRow, batchId: number) {
     proposed,
     proposalBackground,
     currentBackground,
-    compare,
     changedSinceRun,
-    accept: (approve: boolean) => accept_mut.mutate({ item_id: row.id, approve }),
+    isTransfer,
+    accept: () => accept_mut.mutate({ item_id: row.id }),
     reject: () => reject_mut.mutate({ item_id: row.id }),
     acceptPending: accept_mut.isPending,
     rejectPending: reject_mut.isPending,
@@ -125,25 +118,25 @@ function useProposalReview(row: ProposalRow, batchId: number) {
   };
 }
 
-/** The "saved again since the run" warning, in full. */
 function changedSinceRunText(row: ProposalRow) {
-  return `Saved again since the run (now v${row.current.revision}, run saw v${row.based_on_revision}): accepting replaces it — compare first.`;
+  return `Saved again since the run (now v${row.current.revision}, run saw v${row.based_on_revision}): compare before applying.`;
 }
 
 /**
- * One proposal waiting for review: the strokes saved now beside the proposed ones (both on
- * the glyph), the agent's summary, and Accept / Apply-as-unreviewed / Reject.
+ * Full side-by-side proposal card for the Flat view. Clicking Review opens the Run-First Dialog.
  */
 function ReviewCard({
   row,
   batchId,
   selected,
-  onToggle
+  onToggle,
+  onOpenDialog
 }: {
   row: ProposalRow;
   batchId: number;
   selected: boolean;
   onToggle: () => void;
+  onOpenDialog: () => void;
 }) {
   const review = useProposalReview(row, batchId);
   const { savedNow, proposed } = review;
@@ -157,13 +150,22 @@ function ReviewCard({
           aria-label={`Select ${row.current.text}`}
         />
         <span className="w-6 text-center text-lg leading-none">{row.current.text}</span>
-        <Link
-          to="/admin/agents/gestures/$gestureId"
-          params={{ gestureId: String(row.text_gesture_id) }}
-          className="min-w-0 flex-1 truncate text-sm font-medium text-foreground no-underline hover:text-primary"
+        <button
+          type="button"
+          onClick={onOpenDialog}
+          className="min-w-0 flex-1 cursor-pointer truncate text-left text-sm font-medium text-foreground hover:text-primary"
         >
           {scriptName(row.current.script_id)} #{row.text_gesture_id} · v{row.current.revision}
-        </Link>
+        </button>
+        {review.isTransfer ? (
+          <span
+            title="Zero-LLM deterministic sign transfer"
+            className="inline-flex items-center gap-0.5 rounded-full border border-emerald-500/40 px-1.5 py-px text-[10px] font-medium text-emerald-700 dark:text-emerald-400"
+          >
+            <ZapIcon className="size-2.5" />
+            Transfer
+          </span>
+        ) : null}
         {row.chat_id ? (
           <Link
             to="/admin/agents/$chatId"
@@ -183,7 +185,7 @@ function ReviewCard({
             <GesturePreview
               gestures={savedNow}
               backgroundSrc={review.currentBackground}
-              inspect={review.compare}
+              onInspect={onOpenDialog}
             />
           ) : (
             <p className="flex aspect-square items-center justify-center rounded-lg border border-dashed text-xs text-muted-foreground">
@@ -198,7 +200,7 @@ function ReviewCard({
           <GesturePreview
             gestures={proposed}
             backgroundSrc={review.proposalBackground}
-            inspect={review.compare}
+            onInspect={onOpenDialog}
           />
         </figure>
       </div>
@@ -210,17 +212,13 @@ function ReviewCard({
         </p>
       ) : null}
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" disabled={review.busy} onClick={() => review.accept(true)}>
-          {review.acceptPending ? <Spinner /> : null}
-          Accept & approve
+        <Button size="sm" disabled={review.busy || review.changedSinceRun} onClick={review.accept}>
+          {review.acceptPending ? <Spinner /> : <CheckIcon />}
+          Accept
         </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={review.busy}
-          onClick={() => review.accept(false)}
-        >
-          Apply as unreviewed
+        <Button size="sm" variant="outline" onClick={onOpenDialog}>
+          <ExpandIcon />
+          Review
         </Button>
         <Button size="sm" variant="ghost" disabled={review.busy} onClick={review.reject}>
           {review.rejectPending ? <Spinner /> : null}
@@ -237,23 +235,23 @@ const iconLink = cn(
 );
 
 /**
- * A proposal as a small tile for the series and sign views: the proposed strokes (a click
- * inspects them, beside what is saved now when it replaces strokes), the summary clamped to
- * two lines, Accept / Reject, and links to its chat and gesture.
+ * Compact proposal tile for the By-base / By-sign Series Board. Clicking the preview or Review
+ * opens the Run-First Review Dialog preloaded with the whole group starting at this tile.
  */
 function ReviewTile({
   row,
   batchId,
   selected,
-  onToggle
+  onToggle,
+  onOpenDialog
 }: {
   row: ProposalRow;
   batchId: number;
   selected: boolean;
   onToggle: () => void;
+  onOpenDialog: () => void;
 }) {
   const review = useProposalReview(row, batchId);
-  const [summaryOpen, setSummaryOpen] = useState(false);
   const replacing = review.savedNow.length > 0;
   const text = row.current.text;
 
@@ -262,7 +260,7 @@ function ReviewTile({
       className={cn(
         'flex min-w-0 flex-col gap-1.5 rounded-lg border p-2 transition-colors',
         selected ? 'border-primary/50 bg-primary/5' : 'border-border/70',
-        review.changedSinceRun && 'ring-1 ring-amber-500/60'
+        (review.changedSinceRun || replacing) && 'border-amber-500/50'
       )}
     >
       <div className="flex items-center gap-1.5">
@@ -271,12 +269,27 @@ function ReviewTile({
           onCheckedChange={(next) => next !== selected && onToggle()}
           aria-label={`Select ${text}`}
         />
-        <span className="min-w-0 truncate text-base leading-none font-medium">{text}</span>
-        <span
-          className="ml-auto shrink-0 text-[11px] text-muted-foreground tabular-nums"
-          title={`${review.proposed.length} strokes proposed`}
+        <button
+          type="button"
+          onClick={onOpenDialog}
+          className="min-w-0 cursor-pointer truncate text-base leading-none font-medium hover:text-primary"
         >
-          {review.proposed.length} str
+          {text}
+        </button>
+        <span
+          className="ml-auto inline-flex shrink-0 items-center gap-0.5 text-[10.5px] text-muted-foreground tabular-nums"
+          title={
+            review.isTransfer
+              ? `Zero-LLM sign transfer · ${review.proposed.length} strokes`
+              : `LLM trace · ${review.proposed.length} strokes`
+          }
+        >
+          {review.isTransfer ? (
+            <ZapIcon className="size-3 text-emerald-600 dark:text-emerald-400" />
+          ) : (
+            <SparklesIcon className="size-3 text-primary/70" />
+          )}
+          {review.proposed.length}s
         </span>
       </div>
       <div className="relative">
@@ -284,7 +297,7 @@ function ReviewTile({
           size="thumb"
           gestures={review.proposed}
           backgroundSrc={review.proposalBackground}
-          inspect={review.compare}
+          onInspect={onOpenDialog}
         />
         {replacing || review.changedSinceRun ? (
           <div className="pointer-events-none absolute top-1 left-1 flex flex-col items-start gap-1">
@@ -299,7 +312,7 @@ function ReviewTile({
             ) : null}
             {replacing ? (
               <span
-                title={`Replaces ${review.savedNow.length} saved strokes — click the preview to compare`}
+                title={`Replaces ${review.savedNow.length} saved strokes — click to compare in dialog`}
                 className="pointer-events-auto rounded-md border border-amber-500/40 bg-background/90 px-1 py-px text-[10px] leading-4 font-medium text-amber-700 dark:text-amber-300"
               >
                 Replaces {review.savedNow.length}
@@ -308,24 +321,12 @@ function ReviewTile({
           </div>
         ) : null}
       </div>
-      <button
-        type="button"
-        title={row.proposal.summary}
-        aria-expanded={summaryOpen}
-        onClick={() => setSummaryOpen((open) => !open)}
-        className={cn(
-          'min-h-8 cursor-pointer text-left text-[11px] leading-4 text-muted-foreground hover:text-foreground',
-          !summaryOpen && 'line-clamp-2'
-        )}
-      >
-        {row.proposal.summary}
-      </button>
-      <div className="mt-auto flex items-center gap-0.5">
+      <div className="mt-auto flex items-center gap-1">
         <Button
           size="xs"
-          disabled={review.busy}
-          onClick={() => review.accept(true)}
-          title="Accept & approve"
+          disabled={review.busy || review.changedSinceRun}
+          onClick={review.accept}
+          title="Accept & save"
         >
           {review.acceptPending ? <Spinner /> : <CheckIcon />}
           Accept
@@ -341,39 +342,39 @@ function ReviewTile({
           {review.rejectPending ? <Spinner /> : <XIcon />}
         </Button>
         <span className="flex-1" />
+        <Button
+          size="icon-xs"
+          variant="ghost"
+          onClick={onOpenDialog}
+          aria-label={`Review ${text}`}
+          title="Open in review dialog"
+          className="text-muted-foreground"
+        >
+          <ExpandIcon />
+        </Button>
         {row.chat_id ? (
           <Link
             to="/admin/agents/$chatId"
             params={{ chatId: row.chat_id }}
             className={iconLink}
             aria-label={`Chat of ${text}`}
-            title="Open its chat"
+            title="Open chat"
           >
             <MessagesSquareIcon />
           </Link>
         ) : null}
-        <Link
-          to="/admin/agents/gestures/$gestureId"
-          params={{ gestureId: String(row.text_gesture_id) }}
-          className={iconLink}
-          aria-label={`Gesture ${text}`}
-          title={`${scriptName(row.current.script_id)} #${row.text_gesture_id} · v${row.current.revision}`}
-        >
-          <ExternalLinkIcon />
-        </Link>
       </div>
     </li>
   );
 }
 
-/** A group's heading: the series' base or the sign on ◌, and its script. */
 function groupTitle(group: ReviewGroup<GroupedRow>) {
   return group.kind === 'standalone' ? 'Standalone' : group.label;
 }
 
 /**
- * One series or sign: a heading with its checkbox, count and "Accept group", then its tiles.
- * "Accept" takes the group's selected proposals when some are, else the whole group.
+ * One series or sign group: heading with checkbox, transfer/replace summary, `Step through`
+ * (opens the Run-First Review Dialog on this group), and 1-click `Accept group`.
  */
 function ReviewGroupSection({
   group,
@@ -381,6 +382,7 @@ function ReviewGroupSection({
   selected,
   setSelected,
   onAccept,
+  onOpenGroupDialog,
   pending,
   disabled
 }: {
@@ -389,6 +391,7 @@ function ReviewGroupSection({
   selected: ReadonlySet<number>;
   setSelected: (ids: number[], on: boolean) => void;
   onAccept: (ids: number[]) => void;
+  onOpenGroupDialog: (startIndex: number) => void;
   pending: boolean;
   disabled: boolean;
 }) {
@@ -399,12 +402,15 @@ function ReviewGroupSection({
   const replacing = group.items.filter((item) =>
     item.row.current.gestures.some((gesture) => gesture.points.length > 0)
   ).length;
+  const transferred = group.items.filter((item) =>
+    isSignTransferToolCallId(item.row.tool_call_id)
+  ).length;
   const title = groupTitle(group);
   const acceptIds = picked.length > 0 ? picked : ids;
 
   return (
     <section className="flex flex-col gap-2">
-      <header className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-muted/50 px-2 py-1.5">
+      <header className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-muted/50 px-2.5 py-1.5">
         <Checkbox
           checked={all}
           indeterminate={picked.length > 0 && !all}
@@ -438,41 +444,53 @@ function ReviewGroupSection({
         <span className="text-xs text-muted-foreground tabular-nums">
           {picked.length > 0 ? `${picked.length} of ${ids.length}` : ids.length}
         </span>
+        {transferred > 0 ? (
+          <span className="inline-flex items-center gap-0.5 rounded-md border border-emerald-500/40 px-1.5 py-px text-[10px] leading-4 font-medium text-emerald-700 dark:text-emerald-400">
+            <ZapIcon className="size-2.5" />
+            {transferred} transferred
+          </span>
+        ) : null}
         {replacing > 0 ? (
           <span
             title="Proposals that replace strokes saved now"
-            className="rounded-md border border-amber-500/40 px-1 py-px text-[10px] leading-4 font-medium text-amber-700 dark:text-amber-300"
+            className="rounded-md border border-amber-500/40 px-1.5 py-px text-[10px] leading-4 font-medium text-amber-700 dark:text-amber-300"
           >
             {replacing} replace saved
           </span>
         ) : null}
-        <Button
-          size="xs"
-          variant={picked.length > 0 ? 'default' : 'outline'}
-          className="ml-auto"
-          disabled={disabled}
-          onClick={() => onAccept(acceptIds)}
-          title={
-            picked.length > 0 && !all
-              ? 'Accept & approve the ones selected in this group'
-              : 'Accept & approve every proposal in this group'
-          }
-        >
-          {pending ? <Spinner /> : null}
-          {picked.length > 0 && !all
-            ? `Accept selected (${picked.length})`
-            : `Accept group (${ids.length})`}
-        </Button>
+        <div className="ml-auto flex items-center gap-1.5">
+          <Button size="xs" variant="ghost" onClick={() => onOpenGroupDialog(0)}>
+            <ExpandIcon />
+            Step through
+          </Button>
+          <Button
+            size="xs"
+            variant={picked.length > 0 ? 'default' : 'outline'}
+            disabled={disabled}
+            onClick={() => onAccept(acceptIds)}
+            title={
+              picked.length > 0 && !all
+                ? 'Accept the selected proposals in this group'
+                : 'Accept every proposal in this group'
+            }
+          >
+            {pending ? <Spinner /> : <CheckIcon />}
+            {picked.length > 0 && !all
+              ? `Accept selected (${picked.length})`
+              : `Accept group (${ids.length})`}
+          </Button>
+        </div>
       </header>
       {open ? (
         <ul className="grid list-none grid-cols-2 gap-2 p-0 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
-          {group.items.map((item) => (
+          {group.items.map((item, idx) => (
             <ReviewTile
               key={item.id}
               row={item.row}
               batchId={batchId}
               selected={selected.has(item.id)}
               onToggle={() => setSelected([item.id], !selected.has(item.id))}
+              onOpenDialog={() => onOpenGroupDialog(idx)}
             />
           ))}
         </ul>
@@ -482,26 +500,23 @@ function ReviewGroupSection({
 }
 
 /**
- * The review grid of a batch: every proposal with what is saved now, a checkbox per proposal,
- * and "Accept selected" for the bulk. Expansions (का कि … under क) can be reviewed by series
- * or by sign in compact tiles, each group with its own "Accept group". Only mounted on the
- * To-review tab, so the proposals query runs only there.
+ * The Series Review Board of a batch: grouped by base, by sign, or flat. Supports 1-click
+ * Accept, Accept group, Accept all clean, and opening any tile or group inside the Run-First
+ * Review Dialog with J/K keyboard stepping.
  */
 export function BatchReviewGrid({
   batchId,
   visibleIds
 }: {
   batchId: number;
-  /** Items the page's script and category filters keep */
   visibleIds: ReadonlySet<number>;
 }) {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
+  const { openReview } = useReviewDialog();
   const proposals_q = useQuery(trpc.agents.batch_proposals.queryOptions({ batch_id: batchId }));
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
-  /** null: the default for what is listed (by base for expansions) */
   const [pickedView, setPickedView] = useState<ReviewView | null>(null);
-  /** What a bulk accept runs on: 'all' (the page's button) or a group's key */
   const [pendingKey, setPendingKey] = useState<string | null>(null);
 
   const bulk_mut = useMutation(trpc.agents.accept_batch_item.mutationOptions());
@@ -524,7 +539,7 @@ export function BatchReviewGrid({
       ),
     [proposals_q.data, visibleIds]
   );
-  // from every listed proposal, reviewed ones too, so accepting a series does not flip the view
+
   const defaultView = useMemo(
     () =>
       defaultReviewView(
@@ -539,8 +554,8 @@ export function BatchReviewGrid({
   const view = pickedView ?? defaultView;
   const groups = useMemo(() => groupProposals(rows, view), [rows, view]);
   const selected = useMemo(() => new Set(selectedIds), [selectedIds]);
-  // a proposal reviewed or filtered away no longer counts as selected
   const selectedRows = rows.filter((row) => selected.has(row.id));
+  const cleanRows = useMemo(() => rows.filter((entry) => isCleanProposal(entry.row)), [rows]);
 
   const setSelected = (ids: number[], on: boolean) =>
     setSelectedIds((current) => {
@@ -556,13 +571,12 @@ export function BatchReviewGrid({
     if (ids.length === 0) return;
     setPendingKey(key);
     let ok = 0;
-    // the ones that failed stay selected, with the first reason shown
     const accepted: number[] = [];
     const failed: number[] = [];
     let firstError = '';
     for (const itemId of ids) {
       try {
-        await bulk_mut.mutateAsync({ item_id: itemId, approve: true });
+        await bulk_mut.mutateAsync({ item_id: itemId });
         ok += 1;
         accepted.push(itemId);
       } catch (error) {
@@ -592,7 +606,11 @@ export function BatchReviewGrid({
     );
   }
   if (rows.length === 0) {
-    return <p className="py-6 text-center text-sm text-muted-foreground">Nothing to review.</p>;
+    return (
+      <p className="py-10 text-center text-sm text-muted-foreground">
+        No proposals waiting for review.
+      </p>
+    );
   }
   const allSelected = selectedRows.length === rows.length;
   const bulkPending = pendingKey !== null;
@@ -607,7 +625,9 @@ export function BatchReviewGrid({
           aria-label="Select all proposals"
         />
         <span className="flex-1 text-xs text-muted-foreground">
-          {selectedRows.length} of {rows.length} selected
+          {selectedRows.length > 0
+            ? `${selectedRows.length} of ${rows.length} selected`
+            : `${rows.length} proposals`}
         </span>
         <Tabs
           value={view}
@@ -623,29 +643,54 @@ export function BatchReviewGrid({
             ))}
           </TabsList>
         </Tabs>
-        <Button
-          size="sm"
-          disabled={selectedRows.length === 0 || bulkPending}
-          onClick={() =>
-            void acceptIds(
-              selectedRows.map((row) => row.id),
-              'all'
-            )
-          }
-        >
-          {pendingKey === 'all' ? <Spinner /> : null}
-          Accept selected ({selectedRows.length})
-        </Button>
+        {selectedRows.length > 0 ? (
+          <Button
+            size="sm"
+            disabled={bulkPending}
+            onClick={() =>
+              void acceptIds(
+                selectedRows.map((row) => row.id),
+                'selected'
+              )
+            }
+          >
+            {pendingKey === 'selected' ? <Spinner /> : <CheckIcon />}
+            Accept selected ({selectedRows.length})
+          </Button>
+        ) : cleanRows.length > 0 ? (
+          <Button
+            size="sm"
+            disabled={bulkPending}
+            onClick={() =>
+              void acceptIds(
+                cleanRows.map((row) => row.id),
+                'clean'
+              )
+            }
+            title="Accept all proposals for empty gestures that haven't conflicted"
+          >
+            {pendingKey === 'clean' ? <Spinner /> : <CheckIcon />}
+            Accept all clean ({cleanRows.length})
+          </Button>
+        ) : null}
       </div>
+
       {view === 'flat' ? (
         <ul className="grid list-none gap-3 p-0 sm:grid-cols-2">
-          {rows.map(({ id, row }) => (
+          {rows.map(({ id, row }, idx) => (
             <ReviewCard
               key={id}
               row={row}
               batchId={batchId}
               selected={selected.has(id)}
               onToggle={() => setSelected([id], !selected.has(id))}
+              onOpenDialog={() =>
+                openReview({
+                  gestureIds: rows.map((r) => r.row.text_gesture_id),
+                  index: idx,
+                  batchId
+                })
+              }
             />
           ))}
         </ul>
@@ -658,6 +703,13 @@ export function BatchReviewGrid({
             selected={selected}
             setSelected={setSelected}
             onAccept={(ids) => void acceptIds(ids, group.key)}
+            onOpenGroupDialog={(startIndex) =>
+              openReview({
+                gestureIds: group.items.map((item) => item.row.text_gesture_id),
+                index: startIndex,
+                batchId
+              })
+            }
             pending={pendingKey === group.key}
             disabled={bulkPending}
           />

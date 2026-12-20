@@ -1,6 +1,5 @@
-import { useMemo, useState, type ComponentProps } from 'react';
+import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
 import { ChevronDownIcon, Columns2Icon, CrosshairIcon, ExternalLinkIcon } from 'lucide-react';
 import { useTRPC } from '~/api/client';
 import type { ProposedGesture } from '~/agents/gesture_creator/schemas';
@@ -21,7 +20,7 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from '~/components/ui/popover';
 import { get_script_from_id } from '~/state/lang_list';
 import type { Gesture } from '~/tools/stroke_data/types';
-import { ReviewBadge } from '../gesture_hub/ReviewBadge';
+import { useOptionalReviewDialog } from '../review/ReviewDialogContext';
 import { ApplyGestureDialog } from './ApplyGestureDialog';
 import { useGlyphBackground } from './use_glyph_background';
 
@@ -69,7 +68,6 @@ function CompareDialog({
   saved: Gesture[];
   proposal: ProposedGesture | null;
   background?: string;
-  /** Undefined while the gesture loads */
   revision: number | undefined;
 }) {
   const inspect: InspectOptions = {
@@ -179,10 +177,9 @@ type FocusGestureRow = {
   text: string;
   script_id: number;
   revision: number;
-  review_status: ComponentProps<typeof ReviewBadge>['status'];
 };
 
-/** The focused gesture: its saved strokes, script, version and review state. */
+/** The focused gesture: its saved strokes, script, and version. */
 function FocusLabel({
   gestureId,
   gesture,
@@ -198,10 +195,8 @@ function FocusLabel({
     ? [
         `${get_script_from_id(gesture.script_id) ?? gesture.script_id} #${gestureId}`,
         `v${gesture.revision}`,
-        saved.length === 0 ? 'no strokes yet' : null
-      ]
-        .filter(Boolean)
-        .join(' · ')
+        saved.length > 0 ? `${saved.length} strokes` : 'no strokes yet'
+      ].join(' · ')
     : `#${gestureId}`;
   return (
     <>
@@ -223,50 +218,13 @@ function FocusLabel({
         <span className="text-lg leading-none font-semibold">{gesture?.text ?? '…'}</span>
         <span className="truncate text-xs text-muted-foreground">{details}</span>
       </span>
-      <ReviewBadge status={gesture?.review_status ?? null} strokes={saved.length} />
-    </>
-  );
-}
-
-/** Links to the gesture's hub, and (on the agents page) its editor. */
-function FocusLinks({ gestureId, compact }: { gestureId: number; compact: boolean }) {
-  return (
-    <>
-      <Button
-        variant="ghost"
-        size="xs"
-        nativeButton={false}
-        render={
-          <Link
-            to="/admin/agents/gestures/$gestureId"
-            params={{ gestureId: String(gestureId) }}
-            target={compact ? '_blank' : undefined}
-          />
-        }
-      >
-        Hub
-      </Button>
-      {compact ? null : (
-        <Button
-          variant="ghost"
-          size="xs"
-          nativeButton={false}
-          render={
-            <a href={`/gestures/edit/${gestureId}?agent=list`} target="_blank" rel="noreferrer" />
-          }
-        >
-          Editor
-          <ExternalLinkIcon />
-        </Button>
-      )}
     </>
   );
 }
 
 /**
- * The strip under a focused chat's header: the gesture it works on with its saved version and
- * review state, every proposal of the chat (apply any of them), a saved-vs-latest comparison,
- * and links to the gesture's hub and editor.
+ * The strip under a focused chat's header: the gesture it works on, every proposal of the chat,
+ * a saved-vs-latest comparison, and quick dialog / editor actions.
  */
 export function FocusBar({
   gestureId,
@@ -275,10 +233,10 @@ export function FocusBar({
 }: {
   gestureId: number;
   messages: AgentUIMessage[];
-  /** In the editor's panel: no editor link, tighter layout */
   compact: boolean;
 }) {
   const trpc = useTRPC();
+  const reviewDialog = useOptionalReviewDialog();
   const gesture_q = useQuery(trpc.agents.get_gesture.queryOptions({ id: gestureId }));
   const gesture = gesture_q.data;
   const background = useGlyphBackground(gesture ?? null);
@@ -286,7 +244,6 @@ export function FocusBar({
   const applied = useAppliedRevisions(gestureId);
   const [comparing, setComparing] = useState(false);
   const [applying, setApplying] = useState<ChatProposal | null>(null);
-  /** A proposal of the popover opened in the inspector (beside the saved version) */
   const [inspecting, setInspecting] = useState<{ item: ChatProposal; number: number } | null>(null);
   const saved = gesture ? savedStrokes(gesture.gestures) : [];
   const latest = proposals.at(-1) ?? null;
@@ -331,7 +288,29 @@ export function FocusBar({
           <Columns2Icon />
           {compact ? null : 'Compare'}
         </Button>
-        <FocusLinks gestureId={gestureId} compact={compact} />
+        {reviewDialog ? (
+          <Button
+            variant="ghost"
+            size="xs"
+            onClick={() => reviewDialog.openSingleReview(gestureId)}
+            title="Open review dialog (notes, history, practice)"
+          >
+            Details
+          </Button>
+        ) : null}
+        {compact ? null : (
+          <Button
+            variant="ghost"
+            size="xs"
+            nativeButton={false}
+            render={
+              <a href={`/gestures/edit/${gestureId}?agent=list`} target="_blank" rel="noreferrer" />
+            }
+          >
+            Editor
+            <ExternalLinkIcon />
+          </Button>
+        )}
       </div>
 
       <CompareDialog

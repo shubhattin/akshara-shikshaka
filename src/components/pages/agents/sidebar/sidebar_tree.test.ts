@@ -11,7 +11,6 @@ const g = (over: Partial<SidebarGesture> & { id: number }): SidebarGesture => ({
   text: `g${over.id}`,
   text_key: `k${over.id}`,
   script_id: 1,
-  review_status: 'unreviewed',
   revision: 1,
   updated_at: '2026-10-01T00:00:00Z',
   strokes: 3,
@@ -20,6 +19,7 @@ const g = (over: Partial<SidebarGesture> & { id: number }): SidebarGesture => ({
   chats: 1,
   latest_activity: '2026-10-01T00:00:00Z',
   streaming: false,
+  has_pending_chat_proposal: false,
   batches: [],
   ...over
 });
@@ -91,8 +91,8 @@ describe('buildSidebarTree', () => {
 
   it('lists a gesture under "To review" only in the batch whose proposal waits', () => {
     const gestures = [
-      g({ id: 1, batches: [batch(2, 'proposed'), batch(1, 'applied')] }),
-      g({ id: 2, review_status: 'approved', batches: [batch(1, 'superseded')] })
+      g({ id: 1, strokes: 0, batches: [batch(2, 'proposed'), batch(1, 'applied')] }),
+      g({ id: 2, strokes: 3, batches: [batch(1, 'superseded')] })
     ];
     const toReview = buildSidebarTree(
       gestures,
@@ -104,7 +104,7 @@ describe('buildSidebarTree', () => {
     const either = buildSidebarTree(
       gestures,
       categories,
-      { mode: 'batch', script: 'all', statuses: ['to_review', 'approved'] },
+      { mode: 'batch', script: 'all', statuses: ['to_review', 'saved'] },
       name
     );
     expect(either.map((t) => [t.key, ids(t.entries)])).toEqual([
@@ -118,10 +118,10 @@ describe('buildSidebarTree', () => {
       [
         g({ id: 1, latest_activity: '2026-10-02T00:00:00Z' }),
         g({ id: 2, latest_activity: '2026-10-03T00:00:00Z' }),
-        g({ id: 3, review_status: 'approved' })
+        g({ id: 3, strokes: 0 })
       ],
       categories,
-      { mode: 'recent', script: 'all', statuses: ['unreviewed'] },
+      { mode: 'recent', script: 'all', statuses: ['saved'] },
       name
     );
     expect(ids(tree[0]!.entries)).toEqual([2, 1]);
@@ -136,12 +136,20 @@ describe('buildSidebarTree', () => {
 });
 
 describe('status chips', () => {
-  it('count review states only for gestures with strokes', () => {
-    expect(matchesStatus(g({ id: 1, strokes: 0 }), 'unreviewed')).toBe(false);
+  it('distinguishes to_review (batch or chat), saved, and empty', () => {
+    expect(matchesStatus(g({ id: 1, strokes: 0 }), 'saved')).toBe(false);
     expect(matchesStatus(g({ id: 1, strokes: 0 }), 'empty')).toBe(true);
     expect(matchesStatus(g({ id: 1, batches: [batch(1, 'proposed')] }), 'to_review')).toBe(true);
+    expect(matchesStatus(g({ id: 1, has_pending_chat_proposal: true }), 'to_review')).toBe(true);
     expect(
-      statusCounts([g({ id: 1 }), g({ id: 2, script_id: 2, review_status: 'approved' })], 1)
-    ).toEqual({ to_review: 0, unreviewed: 1, needs_work: 0, approved: 0, empty: 0 });
+      statusCounts(
+        [
+          g({ id: 1, strokes: 3 }),
+          g({ id: 2, strokes: 0, has_pending_chat_proposal: true }),
+          g({ id: 3, script_id: 2, strokes: 3 })
+        ],
+        1
+      )
+    ).toEqual({ to_review: 1, saved: 1, empty: 1 });
   });
 });

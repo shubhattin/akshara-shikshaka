@@ -45,6 +45,7 @@ import {
 import { Button } from '~/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '~/components/ui/dialog';
 import { Input } from '~/components/ui/input';
+import { DictateButton, withDictation } from '~/components/voice/DictateButton';
 import { Skeleton } from '~/components/ui/skeleton';
 import { Spinner } from '~/components/ui/spinner';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '~/components/ui/tabs';
@@ -429,6 +430,10 @@ function ReviewStage({
           }
           disabled={steerDisabled}
           className="h-8 border-0 bg-transparent shadow-none focus-visible:ring-0"
+        />
+        <DictateButton
+          disabled={steerDisabled}
+          onText={(spoken) => onSteerTextChange(withDictation(steerText, spoken))}
         />
         <Button
           size="xs"

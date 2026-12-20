@@ -7,11 +7,15 @@ import { findBaseGesture, getGestureForAgent } from '~/agents/server/gestures';
 import type { AgentUIMessage } from '~/agents/ui_message';
 import { appRuntime } from '~/effect/runtime';
 import {
+  imageParts,
+  inspectGlyphContent,
+  isSavedNote
+} from '~/agents/gesture_creator/model_output';
+import {
   inspect_glyph_input_schema,
   propose_gesture_input_schema,
   suggest_gesture_note_input_schema,
   trace_strokes_input_schema,
-  type HarnessImages,
   type InspectGlyphInput,
   type InspectGlyphOutput,
   type ProposeGestureInput,
@@ -27,84 +31,18 @@ import {
  * `toModelOutput` turns the stored images into image parts and drops stroke points.
  */
 
-type ContentPart =
-  | { type: 'text'; text: string }
-  | { type: 'image-data'; data: string; mediaType: string };
-
-const IMAGE_CAPTIONS = {
-  glyph: 'The glyph on a grid in canvas coordinates (400×400 canvas, labels every 50).',
-  skeleton:
-    'Skeleton graph over the faint glyph: coloured, labelled edges (E…), black nodes (N…), dots ringed (D…).',
-  strokes:
-    'Your draft over the faint glyph: numbered at each start dot, arrows show direction; red dashes = glyph parts no stroke covers.',
-  order: 'Writing order: one panel per stroke, earlier strokes grey, the current one coloured.',
-  base: "The base akṣara's strokes that fit, moved onto this glyph (numbered as in `base.strokes`); red dashes = the ink they leave uncovered.",
-  closeups:
-    'Close-ups of the knots (K…) and crossings (N…–N…) with your strokes: check each loop is closed, turns the right way and crosses straight through.'
-} as const satisfies Record<string, string>;
-
-type HarnessImageCaptionName = keyof typeof IMAGE_CAPTIONS;
-
-function isCaptionName(name: string): name is HarnessImageCaptionName {
-  return name in IMAGE_CAPTIONS;
-}
-
-/** Human label for a harness image, falling back to the raw name. */
-function captionForImage(name: string): string {
-  return isCaptionName(name) ? IMAGE_CAPTIONS[name] : name;
-}
-
-/**
- * What older stored outputs carried about the strokes saved for the gesture (an image, a count,
- * scores against them). The agent works from the glyph alone, so it never sees them.
- */
-const SAVED_IMAGE = 'saved';
-const isSavedNote = (issue: string) => issue.startsWith('Note: ') && issue.includes('saved');
-
-function imageParts(
-  images: HarnessImages | undefined,
-  omitted: boolean | undefined
-): ContentPart[] {
-  if (omitted || !images) {
-    return [{ type: 'text', text: '(Images of this older call are omitted to save context.)' }];
-  }
-  return Object.entries(images).flatMap(([name, url]): ContentPart[] => {
-    if (name === SAVED_IMAGE) return [];
-    const match = /^data:(image\/[a-z]+);base64,(.+)$/.exec(url);
-    if (!match) return [];
-    return [
-      { type: 'text', text: captionForImage(name) },
-      { type: 'image-data', mediaType: match[1]!, data: match[2]! }
-    ];
-  });
-}
-
 const inspectGlyphTool = tool<InspectGlyphInput, InspectGlyphOutput>({
   description:
-    'Render a gesture\'s glyph exactly as learners see it and return its skeleton graph: nodes (pen ends, junctions), edges (centreline runs with ids), dots, knots (K…: round blobs of ink — filled-in loops, starting curls, ball ends), straight_through (edge ends that run straight into each other at junctions and crossings, "E5@N4" = edge E5 where it meets N4), plus images of the glyph on a grid and the labelled skeleton. For an akṣara built on another (का on क) it also returns `base`: the base\'s saved strokes moved onto this glyph, each with how well it fits. Call this first for a mentioned gesture.',
+    "Render a gesture's glyph exactly as learners see it and return its skeleton graph: nodes (pen ends, junctions), edges (centreline runs with ids), dots, knots (K…: round blobs of ink — filled-in loops, starting curls, ball ends), straight_through (edge ends that run straight into each other at junctions and crossings, \"E5@N4\" = edge E5 where it meets N4), plus images of the glyph on a grid and the labelled skeleton. For an akṣara built on another (का on क) it also returns `base`: the base's saved strokes moved onto this glyph, each with how well it fits. Call this first for a mentioned gesture; in a focused chat the server has already run it (<glyph_inspection> in the admin's message), so call it again only if the glyph changes.",
   inputSchema: inspect_glyph_input_schema,
   // produced by our own harness; stored as-is
   outputSchema: z.custom<InspectGlyphOutput>(),
-  toModelOutput: ({ output }) => {
-    // SAFETY: older stored outputs may still carry `existing_strokes`; it is dropped unseen.
-    const {
-      images,
-      images_omitted,
-      existing_strokes: _saved,
-      ...data
-    } = output as InspectGlyphOutput & {
-      existing_strokes?: number;
-    };
-    return {
-      type: 'content',
-      value: [{ type: 'text', text: JSON.stringify(data) }, ...imageParts(images, images_omitted)]
-    };
-  }
+  toModelOutput: ({ output }) => ({ type: 'content', value: inspectGlyphContent(output) })
 });
 
 const traceStrokesTool = tool<TraceStrokesInput, TraceStrokesOutput>({
   description:
-    'Draw a draft of the gesture: strokes in writing order, each a walk over the skeleton graph (path, optionally with knot loops "K1"), freehand waypoints, a dot, or a stroke of the base akṣara ({"base": n}). Returns self-checks (coverage of the glyph, ink, retracing, dots) and images of the draft, its order and close-ups of knots and crossings. Look at the images, fix and call again until it is right.',
+    'Draw a draft of the gesture: strokes in writing order, each a walk over the skeleton graph (path, optionally with knot loops "K1"), freehand waypoints, a dot, or a stroke of the base akṣara ({"base": n}). Returns self-checks (coverage of the glyph, ink, retracing, dots) and images of the draft, its order and close-ups of knots and crossings (a draft built on base strokes: no order strip, and close-ups only where its new strokes go). Look at the images, fix and call again until it is right.',
   inputSchema: trace_strokes_input_schema,
   outputSchema: z.custom<TraceStrokesOutput>(),
   toModelOutput: ({ toolCallId, output }) => {

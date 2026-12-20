@@ -2,7 +2,12 @@ import { describe, expect, it } from 'vitest';
 import type { Gesture } from '~/tools/stroke_data/types';
 import { alignBaseStrokes, baseTexts, BASE_STROKE_FIT } from './base_strokes';
 import { rasterizeGlyph } from './glyph_raster';
-import { createGestureHarness, type HarnessBaseGesture, type HarnessGesture } from './harness';
+import {
+  closeupsForDraft,
+  createGestureHarness,
+  type HarnessBaseGesture,
+  type HarnessGesture
+} from './harness';
 import { serverCanvasEnv } from './server_canvas.server';
 
 const signal = new AbortController().signal;
@@ -135,6 +140,21 @@ describe('harness with a base', () => {
       signal
     );
     expect(reversed.strokes[0]!.start).toEqual(first.end);
+    // the base strokes as they are: their knots and crossings are not looked at again, and
+    // their order is the base's…
+    expect(traced.images.closeups).toBeUndefined();
+    expect(traced.images.order).toBeUndefined();
+    // …which a draft drawn from the glyph alone gets close-ups of
+    const fromGlyph = await harness.trace(
+      {
+        gesture_id: 2,
+        strokes: inspected.edges.map((edge) => ({ path: [edge.from, edge.id, edge.to] }))
+      },
+      signal
+    );
+    expect(fromGlyph.images.closeups).toMatch(/^data:image\/png;base64,/);
+    expect(fromGlyph.images.order).toMatch(/^data:image\/png;base64,/);
+    expect(traced.images.strokes).toMatch(/^data:image\/png;base64,/);
     await expect(
       harness.trace({ gesture_id: 2, strokes: [{ base: n + 1 }] }, signal)
     ).rejects.toThrow(/no stroke/);
@@ -172,5 +192,29 @@ describe('harness with a base', () => {
     await expect(harness.trace({ gesture_id: 2, strokes: [{ base: 1 }] }, signal)).rejects.toThrow(
       /no base/
     );
+  });
+});
+
+describe('close-ups of a draft', () => {
+  const areas = [
+    { label: 'K1', x: 100, y: 100, r: 10 },
+    { label: 'N3–N4', x: 300, y: 300, r: 10 }
+  ];
+  const at = (x: number, y: number, fromBase: boolean) => ({
+    points: [x - 20, x, x + 20].map((px): [number, number] => [px, y]),
+    fromBase
+  });
+
+  it('shows every knot and crossing of a draft drawn from the glyph', () => {
+    expect(closeupsForDraft(areas, [at(100, 100, false)])).toEqual(areas);
+    const many = Array.from({ length: 9 }, (_, i) => ({ ...areas[0]!, label: `K${i}` }));
+    expect(closeupsForDraft(many, [at(100, 100, false)])).toHaveLength(6);
+  });
+
+  it('shows only the places the new strokes touch when the draft reuses base strokes', () => {
+    expect(closeupsForDraft(areas, [at(100, 100, true), at(300, 300, false)])).toEqual([areas[1]]);
+    expect(closeupsForDraft(areas, [at(100, 100, true), at(300, 300, true)])).toEqual([]);
+    // a new stroke through the base's knot (e.g. a sign that runs on from it) keeps it
+    expect(closeupsForDraft(areas, [at(100, 100, true), at(100, 100, false)])).toEqual([areas[0]]);
   });
 });

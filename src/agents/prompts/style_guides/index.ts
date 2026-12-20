@@ -57,7 +57,8 @@ export function styleGuideEntries(): { scripts: script_list_type[]; markdown: st
 }
 
 /** The style guide block for a script, as the model reads it. */
-export function styleGuideBlock(script: script_list_type): string {
-  const guide = (STYLE_GUIDES.get(script) ?? NO_GUIDE).trim();
+export function styleGuideBlock(script: script_list_type | (string & {})): string {
+  // SAFETY: a name outside the list simply has no guide (the Map lookup misses).
+  const guide = (STYLE_GUIDES.get(script as script_list_type) ?? NO_GUIDE).trim();
   return `<${STYLE_GUIDE_TAG} script="${script}">\n${guide}\n</${STYLE_GUIDE_TAG}>`;
 }

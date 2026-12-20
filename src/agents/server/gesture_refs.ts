@@ -87,6 +87,14 @@ export function guidedScripts(messages: readonly AgentUIMessage[]): Set<number> 
   return out;
 }
 
+/** Scripts a new mention needs no style guide for: the chat or its instructions carry it. */
+export function guidedBefore(
+  earlier: readonly AgentUIMessage[],
+  inInstructions: ReadonlySet<number>
+): Set<number> {
+  return new Set([...guidedScripts(earlier), ...inInstructions]);
+}
+
 /** Drop the saved-stroke summary from mentions stored before the Gesture Creator stopped seeing it. */
 function hideSavedStrokes(context: string): string {
   const lines = context.split('\n');
@@ -103,6 +111,36 @@ export function withoutSavedStrokes(messages: AgentUIMessage[]): AgentUIMessage[
     parts: message.parts.map((part) =>
       part.type === 'data-gesture_ref' && part.data.context
         ? { ...part, data: { ...part.data, context: hideSavedStrokes(part.data.context) } }
+        : part
+    )
+  }));
+}
+
+/** Drop a script's style guide block from a mention's context. */
+function hideStyleGuide(context: string): string {
+  return context.replace(
+    new RegExp(`\\n?<${STYLE_GUIDE_TAG}[ >][\\s\\S]*?</${STYLE_GUIDE_TAG}>`, 'g'),
+    ''
+  );
+}
+
+/**
+ * Mentions without the style guides the instructions already carry: a focused chat has its
+ * script's guide among the system messages, but chats stored before that sent it with the first
+ * mention too.
+ */
+export function withoutStyleGuides(
+  messages: AgentUIMessage[],
+  inInstructions: ReadonlySet<number>
+): AgentUIMessage[] {
+  if (inInstructions.size === 0) return messages;
+  return messages.map((message) => ({
+    ...message,
+    parts: message.parts.map((part) =>
+      part.type === 'data-gesture_ref' &&
+      part.data.context &&
+      inInstructions.has(part.data.script_id)
+        ? { ...part, data: { ...part.data, context: hideStyleGuide(part.data.context) } }
         : part
     )
   }));
@@ -142,17 +180,19 @@ const loadRefGestures = Effect.fn('agents.load_ref_gestures')(function* (ids: nu
 /**
  * Fill each `@` mention with its gesture rendered for the model. Mentions of gestures that no
  * longer exist are dropped. In the Gesture Creator the first mention of each script also carries
- * that script's style guide.
+ * that script's style guide, unless the instructions already do.
  */
 export const resolveGestureRefs = Effect.fn('agents.resolve_gesture_refs')(function* (
   refs: GestureRefData[],
   kind: AgentKind,
   /** The chat so far: a script's style guide is sent with its first mention only */
-  earlier: readonly AgentUIMessage[]
+  earlier: readonly AgentUIMessage[],
+  /** Scripts whose guide the instructions carry (a focused chat's script): never sent again */
+  inInstructions: ReadonlySet<number> = new Set()
 ) {
   if (refs.length === 0) return [];
   const creator = kind === 'gesture_creator';
-  const guided = guidedScripts(earlier);
+  const guided = guidedBefore(earlier, inInstructions);
   const rows = yield* loadRefGestures([...new Set(refs.map((ref) => ref.id))]);
   const byId = new Map(rows.map((row) => [row.id, row]));
   return refs.flatMap((ref): GestureRefData[] => {

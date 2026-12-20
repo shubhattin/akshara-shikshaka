@@ -150,7 +150,29 @@ function closeupAreas(graph: SkeletonGraph): CloseupArea[] {
       }
     ];
   });
-  return [...knots, ...crossings].slice(0, 6);
+  return [...knots, ...crossings];
+}
+
+/** A base stroke reused as it is (a reversed one turns its loops the other way: check it). */
+const isKeptBase = (spec: StrokeSpec) => 'base' in spec && !spec.reverse;
+
+/** At most this many close-ups per trace. */
+const MAX_CLOSEUPS = 6;
+
+/**
+ * The close-ups worth showing for a draft. A draft that reuses base strokes (`{"base": n}`)
+ * as they are only shows the places its other strokes touch: the base's knots and crossings are already
+ * saved and checked, and each close-up image costs as much as a full one.
+ */
+export function closeupsForDraft(
+  areas: CloseupArea[],
+  strokes: { points: readonly Pt[]; fromBase: boolean }[]
+): CloseupArea[] {
+  if (!strokes.some((s) => s.fromBase)) return areas.slice(0, MAX_CLOSEUPS);
+  const drawn = strokes.filter((s) => !s.fromBase);
+  const touches = (area: CloseupArea) =>
+    drawn.some((s) => s.points.some((p) => dist(p, [area.x, area.y]) <= area.r));
+  return areas.filter(touches).slice(0, MAX_CLOSEUPS);
 }
 
 /**
@@ -347,11 +369,17 @@ export function createGestureHarness(deps: {
 
   async function trace(input: TraceStrokesInput, signal: AbortSignal): Promise<TraceStrokesOutput> {
     const { output, mask, graph, drawn, gaps } = await traceCore(input, signal);
-    output.images = {
-      strokes: renderStrokesImage(env, mask, drawn, { uncovered: gaps, view }),
-      order: renderOrderStrip(env, mask, drawn, graph.box, view)
-    };
-    const areas = closeupAreas(graph);
+    const fromBase = input.strokes.map(isKeptBase);
+    output.images = { strokes: renderStrokesImage(env, mask, drawn, { uncovered: gaps, view }) };
+    // A draft built on base strokes keeps the base's order: the numbers on the strokes image
+    // show where the new strokes go, so the order strip (one more image) is left out.
+    if (!fromBase.some(Boolean)) {
+      output.images.order = renderOrderStrip(env, mask, drawn, graph.box, view);
+    }
+    const areas = closeupsForDraft(
+      closeupAreas(graph),
+      drawn.map((stroke, i) => ({ points: stroke.points, fromBase: fromBase[i]! }))
+    );
     if (areas.length > 0) output.images.closeups = renderCloseups(env, mask, drawn, areas);
     return output;
   }

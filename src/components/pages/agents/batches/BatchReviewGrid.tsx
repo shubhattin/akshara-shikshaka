@@ -142,13 +142,17 @@ function ReviewCard({
   batchId,
   selected,
   onToggle,
-  onOpenDialog
+  onOpenDialog,
+  onRequestAccept,
+  onRequestReject
 }: {
   row: ProposalRow;
   batchId: number;
   selected: boolean;
   onToggle: () => void;
   onOpenDialog: () => void;
+  onRequestAccept: (row: ProposalRow, accept: () => void) => void;
+  onRequestReject: (row: ProposalRow, reject: () => void) => void;
 }) {
   const review = useProposalReview(row, batchId);
   const { savedNow, proposed } = review;
@@ -224,7 +228,11 @@ function ReviewCard({
         </p>
       ) : null}
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" disabled={review.busy || review.changedSinceRun} onClick={review.accept}>
+        <Button
+          size="sm"
+          disabled={review.busy || review.changedSinceRun}
+          onClick={() => onRequestAccept(row, review.accept)}
+        >
           {review.acceptPending ? <Spinner /> : <CheckIcon />}
           Accept
         </Button>
@@ -232,7 +240,12 @@ function ReviewCard({
           <ExpandIcon />
           Review
         </Button>
-        <Button size="sm" variant="ghost" disabled={review.busy} onClick={review.reject}>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={review.busy}
+          onClick={() => onRequestReject(row, review.reject)}
+        >
           {review.rejectPending ? <Spinner /> : null}
           Reject
         </Button>
@@ -255,13 +268,17 @@ function ReviewTile({
   batchId,
   selected,
   onToggle,
-  onOpenDialog
+  onOpenDialog,
+  onRequestAccept,
+  onRequestReject
 }: {
   row: ProposalRow;
   batchId: number;
   selected: boolean;
   onToggle: () => void;
   onOpenDialog: () => void;
+  onRequestAccept: (row: ProposalRow, accept: () => void) => void;
+  onRequestReject: (row: ProposalRow, reject: () => void) => void;
 }) {
   const review = useProposalReview(row, batchId);
   const replacing = review.savedNow.length > 0;
@@ -337,7 +354,7 @@ function ReviewTile({
         <Button
           size="xs"
           disabled={review.busy || review.changedSinceRun}
-          onClick={review.accept}
+          onClick={() => onRequestAccept(row, review.accept)}
           title="Accept & save"
         >
           {review.acceptPending ? <Spinner /> : <CheckIcon />}
@@ -347,7 +364,7 @@ function ReviewTile({
           size="icon-xs"
           variant="ghost"
           disabled={review.busy}
-          onClick={review.reject}
+          onClick={() => onRequestReject(row, review.reject)}
           aria-label={`Reject ${text}`}
           title="Reject"
         >
@@ -395,6 +412,8 @@ function ReviewGroupSection({
   setSelected,
   onAccept,
   onOpenGroupDialog,
+  onRequestAccept,
+  onRequestReject,
   pending,
   disabled
 }: {
@@ -404,6 +423,8 @@ function ReviewGroupSection({
   setSelected: (ids: number[], on: boolean) => void;
   onAccept: (ids: number[]) => void;
   onOpenGroupDialog: (startIndex: number) => void;
+  onRequestAccept: (row: ProposalRow, accept: () => void) => void;
+  onRequestReject: (row: ProposalRow, reject: () => void) => void;
   pending: boolean;
   disabled: boolean;
 }) {
@@ -505,6 +526,8 @@ function ReviewGroupSection({
               selected={selected.has(item.id)}
               onToggle={() => setSelected([item.id], !selected.has(item.id))}
               onOpenDialog={() => onOpenGroupDialog(idx)}
+              onRequestAccept={onRequestAccept}
+              onRequestReject={onRequestReject}
             />
           ))}
         </ul>
@@ -513,30 +536,53 @@ function ReviewGroupSection({
   );
 }
 
+type PendingConfirm =
+  | {
+      kind: 'bulk_accept';
+      ids: number[];
+      key: string;
+      replacingCount: number;
+    }
+  | {
+      kind: 'single_accept';
+      text: string;
+      proposedCount: number;
+      savedCount: number;
+      run: () => void;
+    }
+  | {
+      kind: 'single_reject';
+      text: string;
+      run: () => void;
+    };
+
 /**
- * The Series Review Board of a batch: grouped by base, by sign, or flat. Supports 1-click
- * Accept, Accept group, Accept all clean, and opening any tile or group inside the Run-First
- * Review Dialog with J/K keyboard stepping.
+ * The Series Review Board of a batch: grouped by base, by sign, or flat. Supports confirmed
+ * Accept / Reject, Accept group, Accept all clean, and opening any tile or group inside the
+ * Run-First Review Dialog with J/K keyboard stepping.
  */
 export function BatchReviewGrid({
   batchId,
-  visibleIds
+  visibleIds,
+  active = false
 }: {
   batchId: number;
   visibleIds: ReadonlySet<number>;
+  active?: boolean;
 }) {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
   const { openReview } = useReviewDialog();
-  const proposals_q = useQuery(trpc.agents.batch_proposals.queryOptions({ batch_id: batchId }));
+  const proposals_q = useQuery(
+    trpc.agents.batch_proposals.queryOptions(
+      { batch_id: batchId },
+      { refetchInterval: active ? 4000 : false }
+    )
+  );
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [pickedView, setPickedView] = useState<ReviewView | null>(null);
   const [pendingKey, setPendingKey] = useState<string | null>(null);
-  const [confirmReplace, setConfirmReplace] = useState<{
-    ids: number[];
-    key: string;
-    replacingCount: number;
-  } | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
 
   const bulk_mut = useMutation(trpc.agents.accept_batch_item.mutationOptions());
 
@@ -627,11 +673,23 @@ export function BatchReviewGrid({
       const row = rowById.get(id);
       return row !== undefined && replacesSavedStrokes(row);
     }).length;
-    if (replacingCount > 0) {
-      setConfirmReplace({ ids: valid, key, replacingCount });
-      return;
-    }
-    void acceptIds(valid, key);
+    setPendingConfirm({ kind: 'bulk_accept', ids: valid, key, replacingCount });
+  };
+
+  const requestSingleAccept = (row: ProposalRow, run: () => void) => {
+    const savedCount = row.current.gestures.filter((g) => g.points.length > 0).length;
+    const proposedCount = row.proposal.gestures.filter((g) => g.points.length > 0).length;
+    setPendingConfirm({
+      kind: 'single_accept',
+      text: row.current.text,
+      proposedCount,
+      savedCount,
+      run
+    });
+  };
+
+  const requestSingleReject = (row: ProposalRow, run: () => void) => {
+    setPendingConfirm({ kind: 'single_reject', text: row.current.text, run });
   };
 
   if (proposals_q.isPending) {
@@ -700,7 +758,7 @@ export function BatchReviewGrid({
             size="sm"
             disabled={bulkPending}
             onClick={() =>
-              void acceptIds(
+              requestBulkAccept(
                 cleanRows.map((row) => row.id),
                 'clean'
               )
@@ -729,6 +787,8 @@ export function BatchReviewGrid({
                   batchId
                 })
               }
+              onRequestAccept={requestSingleAccept}
+              onRequestReject={requestSingleReject}
             />
           ))}
         </ul>
@@ -748,6 +808,8 @@ export function BatchReviewGrid({
                 batchId
               })
             }
+            onRequestAccept={requestSingleAccept}
+            onRequestReject={requestSingleReject}
             pending={pendingKey === group.key}
             disabled={bulkPending}
           />
@@ -755,32 +817,61 @@ export function BatchReviewGrid({
       )}
 
       <AlertDialog
-        open={confirmReplace !== null}
-        onOpenChange={(open) => !open && setConfirmReplace(null)}
+        open={pendingConfirm !== null}
+        onOpenChange={(open) => !open && setPendingConfirm(null)}
       >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              Replace saved strokes on {confirmReplace?.replacingCount}{' '}
-              {confirmReplace?.replacingCount === 1 ? 'gesture' : 'gestures'}?
+              {pendingConfirm?.kind === 'single_reject'
+                ? `Reject proposal for ${pendingConfirm.text}?`
+                : pendingConfirm?.kind === 'single_accept'
+                  ? pendingConfirm.savedCount > 0
+                    ? `Replace saved strokes of ${pendingConfirm.text}?`
+                    : `Accept proposal for ${pendingConfirm.text}?`
+                  : pendingConfirm && pendingConfirm.replacingCount > 0
+                    ? `Replace saved strokes on ${pendingConfirm.replacingCount} ${pendingConfirm.replacingCount === 1 ? 'gesture' : 'gestures'}?`
+                    : `Accept ${pendingConfirm?.ids.length ?? 0} proposals?`}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              {confirmReplace
-                ? `${confirmReplace.ids.length} proposals will be saved; ${confirmReplace.replacingCount} of them overwrite existing saved strokes (previous versions stay in history).`
-                : ''}
+              {pendingConfirm?.kind === 'single_reject'
+                ? 'Your currently saved strokes stay untouched. The proposal stays in its chat if you want to apply it later.'
+                : pendingConfirm?.kind === 'single_accept'
+                  ? pendingConfirm.savedCount > 0
+                    ? `The ${pendingConfirm.savedCount} saved strokes are replaced by the ${pendingConfirm.proposedCount} proposed ones and go live immediately. The previous version stays in history.`
+                    : `Saves the ${pendingConfirm.proposedCount} proposed strokes and makes them live immediately.`
+                  : pendingConfirm
+                    ? pendingConfirm.replacingCount > 0
+                      ? `${pendingConfirm.ids.length} proposals will be saved immediately; ${pendingConfirm.replacingCount} overwrite existing saved strokes (previous versions stay in history).`
+                      : `${pendingConfirm.ids.length} proposals will be saved and go live immediately.`
+                    : ''}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
+              variant={
+                pendingConfirm?.kind === 'single_reject' ||
+                (pendingConfirm?.kind === 'single_accept' && pendingConfirm.savedCount > 0) ||
+                (pendingConfirm?.kind === 'bulk_accept' && pendingConfirm.replacingCount > 0)
+                  ? 'destructive'
+                  : 'default'
+              }
               onClick={() => {
-                if (!confirmReplace) return;
-                const { ids, key } = confirmReplace;
-                setConfirmReplace(null);
-                void acceptIds(ids, key);
+                if (!pendingConfirm) return;
+                const action = pendingConfirm;
+                setPendingConfirm(null);
+                if (action.kind === 'bulk_accept') void acceptIds(action.ids, action.key);
+                else action.run();
               }}
             >
-              Accept &amp; replace ({confirmReplace?.ids.length ?? 0})
+              {pendingConfirm?.kind === 'single_reject'
+                ? 'Reject'
+                : pendingConfirm?.kind === 'single_accept'
+                  ? pendingConfirm.savedCount > 0
+                    ? 'Replace & save'
+                    : 'Accept & save'
+                  : `Accept (${pendingConfirm?.ids.length ?? 0})`}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

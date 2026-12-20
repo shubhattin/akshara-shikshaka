@@ -20,6 +20,16 @@ import type { AppRouter } from '~/api/trpc_router';
 import type { ProposedGesture } from '~/agents/gesture_creator/schemas';
 import { GesturePreview, type InspectOptions } from '~/components/gesture/GesturePreview';
 import Practice from '~/components/pages/practice/Practice';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle
+} from '~/components/ui/alert-dialog';
 import { Button } from '~/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '~/components/ui/dialog';
 import { Input } from '~/components/ui/input';
@@ -638,11 +648,13 @@ function useReviewDialogController(session: ReviewSession, onSessionChange: SetR
 
   const [tab, setTab] = useState<ReviewTab>('review');
   const [steerText, setSteerText] = useState('');
+  const [confirmAction, setConfirmAction] = useState<'accept' | 'reject' | null>(null);
   const [seenGestureId, setSeenGestureId] = useState(gestureId);
   if (seenGestureId !== gestureId) {
     setSeenGestureId(gestureId);
     setTab('review');
     setSteerText('');
+    setConfirmAction(null);
   }
 
   const review_q = useQuery(
@@ -791,8 +803,8 @@ function useReviewDialogController(session: ReviewSession, onSessionChange: SetR
     event.preventDefault();
     if (action === 'next') goNext();
     else if (action === 'prev') goPrev();
-    else if (action === 'accept') handleAccept();
-    else if (action === 'reject') handleReject();
+    else if (action === 'accept') setConfirmAction('accept');
+    else if (action === 'reject') setConfirmAction('reject');
   };
 
   return {
@@ -804,6 +816,8 @@ function useReviewDialogController(session: ReviewSession, onSessionChange: SetR
     setTab,
     steerText,
     setSteerText,
+    confirmAction,
+    setConfirmAction,
     review_q,
     data,
     gesture,
@@ -925,10 +939,54 @@ export function GestureReviewDialog({
           busy={c.busy}
           onPrev={c.goPrev}
           onNext={c.goNext}
-          onAccept={c.handleAccept}
-          onReject={c.handleReject}
+          onAccept={() => c.setConfirmAction('accept')}
+          onReject={() => c.setConfirmAction('reject')}
           onClose={onClose}
         />
+
+        <AlertDialog
+          open={c.confirmAction !== null}
+          onOpenChange={(open) => !open && c.setConfirmAction(null)}
+        >
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>
+                {c.confirmAction === 'reject'
+                  ? `Reject proposal for ${c.gesture?.text ?? 'this gesture'}?`
+                  : c.saved.length > 0
+                    ? `Replace saved strokes of ${c.gesture?.text ?? 'this gesture'}?`
+                    : `Accept proposal for ${c.gesture?.text ?? 'this gesture'}?`}
+              </AlertDialogTitle>
+              <AlertDialogDescription>
+                {c.confirmAction === 'reject'
+                  ? 'Your currently saved strokes stay untouched. The proposal stays in its chat if you want to apply it later.'
+                  : c.saved.length > 0
+                    ? `Replaces the ${c.saved.length} saved strokes with the ${c.proposed.length} proposed ones and goes live immediately. The previous version stays in history.`
+                    : `Saves the ${c.proposed.length} proposed strokes and makes them live immediately.`}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <AlertDialogAction
+                variant={
+                  c.confirmAction === 'reject' || c.saved.length > 0 ? 'destructive' : 'default'
+                }
+                onClick={() => {
+                  const action = c.confirmAction;
+                  c.setConfirmAction(null);
+                  if (action === 'accept') c.handleAccept();
+                  else if (action === 'reject') c.handleReject();
+                }}
+              >
+                {c.confirmAction === 'reject'
+                  ? 'Reject'
+                  : c.saved.length > 0
+                    ? 'Replace & save'
+                    : 'Accept & save'}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </DialogContent>
     </Dialog>
   );

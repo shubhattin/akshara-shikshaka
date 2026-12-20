@@ -11,6 +11,16 @@ import { toast } from 'sonner';
 import { useTRPC } from '~/api/client';
 import type { ProposedGesture } from '~/agents/gesture_creator/schemas';
 import { GesturePreview } from '~/components/gesture/GesturePreview';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle
+} from '~/components/ui/alert-dialog';
 import { Button } from '~/components/ui/button';
 import { Spinner } from '~/components/ui/spinner';
 import { get_script_from_id } from '~/state/lang_list';
@@ -73,6 +83,7 @@ function ProposalBody({ proposal, toolCallId }: { proposal: ProposedGesture; too
   const { chatId, replying, onGestureSaved } = useAgentChatContext();
   const refreshGesture = useRefreshGesture();
   const [open, setOpen] = useState(false);
+  const [confirmApply, setConfirmApply] = useState(false);
   const background = useGlyphBackground(proposal);
   const current_q = useQuery(trpc.agents.get_gesture.queryOptions({ id: proposal.gesture_id }));
   const current = current_q.data;
@@ -137,15 +148,7 @@ function ProposalBody({ proposal, toolCallId }: { proposal: ProposedGesture; too
             <Button
               size="sm"
               disabled={replying || !current || apply_mut.isPending}
-              onClick={() => {
-                if (!current) return;
-                apply_mut.mutate({
-                  chat_id: chatId,
-                  tool_call_id: toolCallId,
-                  replace_existing: hasSaved,
-                  expected_revision: current.revision
-                });
-              }}
+              onClick={() => setConfirmApply(true)}
             >
               {apply_mut.isPending ? <Spinner className="size-3.5" /> : <CheckIcon />}
               {hasSaved ? 'Replace & save' : 'Accept & save'}
@@ -170,6 +173,40 @@ function ProposalBody({ proposal, toolCallId }: { proposal: ProposedGesture; too
           background={background}
         />
       ) : null}
+      <AlertDialog open={confirmApply} onOpenChange={setConfirmApply}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {hasSaved
+                ? `Replace saved strokes of ${proposal.text}?`
+                : `Accept proposal for ${proposal.text}?`}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {hasSaved
+                ? `Overwrites the saved strokes with the ${proposal.gestures.length} proposed ones and goes live immediately. The previous version stays in history.`
+                : `Saves the ${proposal.gestures.length} proposed strokes and makes them live immediately.`}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant={hasSaved ? 'destructive' : 'default'}
+              onClick={() => {
+                setConfirmApply(false);
+                if (!current) return;
+                apply_mut.mutate({
+                  chat_id: chatId,
+                  tool_call_id: toolCallId,
+                  replace_existing: hasSaved,
+                  expected_revision: current.revision
+                });
+              }}
+            >
+              {hasSaved ? 'Replace & save' : 'Accept & save'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

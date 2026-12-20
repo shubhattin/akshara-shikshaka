@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { CopyIcon, RotateCcwIcon, Trash2Icon } from 'lucide-react';
+import { CopyIcon, RefreshCwIcon, RotateCcwIcon, Trash2Icon } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTRPC } from '~/api/client';
 import type { AppRouter } from '~/api/trpc_router';
@@ -21,6 +21,7 @@ import { Button } from '~/components/ui/button';
 import { Skeleton } from '~/components/ui/skeleton';
 import { Spinner } from '~/components/ui/spinner';
 import { Tabs, TabsList, TabsTrigger } from '~/components/ui/tabs';
+import { cn } from '~/lib/utils';
 import { get_script_from_id } from '~/state/lang_list';
 import type { inferRouterOutputs } from '@trpc/server';
 import { MobileHistoryButton } from '../sidebar/AgentsSidebar';
@@ -164,7 +165,10 @@ export function BatchPage({ batchId }: { batchId: number }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const { openReview } = useReviewDialog();
-  const [pickedTab, setPickedTab] = useState<BoardTab | null>(null);
+  /** Tab explicitly chosen by the user (null = follow batch lifecycle automatically). */
+  const [userPickedTab, setUserPickedTab] = useState<BoardTab | null>(null);
+  /** Once proposals appear, stay on Review Board even after the last one is accepted. */
+  const [sawProposals, setSawProposals] = useState(false);
   const [script, setScript] = useState<number | 'all'>('all');
   const [category, setCategory] = useState<CategoryFilter>('all');
   const [confirmCancel, setConfirmCancel] = useState(false);
@@ -182,6 +186,25 @@ export function BatchPage({ batchId }: { batchId: number }) {
       }
     )
   );
+
+  // Keep the Review Board proposals in sync whenever new items finish or settle.
+  const proposedCount = batch_q.data?.counts.proposed;
+  useEffect(() => {
+    if (proposedCount === undefined) return;
+    void queryClient.invalidateQueries({
+      queryKey: trpc.agents.batch_proposals.queryKey({ batch_id: batchId })
+    });
+  }, [batchId, proposedCount, queryClient, trpc]);
+
+  const refreshBatch = () => {
+    void queryClient.invalidateQueries({
+      queryKey: trpc.agents.get_batch.queryKey({ batch_id: batchId })
+    });
+    void queryClient.invalidateQueries({
+      queryKey: trpc.agents.batch_proposals.queryKey({ batch_id: batchId })
+    });
+    void queryClient.invalidateQueries({ queryKey: trpc.agents.list_batches.queryKey() });
+  };
 
   const cancel_mut = useMutation(
     trpc.agents.cancel_batch.mutationOptions({
@@ -250,17 +273,16 @@ export function BatchPage({ batchId }: { batchId: number }) {
   const runItems = scoped.filter((item) => RUN_STATUSES.has(item.status));
   const doneItems = scoped.filter((item) => DONE_STATUSES.has(item.status));
 
-  // Latch the initial tab once batch counts arrive so accepting the last proposal does not jump tabs.
-  const initialTab: BoardTab =
-    counts.proposed > 0
+  if (counts.proposed > 0 && !sawProposals) {
+    setSawProposals(true);
+  }
+  const autoTab: BoardTab =
+    counts.proposed > 0 || sawProposals
       ? 'review'
       : counts.queued + counts.running + counts.failed > 0
         ? 'runs'
         : 'done';
-  if (pickedTab === null) {
-    setPickedTab(initialTab);
-  }
-  const tab = pickedTab ?? initialTab;
+  const tab = userPickedTab ?? autoTab;
 
   const listRows = tab === 'runs' ? runItems : doneItems;
 
@@ -303,6 +325,15 @@ export function BatchPage({ batchId }: { batchId: number }) {
         <h1 className="flex-1 truncate text-sm font-semibold">
           {batch.title || `Batch #${batch.id}`}
         </h1>
+        <Button
+          size="icon-sm"
+          variant="outline"
+          aria-label="Refresh batch"
+          title="Refresh batch status and proposals"
+          onClick={refreshBatch}
+        >
+          <RefreshCwIcon className={cn(batch_q.isFetching && 'animate-spin')} />
+        </Button>
         {rerunnable > 0 ? (
           <Button
             size="sm"
@@ -362,7 +393,7 @@ export function BatchPage({ batchId }: { batchId: number }) {
             <Tabs
               value={tab}
               onValueChange={(value) =>
-                setPickedTab(value === 'runs' || value === 'done' ? value : 'review')
+                setUserPickedTab(value === 'runs' || value === 'done' ? value : 'review')
               }
             >
               <TabsList>
@@ -406,7 +437,7 @@ export function BatchPage({ batchId }: { batchId: number }) {
           </div>
 
           {tab === 'review' ? (
-            <BatchReviewGrid batchId={batchId} visibleIds={scopedIds} />
+            <BatchReviewGrid batchId={batchId} visibleIds={scopedIds} active={active} />
           ) : listRows.length === 0 ? (
             <p className="py-10 text-center text-sm text-muted-foreground">Nothing here.</p>
           ) : (

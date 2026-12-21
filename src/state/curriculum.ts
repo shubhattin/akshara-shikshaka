@@ -27,8 +27,11 @@ export type CurriculumSection = {
 };
 export type CurriculumRow = {
   letters: string[];
-  /** a label of the row, e.g. Ka-varga · velar */
+  /** primary label of the row, e.g. Kaṇṭhya */
   title?: string;
+  /** secondary label beneath the title, e.g. Ka-varga */
+  subtitle?: string;
+  /** short English gloss, e.g. velar */
   hint?: string;
   /** the most lessons on a line on wide screens */
   columns?: number;
@@ -50,23 +53,23 @@ const signsOf = (base: string) => (base === 'क' ? FULL_VOWEL_SIGNS : VOWEL_SIG
  */
 const seriesColumns = (count: number) => (count % 6 === 0 ? 6 : 5);
 
-/** The consonants and conjuncts, in sections: the vargas, antaḥstha, ūṣman, conjuncts. */
+/** The consonants and conjuncts, in sections: the vargas, antaḥstha, ūṣma, saṃyukta. */
 const CONSONANT_SECTIONS: CurriculumSection[] = [
   {
     tone: 'rose',
     rows: [
-      { title: 'Ka-varga', hint: 'velar', letters: split('क ख ग घ ङ') },
-      { title: 'Cha-varga', hint: 'palatal', letters: split('च छ ज झ ञ') },
-      { title: 'Ṭa-varga', hint: 'retroflex', letters: split('ट ठ ड ढ ण') },
-      { title: 'Ta-varga', hint: 'dental', letters: split('त थ द ध न') },
-      { title: 'Pa-varga', hint: 'labial', letters: split('प फ ब भ म') }
+      { title: 'Kaṇṭhya', subtitle: 'Ka-varga', hint: 'velar', letters: split('क ख ग घ ङ') },
+      { title: 'Tālavya', subtitle: 'Ca-varga', hint: 'palatal', letters: split('च छ ज झ ञ') },
+      { title: 'Mūrdhanya', subtitle: 'Ṭa-varga', hint: 'retroflex', letters: split('ट ठ ड ढ ण') },
+      { title: 'Dantya', subtitle: 'Ta-varga', hint: 'dental', letters: split('त थ द ध न') },
+      { title: 'Oṣṭhya', subtitle: 'Pa-varga', hint: 'labial', letters: split('प फ ब भ म') }
     ]
   },
   { title: 'Antaḥstha', hint: 'semivowels', tone: 'rose', rows: [{ letters: split('य र ल व') }] },
   { title: 'Ūṣma', hint: 'sibilants', tone: 'rose', rows: [{ letters: split('श ष स ह') }] },
   {
-    title: 'Conjuncts',
-    hint: 'common combinations',
+    title: 'Saṃyukta',
+    hint: 'conjuncts',
     tone: 'emerald',
     rows: [{ letters: split('क्ष ज्ञ त्र श्र') }]
   }
@@ -74,17 +77,18 @@ const CONSONANT_SECTIONS: CurriculumSection[] = [
 
 /**
  * Every consonant and conjunct with each vowel sign, one series per row. The bare consonant is
- * left out: it is already a lesson of Vyanjana (a lesson is in one category).
+ * left out: it is already a lesson of Vyañjana (a lesson is in one category).
  */
 const EXPANSION_SECTIONS: CurriculumSection[] = CONSONANT_SECTIONS.map(({ rows, ...section }) => ({
   ...section,
-  rows: rows.flatMap(({ letters, title, hint }, line) =>
+  rows: rows.flatMap(({ letters, title, subtitle, hint }, line) =>
     letters.map((base) => {
       const signs = signsOf(base);
       return {
         base,
         line,
         title,
+        subtitle,
         hint,
         columns: seriesColumns(signs.length),
         letters: signs.map((sign) => base + sign)
@@ -102,7 +106,7 @@ export const SANSKRIT_CURRICULUM: CurriculumCategory[] = [
     ]
   },
   {
-    name: 'Vyanjana',
+    name: 'Vyañjana',
     layout: 'grid',
     sections: [
       ...CONSONANT_SECTIONS,
@@ -116,7 +120,7 @@ export const SANSKRIT_CURRICULUM: CurriculumCategory[] = [
   },
   { name: 'Expansions', layout: 'series', sections: EXPANSION_SECTIONS },
   {
-    name: 'Sankhya',
+    name: 'Saṅkhyā',
     layout: 'grid',
     sections: [{ tone: 'violet', rows: [{ columns: 10, letters: split('० १ २ ३ ४ ५ ६ ७ ८ ९') }] }]
   }

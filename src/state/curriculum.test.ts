@@ -11,22 +11,26 @@ describe('SANSKRIT_CURRICULUM', () => {
   it('has the four chapters in order', () => {
     expect(SANSKRIT_CURRICULUM.map((c) => c.name)).toEqual([
       'Svara',
-      'Vyanjana',
+      'Vyañjana',
       'Expansions',
-      'Sankhya'
+      'Saṅkhyā'
     ]);
   });
 
-  it('teaches 16 svaras, 40 vyanjanas and 10 numbers', () => {
+  it('teaches 16 svaras, 40 vyañjanas and 10 numbers', () => {
     expect(curriculumLetters(chapter('Svara'))).toHaveLength(16);
-    expect(curriculumLetters(chapter('Vyanjana'))).toHaveLength(40);
-    expect(curriculumLetters(chapter('Sankhya'))).toHaveLength(10);
+    expect(curriculumLetters(chapter('Vyañjana'))).toHaveLength(40);
+    expect(curriculumLetters(chapter('Saṅkhyā'))).toHaveLength(10);
   });
 
-  it('keeps the vyanjana sections apart: vargas, antaḥstha, ūṣma, conjuncts, symbols', () => {
+  it('keeps the vyañjana sections apart: vargas, antaḥstha, ūṣma, saṃyukta, symbols', () => {
     expect(
-      chapter('Vyanjana').sections.map((s) => s.rows.flatMap((r) => r.letters).length)
+      chapter('Vyañjana').sections.map((s) => s.rows.flatMap((r) => r.letters).length)
     ).toEqual([25, 4, 4, 4, 3]);
+    expect(chapter('Vyañjana').sections[3]).toMatchObject({
+      title: 'Saṃyukta',
+      hint: 'conjuncts'
+    });
   });
 
   it('expands every consonant and conjunct but not the symbols', () => {
@@ -34,7 +38,9 @@ describe('SANSKRIT_CURRICULUM', () => {
     expect(rows).toHaveLength(37);
     expect(rows[0]).toMatchObject({
       base: 'क',
-      title: 'Ka-varga',
+      title: 'Kaṇṭhya',
+      subtitle: 'Ka-varga',
+      hint: 'velar',
       columns: 5,
       letters: words('का कि की कु कू कृ कॄ कॢ कॣ के कै को कौ कं कः')
     });
@@ -64,7 +70,11 @@ describe('layoutLessons', () => {
       [words('X Y')],
       [words('ळ ॐ')]
     ]);
-    expect(sections[0]!.rows[0]).toMatchObject({ title: 'Ka-varga', hint: 'velar' });
+    expect(sections[0]!.rows[0]).toMatchObject({
+      title: 'Kaṇṭhya',
+      subtitle: 'Ka-varga',
+      hint: 'velar'
+    });
     expect(sections[1]).toMatchObject({ title: 'Antaḥstha', tone: 'rose' });
   });
 

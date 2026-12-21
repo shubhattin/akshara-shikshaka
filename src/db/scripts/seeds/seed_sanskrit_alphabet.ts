@@ -284,6 +284,14 @@ const resetCategories = async (tx: Tx, state: State): Promise<OrphanKey[]> => {
   return orphans;
 };
 
+/** Case- and diacritic-insensitive comparison, so renaming plain ASCII to IAST updates in place. */
+const normalizeName = (name: string) =>
+  name
+    .trim()
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .toLowerCase();
+
 /** After `--reset`: keys without a lesson go back into the new category of the same name. */
 const restoreOrphanKeys = async (
   tx: Tx,
@@ -293,7 +301,9 @@ const restoreOrphanKeys = async (
 ) => {
   const rows = [];
   for (const { key, category } of orphans) {
-    const id = [...categoryId].find(([name]) => name.toLowerCase() === category.toLowerCase())?.[1];
+    const id = [...categoryId].find(
+      ([name]) => normalizeName(name) === normalizeName(category)
+    )?.[1];
     if (id === undefined) {
       notes.push(`key ${key} was in ${category}, which no longer exists; now uncategorized`);
       continue;
@@ -309,15 +319,28 @@ const restoreOrphanKeys = async (
   );
 };
 
-/** 1. Returns the id of every `ALPHABET` category, creating the missing ones. */
+/** 1. Returns the id of every `ALPHABET` category, creating or renaming them in place. */
 const seedCategories = async (tx: Tx, before: State) => {
   const categoryId = new Map<string, number>();
+  const changes: {
+    name: string;
+    change: 'created' | 'renamed' | 'reordered';
+    from?: string | number | null;
+    to?: string | number;
+  }[] = [];
   for (const { category } of ALPHABET) {
     const existing = before.categories.find(
-      (c) => c.name.trim().toLowerCase() === category.toLowerCase()
+      (c) => normalizeName(c.name) === normalizeName(category)
     );
     if (existing) {
       categoryId.set(category, existing.id);
+      if (existing.name !== category) {
+        await tx
+          .update(lesson_categories)
+          .set({ name: category })
+          .where(eq(lesson_categories.id, existing.id));
+        changes.push({ name: category, change: 'renamed', from: existing.name, to: category });
+      }
       continue;
     }
     const [row] = await tx
@@ -329,7 +352,6 @@ const seedCategories = async (tx: Tx, before: State) => {
 
   const ids = [...categoryId.values()];
   const order = [...ids, ...before.categories.map((c) => c.id).filter((id) => !ids.includes(id))];
-  const changes = [];
   for (const [i, id] of order.entries()) {
     const prev = before.categories.find((c) => c.id === id);
     if (prev?.order === i + 1) continue;
@@ -337,7 +359,7 @@ const seedCategories = async (tx: Tx, before: State) => {
       .update(lesson_categories)
       .set({ order: i + 1 })
       .where(eq(lesson_categories.id, id));
-    const name = prev?.name ?? ALPHABET.find((c) => categoryId.get(c.category) === id)!.category;
+    const name = ALPHABET.find((c) => categoryId.get(c.category) === id)?.category ?? prev!.name;
     changes.push({ name, change: prev ? 'reordered' : 'created', from: prev?.order, to: i + 1 });
   }
   printTable('Category changes', changes);

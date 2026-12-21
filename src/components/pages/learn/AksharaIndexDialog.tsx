@@ -63,17 +63,47 @@ const lineWidth = (columns?: number): CSSProperties | undefined => {
   return style as CSSProperties;
 };
 
-const Label = ({ tone, title, hint }: { tone: Tone; title: string; hint?: string }) => (
-  <div className="flex items-baseline gap-1.5">
-    <span className={cn('h-3 w-[3px] shrink-0 self-center rounded-full', TONES[tone].accent)} />
-    <span className="text-[13px] font-semibold text-foreground">{title}</span>
-    {hint ? <span className="truncate text-[11px] text-muted-foreground">{hint}</span> : null}
-  </div>
-);
+const Label = ({
+  tone,
+  title,
+  subtitle,
+  hint
+}: {
+  tone: Tone;
+  title: string;
+  subtitle?: string;
+  hint?: string;
+}) =>
+  subtitle ? (
+    <div className="flex items-stretch gap-2">
+      <span className={cn('my-0.5 w-[3px] shrink-0 rounded-full', TONES[tone].accent)} />
+      <div className="flex min-w-0 flex-col leading-tight">
+        <span className="text-[13px] font-semibold text-foreground">{title}</span>
+        <span className="flex items-baseline gap-1 text-[11px] whitespace-nowrap">
+          <span className={cn('font-medium', TONES[tone].text)}>{subtitle}</span>
+          {hint ? (
+            <>
+              <span aria-hidden="true" className="text-muted-foreground/45">
+                ·
+              </span>
+              <span className="text-muted-foreground/75">{hint}</span>
+            </>
+          ) : null}
+        </span>
+      </div>
+    </div>
+  ) : (
+    <div className="flex items-baseline gap-1.5">
+      <span className={cn('h-3 w-[3px] shrink-0 self-center rounded-full', TONES[tone].accent)} />
+      <span className="text-[13px] font-semibold text-foreground">{title}</span>
+      {hint ? <span className="truncate text-[11px] text-muted-foreground">{hint}</span> : null}
+    </div>
+  );
 
 type ChartLine = {
   key: string;
   title?: string;
+  subtitle?: string;
   hint?: string;
   columns?: number;
   items: ReactNode[];
@@ -104,8 +134,13 @@ const Chart = ({ sections, dense }: { sections: ChartSection[]; dense?: boolean 
             )}
           >
             {line.title ? (
-              <div className={cn(besideLabels && 'md:w-24 md:shrink-0')}>
-                <Label tone={section.tone} title={line.title} hint={line.hint} />
+              <div className={cn(besideLabels && 'md:w-34 md:shrink-0')}>
+                <Label
+                  tone={section.tone}
+                  title={line.title}
+                  subtitle={line.subtitle}
+                  hint={line.hint}
+                />
               </div>
             ) : null}
             <div
@@ -264,6 +299,9 @@ const SeriesIndex = <T extends Lesson>({
     (row.base && labels.get(row.base)) ?? row.lessons[0]?.text ?? '';
   if (!active) return null;
   const tone = TONES[active.section.tone];
+  const activeTitle = active.section.title ?? active.row.title ?? 'Series';
+  const activeSubtitle = active.section.title ? undefined : active.row.subtitle;
+  const activeHint = active.section.title ? active.section.hint : active.row.hint;
 
   const step = (by: number) => {
     const next = series[activeIndex + by];
@@ -285,6 +323,7 @@ const SeriesIndex = <T extends Lesson>({
       lines: [...lines.values()].map((rows) => ({
         key: rows[0]!.key,
         title: section.title ? undefined : rows[0]!.title,
+        subtitle: section.title ? undefined : rows[0]!.subtitle,
         hint: section.title ? undefined : rows[0]!.hint,
         items: rows.map((row) => {
           const isActive = row.key === active.row.key;
@@ -339,11 +378,16 @@ const SeriesIndex = <T extends Lesson>({
                 {labelOf(active.row)}
               </span>
               <span className="flex min-w-0 flex-col leading-tight">
-                <span className="truncate text-[13px] font-semibold text-foreground">
-                  {active.section.title ?? active.row.title ?? 'Series'}
-                  {(active.section.title ? active.section.hint : active.row.hint) ? (
-                    <span className="ml-1.5 font-normal text-muted-foreground">
-                      {active.section.title ? active.section.hint : active.row.hint}
+                <span className="flex flex-wrap items-baseline gap-x-1.5 text-[13px] font-semibold text-foreground">
+                  <span>{activeTitle}</span>
+                  {activeSubtitle ? (
+                    <span className={cn('text-[11px] font-medium', tone.text)}>
+                      {activeSubtitle}
+                    </span>
+                  ) : null}
+                  {activeHint ? (
+                    <span className="text-[11px] font-normal text-muted-foreground/75">
+                      {activeSubtitle ? `· ${activeHint}` : activeHint}
                     </span>
                   ) : null}
                 </span>
@@ -605,7 +649,7 @@ export const AksharaIndexDialog = <T extends Lesson>({
         ) : null}
       </DialogTrigger>
       {/* pinned near the top (not centred), so a height change never moves the header and pills */}
-      <DialogContent className="top-[6vh] flex max-h-[88vh] translate-y-0 flex-col gap-3 p-4 sm:top-[10vh] sm:max-h-[80vh] sm:max-w-[min(42.5rem,calc(100%-2rem))] sm:p-5">
+      <DialogContent className="top-[6vh] flex max-h-[88vh] translate-y-0 flex-col gap-3 p-4 sm:top-[10vh] sm:max-h-[80vh] sm:max-w-[min(45rem,calc(100%-2rem))] sm:p-5">
         <DialogHeader className="gap-0.5 pr-8">
           <DialogTitle className="text-base">{chapterName}</DialogTitle>
           <DialogDescription className="text-xs">

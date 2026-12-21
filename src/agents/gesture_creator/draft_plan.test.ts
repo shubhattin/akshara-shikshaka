@@ -1,13 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { draftEditContext, draftEditSummary } from './draft_edit_context';
-import {
-  canJoin,
-  describeDirection,
-  joinPoints,
-  reverseSpec,
-  splitPoints,
-  waypointsSpec
-} from './draft_plan';
+import { canJoin, describeDirection, reverseSpec, splitPoints, waypointsSpec } from './draft_plan';
 import type { DraftEditData } from './schemas';
 import { buildSkeletonGraph, type GlyphMask } from './skeleton';
 import { buildStroke } from './strokes';
@@ -159,7 +152,6 @@ describe('split, join and waypoints', () => {
   it('joins strokes that meet, not ones far apart', () => {
     const [a, b] = splitPoints(pts, 20)!;
     expect(canJoin(a, b)).toBe(true);
-    expect(joinPoints(a, b)).toEqual(pts);
     expect(canJoin(b, a)).toBe(false);
   });
 

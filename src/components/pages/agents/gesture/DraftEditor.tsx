@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
   closestCenter,
   DndContext,
@@ -25,6 +25,7 @@ import {
   Link2Icon,
   MousePointer2Icon,
   PlayIcon,
+  Redo2Icon,
   RotateCcwIcon,
   SaveIcon,
   ScissorsIcon,
@@ -33,6 +34,7 @@ import {
   SquareIcon,
   Trash2Icon,
   TriangleAlertIcon,
+  Undo2Icon,
   XIcon
 } from 'lucide-react';
 import { useTRPC } from '~/api/client';
@@ -52,6 +54,7 @@ import type { StrokeOrderEntry } from '~/tools/stroke_data/stroke_order';
 import { GESTURE_GAP_DURATION } from '~/tools/stroke_data/types';
 import { useOptionalAgentChatContext } from '../chat/agent_chat_context';
 import { DraftCanvas, type DraftPlayback, type DraftTool } from './DraftCanvas';
+import { useHistory } from './draft_history';
 import {
   buildDraftEdit,
   canJoinStrokes,
@@ -61,6 +64,7 @@ import {
   nextMarkId,
   reverseStroke,
   splitStroke,
+  strokeOrderOf,
   strokesInMark,
   type DraftSource,
   type DraftStroke
@@ -179,7 +183,7 @@ function StrokeRow({
   highlighted: boolean;
   disabled: boolean;
   canJoinNext: boolean;
-  /** Joining needs the agent (it retraces the strokes): hidden while only reordering */
+  /** Hidden when a joined stroke could go nowhere: no save without the agent, and no agent yet */
   showJoin: boolean;
   onHover: (index: number | null) => void;
   onReverse: () => void;
@@ -344,19 +348,25 @@ function CanvasToolbar({
   playing,
   onPlay,
   disabled,
-  agentTools
+  canSplit,
+  canMark,
+  history
 }: {
   tool: DraftTool;
   onTool: (tool: DraftTool) => void;
   playing: boolean;
   onPlay: () => void;
   disabled: boolean;
-  /** Split and Mark area (they need the agent) */
-  agentTools: boolean;
+  /** Split: saved without the agent, or sent to it */
+  canSplit: boolean;
+  /** Mark area (it needs the agent) */
+  canMark: boolean;
+  history: { canUndo: boolean; canRedo: boolean; undo: () => void; redo: () => void };
 }) {
+  const shown = TOOLS.filter((t) => t.tool === 'look' || (t.tool === 'split' ? canSplit : canMark));
   return (
-    <div className="flex flex-wrap gap-1">
-      {TOOLS.filter((t) => agentTools || t.tool === 'look').map((t) => (
+    <div className="flex flex-wrap items-center gap-1">
+      {shown.map((t) => (
         <Button
           key={t.tool}
           size="xs"
@@ -373,6 +383,28 @@ function CanvasToolbar({
         {playing ? <SquareIcon /> : <PlayIcon />}
         {playing ? 'Stop' : 'Play'}
       </Button>
+      <div className="ml-auto flex items-center">
+        <Button
+          size="icon-xs"
+          variant="ghost"
+          title="Undo (Ctrl/⌘+Z)"
+          aria-label="Undo"
+          disabled={!history.canUndo || disabled}
+          onClick={history.undo}
+        >
+          <Undo2Icon />
+        </Button>
+        <Button
+          size="icon-xs"
+          variant="ghost"
+          title="Redo (Ctrl/⌘+Shift+Z)"
+          aria-label="Redo"
+          disabled={!history.canRedo || disabled}
+          onClick={history.redo}
+        >
+          <Redo2Icon />
+        </Button>
+      </div>
     </div>
   );
 }
@@ -397,6 +429,11 @@ function DraftStatus({ source }: { source: DraftSource }) {
   );
 }
 
+/** Strokes a draft edit for the agent can have (`draft_edit_schema`) */
+const AGENT_MAX_STROKES = 12;
+/** Strokes a save without the agent can have (the stroke-order route) */
+const LOCAL_MAX_STROKES = 64;
+
 function footerHint(state: {
   replying: boolean;
   dirty: boolean;
@@ -413,8 +450,8 @@ function footerHint(state: {
 
 /**
  * Strokes with no agent trace behind them (saved, or transferred without an LLM): reordering,
- * reversing and deleting save without the agent; the agent's tools (split, join, marks, notes)
- * wait until the admin starts an agent chat.
+ * reversing, splitting, joining and deleting save without the agent; marks and notes wait until
+ * the admin starts an agent chat.
  */
 export type DraftLocalSave = {
   /** What saving does, e.g. "Saves a new version" */
@@ -428,13 +465,6 @@ export type DraftLocalSave = {
   hasChat: boolean;
 };
 
-/** The strokes are only reordered, reversed or deleted (nothing split or joined). */
-const isOrderOnly = (strokes: DraftStroke[]) =>
-  strokes.every((s) => s.origin.from.length === 1 && !s.origin.split_part);
-
-const strokeOrderOf = (strokes: DraftStroke[]): StrokeOrderEntry[] =>
-  strokes.map((s) => ({ from: s.origin.from[0]!, reversed: s.origin.reversed }));
-
 function localHint(state: {
   replying: boolean;
   unchanged: boolean;
@@ -443,11 +473,12 @@ function localHint(state: {
 }) {
   if (state.replying) return 'An agent is working on it: available when it finishes.';
   if (!state.canSave) return 'Start an agent chat to fix it: mark areas, split, join, add notes.';
-  if (state.unchanged) return 'Drag rows to reorder; ⇄ reverses a stroke. No agent needed.';
+  if (state.unchanged)
+    return 'Drag rows to reorder; ⇄ reverses, Split cuts, 🔗 joins. No agent needed.';
   return `${state.hint} No agent, no cost.`;
 }
 
-/** Save the new order without the agent: only for strokes reordered, reversed or deleted. */
+/** Save the strokes as edited without the agent (reordered, reversed, split, joined, deleted). */
 function SaveOrderButton({
   strokes,
   onSave,
@@ -469,19 +500,14 @@ function SaveOrderButton({
   forAgent: boolean;
   onStop: () => void;
 }) {
-  const orderOnly = isOrderOnly(strokes);
-  const canSave = !disabled && !pending && orderOnly && !forAgent && strokes.length > 0;
+  const canSave = !disabled && !pending && !forAgent && strokes.length > 0;
   return (
     <Button
       size="sm"
       variant={primary ? 'default' : 'outline'}
       disabled={!canSave}
       title={
-        !orderOnly
-          ? 'Split or joined strokes need the agent: send them instead'
-          : forAgent
-            ? 'Marks and notes are for the agent: send them, or remove them to save the order'
-            : hint
+        forAgent ? 'Marks and notes are for the agent: send them, or remove them to save' : hint
       }
       onClick={() => {
         if (!canSave) return;
@@ -520,6 +546,7 @@ function DraftFooter({
   onStop: () => void;
 }) {
   const agentTools = !local || local.agentStarted;
+  const tooMany = strokes.length > AGENT_MAX_STROKES;
   return (
     <div className="mt-auto flex flex-wrap items-center gap-2">
       {local?.onSave ? (
@@ -535,7 +562,12 @@ function DraftFooter({
         />
       ) : null}
       {agentTools ? (
-        <Button size="sm" onClick={onSend} disabled={!dirty || replying || strokes.length === 0}>
+        <Button
+          size="sm"
+          onClick={onSend}
+          disabled={!dirty || replying || strokes.length === 0 || tooMany}
+          title={tooMany ? `The agent takes at most ${AGENT_MAX_STROKES} strokes` : undefined}
+        >
           <SendIcon />
           Send to agent
         </Button>
@@ -554,12 +586,39 @@ function DraftFooter({
       <span className="text-xs text-muted-foreground">
         {local && !agentTools
           ? localHint({ replying, unchanged, canSave: !!local.onSave, hint: local.hint })
-          : local?.onSave && !unchanged && !notes && !replying && isOrderOnly(strokes)
-            ? 'Save order keeps your order as it is (no agent), or send it to the agent.'
+          : local?.onSave && !unchanged && !notes && !replying
+            ? 'Save order keeps your strokes as they are (no agent), or send them to the agent.'
             : footerHint({ replying, dirty, unchanged, notes })}
       </span>
     </div>
   );
+}
+
+/** What undo and redo step through: the strokes, the marked areas and the note. */
+type DraftState = { strokes: DraftStroke[]; marks: DraftMark[]; note: string };
+
+const freshDraft = (source: DraftSource): DraftState => ({
+  strokes: initialStrokes(source),
+  marks: [],
+  note: ''
+});
+
+/** Ctrl/⌘+Z undoes, Ctrl/⌘+Shift+Z or Ctrl+Y redoes; typing in a field keeps its own undo. */
+function historyShortcut(event: KeyboardEvent<HTMLElement>): 'undo' | 'redo' | null {
+  if (!(event.metaKey || event.ctrlKey) || event.altKey) return null;
+  const target = event.target;
+  if (
+    target instanceof HTMLElement &&
+    (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+  ) {
+    return null;
+  }
+  // the key's letter, or (in a non-Latin layout: Devanagari, Cyrillic …) where it sits
+  const typed = event.key.toLowerCase();
+  const key = /^[a-z]$/.test(typed) ? typed : event.code.replace(/^Key/, '').toLowerCase();
+  if (key === 'z') return event.shiftKey ? 'redo' : 'undo';
+  if (key === 'y' && !event.shiftKey) return 'redo';
+  return null;
 }
 
 export function DraftEditor({
@@ -581,9 +640,9 @@ export function DraftEditor({
   const chat = useOptionalAgentChatContext();
   const replying = replyingProp ?? chat?.replying ?? false;
   const sendDraftEdit = onSend ?? chat?.sendDraftEdit;
-  const [strokes, setStrokes] = useState(() => initialStrokes(source));
-  const [marks, setMarks] = useState<DraftMark[]>([]);
-  const [note, setNote] = useState('');
+  const history = useHistory(() => freshDraft(source));
+  const sectionRef = useRef<HTMLElement>(null);
+  const { strokes, marks, note } = history.present;
   const [tool, setTool] = useState<DraftTool>('look');
   const [highlight, setHighlight] = useState<number | null>(null);
   const { playback, play, stop } = usePlayback(strokes);
@@ -599,6 +658,20 @@ export function DraftEditor({
   const dirty = !unchanged || marks.length > 0 || note.trim().length > 0;
   const playing = !!playback;
 
+  // each keeps the same state when nothing changed, so no empty undo step is recorded
+  const setStrokes = (change: (prev: DraftStroke[]) => DraftStroke[]) =>
+    history.update((prev) => {
+      const next = change(prev.strokes);
+      return next === prev.strokes ? prev : { ...prev, strokes: next };
+    });
+  const setMarks = (change: (prev: DraftMark[]) => DraftMark[], mergeKey?: string) =>
+    history.update((prev) => {
+      const next = change(prev.marks);
+      return next === prev.marks ? prev : { ...prev, marks: next };
+    }, mergeKey);
+  const setNote = (value: string) =>
+    history.update((prev) => (prev.note === value ? prev : { ...prev, note: value }), 'note');
+
   const onDragEnd = ({ active, over }: DragEndEvent) => {
     if (!over || active.id === over.id) return;
     setStrokes((prev) => {
@@ -611,9 +684,11 @@ export function DraftEditor({
   const update = (index: number, replace: DraftStroke[], count = 1) =>
     setStrokes((prev) => [...prev.slice(0, index), ...replace, ...prev.slice(index + count)]);
 
+  const canSaveLocally = !!local?.onSave;
   const onSplit = (index: number, point: number) => {
     const halves = splitStroke(strokes[index]!, point);
-    if (halves && strokes.length < 12) update(index, halves);
+    const max = canSaveLocally ? LOCAL_MAX_STROKES : AGENT_MAX_STROKES;
+    if (halves && strokes.length < max) update(index, halves);
     setTool('look');
   };
 
@@ -623,11 +698,42 @@ export function DraftEditor({
     setTool('look');
   };
 
+  /** Back to the draft as it came (one step: Undo brings the edits back) */
   const reset = () => {
     stop();
-    setStrokes(initialStrokes(source));
-    setMarks([]);
-    setNote('');
+    history.update(() => freshDraft(source));
+  };
+
+  /**
+   * After a change that removes the focused control (a deleted or joined row, an Undo button
+   * that disables), focus the editor again so Ctrl/⌘+Z still reaches it.
+   */
+  const keepFocus = () =>
+    requestAnimationFrame(() => {
+      const section = sectionRef.current;
+      if (section && !section.contains(document.activeElement)) {
+        section.focus({ preventScroll: true });
+      }
+    });
+
+  const travel = (step: () => void) => {
+    stop();
+    setHighlight(null);
+    setTool('look');
+    step();
+    keepFocus();
+  };
+  const undo = () => travel(history.undo);
+  const redo = () => travel(history.redo);
+
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    const action = historyShortcut(event);
+    if (!action || playing) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (action === 'undo') {
+      if (history.canUndo) undo();
+    } else if (history.canRedo) redo();
   };
 
   const send = () => {
@@ -637,13 +743,21 @@ export function DraftEditor({
   };
 
   const agentTools = !local || local.agentStarted;
+  // a split or joined stroke can be saved (no agent) or sent to the agent
+  const canEditPieces = agentTools || canSaveLocally;
 
   const hint = TOOLS.find((t) => t.tool === tool)!.hint;
+  // a highlight past the end (after an undo or delete) would dim every stroke
+  const shown = highlight !== null && highlight < strokes.length ? highlight : null;
 
   return (
     <section
       aria-label={title}
-      className="flex flex-col gap-3 rounded-xl border border-primary/30 bg-card p-3"
+      ref={sectionRef}
+      // focusable so Ctrl/⌘+Z works after clicking anywhere in the editor
+      tabIndex={-1}
+      onKeyDown={onKeyDown}
+      className="flex flex-col gap-3 rounded-xl border border-primary/30 bg-card p-3 outline-none"
     >
       <header className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <h3 className="text-sm font-semibold">
@@ -660,20 +774,25 @@ export function DraftEditor({
             playing={!!playback}
             onPlay={() => (playback ? stop() : play())}
             disabled={playing}
-            agentTools={agentTools}
+            canSplit={canEditPieces}
+            canMark={agentTools}
+            history={{ canUndo: history.canUndo, canRedo: history.canRedo, undo, redo }}
           />
           <DraftCanvas
             strokes={strokes}
             marks={marks}
             background={background}
-            highlight={highlight}
+            highlight={shown}
             tool={tool}
             playback={playback}
             onHover={setHighlight}
             onSplit={onSplit}
             onMark={onMark}
             onMarkChange={(id, area) =>
-              setMarks((prev) => prev.map((m) => (m.id === id ? { ...m, ...area } : m)))
+              setMarks(
+                (prev) => prev.map((m) => (m.id === id ? { ...m, ...area } : m)),
+                `area:${id}`
+              )
             }
           />
           <p className="text-xs text-muted-foreground">{hint}</p>
@@ -690,14 +809,20 @@ export function DraftEditor({
                     key={stroke.key}
                     stroke={stroke}
                     index={index}
-                    highlighted={highlight === index}
+                    highlighted={shown === index}
                     disabled={playing}
                     canJoinNext={canJoinStrokes(stroke, strokes[index + 1])}
-                    showJoin={agentTools}
+                    showJoin={canEditPieces}
                     onHover={setHighlight}
                     onReverse={() => update(index, [reverseStroke(stroke)])}
-                    onJoinNext={() => update(index, [joinStrokes(stroke, strokes[index + 1]!)], 2)}
-                    onDelete={() => update(index, [])}
+                    onJoinNext={() => {
+                      update(index, [joinStrokes(stroke, strokes[index + 1]!)], 2);
+                      keepFocus();
+                    }}
+                    onDelete={() => {
+                      update(index, []);
+                      keepFocus();
+                    }}
                   />
                 ))}
               </ol>
@@ -705,7 +830,7 @@ export function DraftEditor({
           </DndContext>
           {strokes.length === 0 ? (
             <p className="text-xs text-destructive">
-              Every stroke is deleted. Reset to start over.
+              Every stroke is deleted. Undo, or Reset to start over.
             </p>
           ) : null}
           {marks.length > 0 ? (
@@ -717,8 +842,9 @@ export function DraftEditor({
                   strokes={strokesInMark(strokes, mark)}
                   disabled={playing}
                   onNote={(value) =>
-                    setMarks((prev) =>
-                      prev.map((m) => (m.id === mark.id ? { ...m, note: value } : m))
+                    setMarks(
+                      (prev) => prev.map((m) => (m.id === mark.id ? { ...m, note: value } : m)),
+                      `note:${mark.id}`
                     )
                   }
                   onRemove={() => setMarks((prev) => prev.filter((m) => m.id !== mark.id))}
@@ -736,7 +862,12 @@ export function DraftEditor({
             />
             <DictateButton
               disabled={replying}
-              onText={(spoken) => setNote((prev) => withDictation(prev, spoken).slice(0, 1000))}
+              onText={(spoken) =>
+                history.update((prev) => ({
+                  ...prev,
+                  note: withDictation(prev.note, spoken).slice(0, 1000)
+                }))
+              }
               className="absolute right-1.5 bottom-1.5"
             />
           </div>

@@ -688,8 +688,8 @@ export const rejectItem = Effect.fn('batches.reject')(function* (input: {
 });
 
 /**
- * A proposal waiting for review with its strokes in another order, some reversed or left out
- * (the review dialog's Fix tab, no agent). It stays to review: Accept still saves it.
+ * A proposal waiting for review with its strokes in another order, some reversed, split, joined
+ * or left out (the review dialog's Fix tab, no agent). It stays to review: Accept still saves it.
  */
 export const reorderItemProposal = Effect.fn('batches.reorder_proposal')(function* (input: {
   itemId: number;
@@ -707,7 +707,7 @@ export const reorderItemProposal = Effect.fn('batches.reorder_proposal')(functio
       BadRequestError.make({ message: 'That order does not match the proposal. Reload.' })
     );
   }
-  if (isIdentityOrder(drawnStrokes(item.proposal.gestures).length, input.order)) {
+  if (isIdentityOrder(drawnStrokes(item.proposal.gestures), input.order)) {
     return yield* Effect.fail(BadRequestError.make({ message: 'The order is unchanged' }));
   }
   const summary = item.proposal.summary.includes(REORDERED_NOTE)

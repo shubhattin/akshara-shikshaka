@@ -1,6 +1,5 @@
 import {
   canJoin,
-  joinPoints,
   reverseSpec,
   splitPoints,
   waypointsSpec
@@ -11,11 +10,22 @@ import type {
   DraftStrokeOrigin,
   StrokeSpec
 } from '~/agents/gesture_creator/schemas';
+import {
+  isIdentityOrder,
+  normalizePieces,
+  reversePieces,
+  sharesPoint,
+  splitPieces,
+  wholePiece,
+  type StrokeOrderEntry,
+  type StrokePiece
+} from '~/tools/stroke_data/stroke_order';
 
 /**
  * The draft editor's state: the strokes of a draft as the admin reorders, reverses, splits,
  * joins and deletes them, and the edit message built from it. Each edit keeps the stroke plan
- * (so the server can trace it) and the points (so the editor shows it at once).
+ * (so the server can trace it), the points (so the editor shows it at once) and the pieces of
+ * the draft's strokes they are (so strokes with no trace can be saved as edited, no agent).
  */
 
 type Pt = [number, number];
@@ -33,6 +43,8 @@ export type DraftStroke = {
   spec: StrokeSpec;
   points: Pt[];
   origin: DraftStrokeOrigin;
+  /** The runs of the draft's strokes this one draws, in order: its points, exactly */
+  pieces: StrokePiece[];
 };
 
 export const initialStrokes = (source: DraftSource): DraftStroke[] =>
@@ -40,33 +52,38 @@ export const initialStrokes = (source: DraftSource): DraftStroke[] =>
     key: `s${index + 1}`,
     spec: stroke.spec,
     points: stroke.points,
-    origin: { from: [index + 1], reversed: false }
+    origin: { from: [index + 1], reversed: false },
+    pieces: [wholePiece(index + 1, stroke.points.length)]
   }));
 
 export const reverseStroke = (stroke: DraftStroke): DraftStroke => ({
   ...stroke,
   spec: reverseSpec(stroke.spec),
   points: [...stroke.points].reverse(),
-  origin: { ...stroke.origin, reversed: !stroke.origin.reversed }
+  origin: { ...stroke.origin, reversed: !stroke.origin.reversed },
+  pieces: reversePieces(stroke.pieces)
 });
 
 /** Cut a stroke at its point `index`: two freehand strokes along the same line. */
 export function splitStroke(stroke: DraftStroke, index: number): [DraftStroke, DraftStroke] | null {
   const halves = splitPoints(stroke.points, index);
-  if (!halves) return null;
+  const pieces = splitPieces(stroke.pieces, index);
+  if (!halves || !pieces) return null;
   const label = stroke.spec.label;
   return [
     {
       key: `${stroke.key}.1`,
       spec: waypointsSpec(halves[0], label),
       points: halves[0],
-      origin: { ...stroke.origin, split_part: 1 }
+      origin: { ...stroke.origin, split_part: 1 },
+      pieces: normalizePieces(pieces[0])
     },
     {
       key: `${stroke.key}.2`,
       spec: waypointsSpec(halves[1], label),
       points: halves[1],
-      origin: { ...stroke.origin, split_part: 2 }
+      origin: { ...stroke.origin, split_part: 2 },
+      pieces: normalizePieces(pieces[1])
     }
   ];
 }
@@ -97,7 +114,9 @@ export const canJoinStrokes = (a: DraftStroke | undefined, b: DraftStroke | unde
  */
 export function joinStrokes(a: DraftStroke, b: DraftStroke): DraftStroke {
   const [first, second] = joinOrientation(a, b) ?? [a, b];
-  const points = joinPoints(first.points, second.points);
+  // the two halves of a split, joined again: their shared cut point is drawn once
+  const shared = sharesPoint(first.pieces.at(-1)!, second.pieces[0]!);
+  const points = [...first.points, ...(shared ? second.points.slice(1) : second.points)];
   const labels = [first.spec.label, second.spec.label].filter(Boolean);
   const label = [...new Set(labels)].join(' + ').slice(0, 40) || undefined;
   return {
@@ -107,20 +126,18 @@ export function joinStrokes(a: DraftStroke, b: DraftStroke): DraftStroke {
     origin: {
       from: [...first.origin.from, ...second.origin.from],
       reversed: first.origin.reversed || second.origin.reversed
-    }
+    },
+    pieces: normalizePieces([...first.pieces, ...second.pieces])
   };
 }
 
+/** The strokes as the stroke-order save takes them (see `applyStrokeOrder`). */
+export const strokeOrderOf = (strokes: readonly DraftStroke[]): StrokeOrderEntry[] =>
+  strokes.map((s) => ({ pieces: s.pieces }));
+
 /** The strokes exactly as the draft had them. */
 export const isUnchanged = (strokes: DraftStroke[], source: DraftSource) =>
-  strokes.length === source.strokes.length &&
-  strokes.every(
-    (s, i) =>
-      s.origin.from.length === 1 &&
-      s.origin.from[0] === i + 1 &&
-      !s.origin.reversed &&
-      !s.origin.split_part
-  );
+  isIdentityOrder(source.strokes, strokeOrderOf(strokes));
 
 const dist = (a: Pt, b: Pt) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 

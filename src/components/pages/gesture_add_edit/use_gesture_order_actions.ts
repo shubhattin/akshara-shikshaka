@@ -9,17 +9,22 @@ import {
 } from './gesture_add_edit_state';
 import {
   deleteGestureAt,
+  joinGestureWithNext,
   moveGesture,
   pinnedCanvasPaths,
   remapAfterDelete,
+  remapAfterJoin,
   remapAfterMove,
+  remapAfterSplit,
   remapPositions,
   reverseGestureAt,
-  samePositions
+  samePositions,
+  splitGestureAt,
+  type Remapped
 } from './gesture_order';
 
 /**
- * Move, reverse and delete strokes of the gesture being edited, in its unsaved state. Each one
+ * Move, reverse, split, join and delete strokes of the gesture being edited, in its unsaved state. Each one
  * writes `gesture_data_atom` once, so the editor history records it as one undoable step, and
  * carries the selected and pinned strokes along with it. The canvas is cleared to the pinned
  * strokes, drawn as they now are.
@@ -34,14 +39,16 @@ export function useGestureOrderActions() {
     const apply = (
       prev: Gesture[],
       next: Gesture[],
-      remap: (position: number) => number | null
+      remap: (position: number) => Remapped
     ): Gesture[] | null => {
       if (next === prev) return null;
       store.set(gesture_data_atom, next);
 
       const selected = store.get(selected_gesture_index_atom);
       if (selected !== null) {
-        const mapped = remap(selected);
+        const remapped = remap(selected);
+        // a split stroke: its first half stays selected
+        const mapped = Array.isArray(remapped) ? remapped[0]! : remapped;
         if (mapped !== selected) store.set(selected_gesture_index_atom, mapped);
       }
 
@@ -63,6 +70,18 @@ export function useGestureOrderActions() {
       reverse(position: number) {
         const prev = store.get(gesture_data_atom);
         return apply(prev, reverseGestureAt(prev, position), (p) => p);
+      },
+      /** The stroke at `position` cut in two at its point `point`. */
+      split(position: number, point: number) {
+        const prev = store.get(gesture_data_atom);
+        return apply(prev, splitGestureAt(prev, position, point), (p) =>
+          remapAfterSplit(p, position)
+        );
+      },
+      /** The stroke at `position` and the next one drawn as one. */
+      join(position: number) {
+        const prev = store.get(gesture_data_atom);
+        return apply(prev, joinGestureWithNext(prev, position), (p) => remapAfterJoin(p, position));
       },
       /** The stroke at `position` removed. */
       remove(position: number) {

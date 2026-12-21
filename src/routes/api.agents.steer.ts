@@ -8,6 +8,7 @@ import { startAgentTurn } from '~/agents/server/run_turn';
 import { enqueueBackground } from '~/effect/background';
 import { runRouteEffect } from '~/effect/run';
 import { getServerUserSession$ } from '~/lib/get_auth_from_cookie';
+import { resolveSiteUrl } from '~/effect/config';
 import { isSameOriginRequest } from '~/lib/same_origin';
 
 const body_schema = z
@@ -30,7 +31,7 @@ const body_schema = z
  * errors synchronously before returning.
  */
 async function handleSteer(request: Request): Promise<Response> {
-  if (!isSameOriginRequest(request)) {
+  if (!isSameOriginRequest(request, resolveSiteUrl(process.env))) {
     return new Response('Cross-site request rejected', { status: 403 });
   }
   const session = await getServerUserSession$();

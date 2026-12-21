@@ -2,11 +2,12 @@ import { createFileRoute } from '@tanstack/react-router';
 import { MAX_TRANSCRIBE_BYTES, transcribeAudio } from '~/agents/server/transcribe';
 import { runRouteEffect } from '~/effect/run';
 import { getServerUserSession$ } from '~/lib/get_auth_from_cookie';
+import { resolveSiteUrl } from '~/effect/config';
 import { isSameOriginRequest } from '~/lib/same_origin';
 
 /** Voice input for the agent chat: multipart `audio` (WAV) → `{ text }`. */
 async function handleTranscribe(request: Request): Promise<Response> {
-  if (!isSameOriginRequest(request)) {
+  if (!isSameOriginRequest(request, resolveSiteUrl(process.env))) {
     return new Response('Cross-site request rejected', { status: 403 });
   }
   const session = await getServerUserSession$();

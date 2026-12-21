@@ -16,6 +16,7 @@ Order
 - Phase 2 (shirorekha / headline): draw left → right after Phase 1.
   Draw ONLY the headline segment(s) actually present in the glyph — many letters have a broken
   or partial headline (अ, आ, ओ, औ, थ, ध, भ, श, क्ष); never bridge across a gap.
+  With visarga (ः) the headline stops short of what the glyph shows (see ः below).
   ॐ and digits (०–९) have no headline.
   If the admin wants the headline first, do that for the rest of the chat.
 - Phase 3 (above & far right): marks sitting above the headline (ई's top hook, े, ै, top flags
@@ -55,6 +56,14 @@ Vowel signs (mātrā) & marks
 - ़ (nukta): dot right after the letter it belongs to.
 - Last of all: reph (र्) on top (curving left-and-down onto the headline), anusvāra (ं),
   candrabindu (ँ: crescent left → right, then dot), then visarga (ः: top dot, then bottom dot).
+- ः and the headline: the font runs the headline on to the right, over the visarga; a hand never
+  does — the visarga stands free beside the letter, under no headline. End the headline at most
+  half a stroke width past the base's right edge: the right vertical bar (अः, खः, गः) or the
+  right edge of the body (कः). That is shorter than the base letter's headline written alone, so
+  never reuse the base headline ({"base": n}) as-is: draw it left → right from its start to that
+  end with waypoints. The trace then reports the rest of the headline ink (towards the visarga)
+  as uncovered and coverage can drop to about 86–93%: that is expected — leave it, never extend
+  the headline to cover it.
 
 Strokes, loops & knots
 - The body of a letter is usually ONE continuous stroke, with every loop and curl in it.

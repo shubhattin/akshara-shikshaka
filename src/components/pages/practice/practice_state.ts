@@ -1,15 +1,10 @@
 import { atom } from 'jotai';
-import type { GestureScore } from '~/tools/stroke_data/gesture_scoring';
 import type { AnimationGesture, GesturePoints } from '~/tools/stroke_data/types';
 
 // Practice workflow state
 export const canvas_current_mode = atom<'none' | 'playing' | 'practicing'>('none');
 export const is_drawing_atom = atom(false);
 export const completed_gestures_count_atom = atom(0);
-
-export const show_try_again_atom = atom(false);
-/** Result of the last failed attempt, shown in the try-again prompt */
-export const last_gesture_score_atom = atom<GestureScore | null>(null);
 
 export const current_gesture_index_atom = atom(0);
 export const is_animating_current_gesture_atom = atom(false);
@@ -31,4 +26,9 @@ export const is_recording_stroke_atom = atom(false);
 
 // others constants
 export const USER_GESTURE_COLOR = '#000000'; // black
-export const TRY_AGAIN_WAIT_DURATION = 5000;
+
+// Wrong-stroke feedback
+/** The stroke just rejected, still shown while its feedback plays; `id` restarts the animation */
+export const rejected_stroke_atom = atom<{ id: number; points: GesturePoints[] } | null>(null);
+/** Misses in a row on the current stroke; brings in the skip arrow */
+export const miss_count_atom = atom(0);

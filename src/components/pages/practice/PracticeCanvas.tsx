@@ -21,6 +21,7 @@ import {
   completed_gestures_count_atom
 } from './practice_state';
 import { cn } from '~/lib/utils';
+import { RejectedStrokeOverlay } from './MissFeedback';
 
 interface PracticeKonvaCanvasProps {
   gestureData: Gesture[];
@@ -286,6 +287,7 @@ const PracticeKonvaCanvas = forwardRef<Konva.Stage, PracticeKonvaCanvasProps>(
             )}
           </Layer>
         </Stage>
+        <RejectedStrokeOverlay look={currentGesture} />
       </div>
     );
   }

@@ -46,6 +46,7 @@ import {
   rejectItem,
   renameBatch,
   reorderItemProposal,
+  restoreItem,
   rerunItems
 } from '~/agents/server/batches';
 
@@ -333,6 +334,11 @@ const reorder_batch_proposal_route = protectedAdminProcedure
     runTrpcEffect(reorderItemProposal({ itemId: input.item_id, order: input.order }))
   );
 
+/** A rejected or superseded proposal back to review. */
+const restore_batch_item_route = protectedAdminProcedure
+  .input(z.object({ item_id: z.int().positive() }))
+  .mutation(({ input }) => runTrpcEffect(restoreItem({ itemId: input.item_id })));
+
 export const agents_router = t.router({
   create_batch: create_batch_route,
   batch_base_coverage: batch_base_coverage_route,
@@ -346,6 +352,7 @@ export const agents_router = t.router({
   rerun_batch_items: rerun_batch_items_route,
   accept_batch_item: accept_batch_item_route,
   reject_batch_item: reject_batch_item_route,
+  restore_batch_item: restore_batch_item_route,
   reorder_batch_proposal: reorder_batch_proposal_route,
   reorder_saved_strokes: reorder_saved_strokes_route,
   list_chats: list_chats_route,

@@ -53,7 +53,9 @@ function strokesBaseText(baseId: string): string | null {
   const from =
     base.kind === 'saved'
       ? `the gesture's saved strokes (v${base.revision})`
-      : 'the proposal transferred from the base akṣara without an LLM';
+      : base.kind === 'transfer'
+        ? 'the proposal transferred from the base akṣara without an LLM'
+        : 'the batch proposal under review (its current strokes, in any order the admin saved)';
   return `The admin edited ${from} in the draft editor; there is no earlier trace of yours ("was stroke N" counts those strokes). The edited strokes, in their new writing order:`;
 }
 

@@ -22,10 +22,15 @@ import {
   ZapIcon
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { z } from 'zod';
 import { useTRPC } from '~/api/client';
 import type { AppRouter } from '~/api/trpc_router';
 import type { DraftEditData, ProposedGesture } from '~/agents/gesture_creator/schemas';
-import { draftFromStrokes } from '~/agents/gesture_creator/draft_source';
+import {
+  draftFromStrokes,
+  REORDERED_NOTE,
+  type DraftSource
+} from '~/agents/gesture_creator/draft_source';
 import { GesturePreview, type InspectOptions } from '~/components/gesture/GesturePreview';
 import {
   ReplayControls,
@@ -60,6 +65,7 @@ import { invalidateBatch } from '../batches/batch_invalidate';
 import { formatUsd } from '../batches/batch_format';
 import { useRestoreItem } from '../batches/use_restore_item';
 import { DraftEditor } from '../gesture/DraftEditor';
+import { buildDraftEdit, initialStrokes } from '../gesture/draft_state';
 import { useGlyphBackground } from '../gesture/use_glyph_background';
 import { GestureChats } from '../gesture_hub/GestureChats';
 import { GestureHistory } from '../gesture_hub/GestureHistory';
@@ -98,6 +104,9 @@ function isInsideTabList(target: EventTarget | null) {
   return target instanceof HTMLElement && !!target.closest('[role="tablist"]');
 }
 
+const steer_error_schema = z.object({ error: z.string() });
+const steer_response_schema = z.object({ chat_id: z.string() });
+
 async function postSteerRequest(body: {
   gesture_id: number;
   chat_id: string | null;
@@ -112,23 +121,11 @@ async function postSteerRequest(body: {
   });
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
-    const message =
-      payload &&
-      typeof payload === 'object' &&
-      'error' in payload &&
-      typeof payload.error === 'string'
-        ? payload.error
-        : `Request failed (${response.status})`;
-    throw new Error(message);
+    const error = steer_error_schema.safeParse(payload);
+    throw new Error(error.success ? error.data.error : `Request failed (${response.status})`);
   }
-  if (
-    payload &&
-    typeof payload === 'object' &&
-    'chat_id' in payload &&
-    typeof payload.chat_id === 'string'
-  ) {
-    return { chat_id: payload.chat_id };
-  }
+  const parsed = steer_response_schema.safeParse(payload);
+  if (parsed.success) return { chat_id: parsed.data.chat_id };
   throw new Error('Unexpected response from /api/agents/steer');
 }
 
@@ -470,7 +467,7 @@ function localFixSource(
       source: draftFromStrokes({
         base:
           latest.kind === 'batch'
-            ? { kind: 'transfer', itemId: latest.item_id }
+            ? { kind: latest.is_transfer ? 'transfer' : 'proposal', itemId: latest.item_id }
             : { kind: 'saved', revision: gesture.revision },
         gesture_id: gesture.id,
         glyph: {
@@ -555,9 +552,21 @@ function LocalFix(props: FixTabProps) {
   );
 }
 
-/** The agent's draft behind a proposal (its trace or the admin's earlier edit), loaded on open. */
+/** The draft's strokes are exactly the proposal's, in the same order and direction. */
+const sameStrokes = (draft: DraftSource, proposed: Gesture[]) =>
+  draft.strokes.length === proposed.length &&
+  draft.strokes.every(
+    (stroke, i) => JSON.stringify(stroke.points) === JSON.stringify(proposed[i]!.points)
+  );
+
+/**
+ * The agent's draft behind a proposal (its trace or the admin's earlier edit), loaded on open.
+ * A batch proposal can also take a new stroke order without the agent (Save order). Once its
+ * order was saved that way it no longer matches the draft: its own strokes open instead.
+ */
 function TracedFix(props: FixTabProps & { chatId: string; toolCallId: string }) {
   const trpc = useTRPC();
+  const { latest, proposed } = props;
   const draft_q = useQuery(
     trpc.agents.review_draft.queryOptions(
       { chat_id: props.chatId, tool_call_id: props.toolCallId },
@@ -568,15 +577,30 @@ function TracedFix(props: FixTabProps & { chatId: string; toolCallId: string }) 
     return <p className="py-10 text-center text-sm text-destructive">{draft_q.error.message}</p>;
   }
   if (draft_q.isPending) return <Skeleton className="aspect-square w-full max-w-md" />;
-  // the chat no longer holds the draft: fix the proposal's strokes instead
-  if (!draft_q.data) return <LocalFix {...props} />;
+  const draft = draft_q.data;
+  // the chat no longer holds the draft, or the order was changed since: fix the proposal's strokes
+  if (!draft || (latest?.kind === 'batch' && !sameStrokes(draft, proposed))) {
+    return <LocalFix {...props} />;
+  }
   return (
     <DraftEditor
-      key={draft_q.data.id}
-      source={draft_q.data}
+      key={draft.id}
+      source={draft}
       title="Fix the proposal"
       replying={props.busy}
       onSend={props.onSend}
+      local={
+        latest?.kind === 'batch'
+          ? {
+              hint: 'Updates the proposal; Accept still saves it.',
+              pending: props.saveOrderPending,
+              onSave: (order) => props.onSaveOrder('proposal', order),
+              agentStarted: true,
+              onStartAgent: () => undefined,
+              hasChat: true
+            }
+          : undefined
+      }
     />
   );
 }
@@ -914,11 +938,14 @@ function ReviewTabsBody({
 function useSaveOrder({
   gesture,
   latest,
-  batchId
+  batchId,
+  onSaved
 }: {
   gesture: ReviewData['gesture'] | undefined;
   latest: LatestProposal | null;
   batchId: number | undefined;
+  /** After a save (the dialog shows the result on its first tab) */
+  onSaved: () => void;
 }) {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
@@ -939,6 +966,7 @@ function useSaveOrder({
       );
       refreshGesture(capturedId);
       if (batchTarget) invalidateBatch(queryClient, trpc, batchTarget);
+      onSaved();
     };
     const onError = (error: { message: string }) => toast.error(error.message);
     if (target === 'proposal') {
@@ -953,6 +981,75 @@ function useSaveOrder({
   };
 
   return { save, pending: reorderProposal_mut.isPending || reorderSaved_mut.isPending };
+}
+
+/** What the review shows for one fetched gesture: strokes, flags and labels. */
+function deriveReviewView(data: ReviewData | undefined) {
+  const gesture = data?.gesture;
+  const latest = data?.latest_proposal ?? null;
+  const saved = gesture ? savedStrokesOf(gesture.gestures) : [];
+  const proposed = latest ? savedStrokesOf(latest.proposal.gestures) : [];
+  const chats = data?.chats ?? [];
+  return {
+    gesture,
+    latest,
+    saved,
+    proposed,
+    runActive: (data?.has_active_batch_run ?? false) || chats.some((c) => c.streaming),
+    ...proposalFlags(gesture, latest),
+    // Only reuse a focused chat for this gesture (never an unrelated free chat).
+    activeChatId: latest?.chat_id ?? chats.find((c) => c.focused)?.id ?? null,
+    hasPractice: (latest ? proposed : saved).length > 0,
+    reviewTabLabel: reviewTabLabelOf(latest !== null, saved.length > 0)
+  };
+}
+
+function proposalFlags(gesture: ReviewData['gesture'] | undefined, latest: LatestProposal | null) {
+  if (!gesture || !latest) return { glyphChanged: false, changedSinceRun: false };
+  return {
+    glyphChanged: didGlyphChange(gesture, latest.proposal),
+    changedSinceRun:
+      latest.kind === 'batch' &&
+      latest.based_on_revision !== null &&
+      gesture.revision !== latest.based_on_revision
+  };
+}
+
+function reviewTabLabelOf(hasProposal: boolean, hasSaved: boolean) {
+  if (!hasProposal) return 'Saved';
+  return hasSaved ? 'Compare' : 'Proposal';
+}
+
+/**
+ * When a batch proposal's order was saved without the agent (it no longer matches the agent's
+ * draft), builds an unchanged edit of it, so a text steer carries the order the admin saved.
+ */
+function useSavedOrderEdit(
+  gesture: ReviewData['gesture'] | undefined,
+  latest: LatestProposal | null,
+  saved: Gesture[],
+  proposed: Gesture[]
+) {
+  const trpc = useTRPC();
+  // only a proposal whose order was saved in review can differ from its draft
+  const traced =
+    latest?.kind === 'batch' &&
+    !latest.is_transfer &&
+    latest.proposal.summary.includes(REORDERED_NOTE);
+  const chatId = traced ? latest.chat_id : null;
+  const toolCallId = traced ? latest.tool_call_id : null;
+  const draft_q = useQuery(
+    trpc.agents.review_draft.queryOptions(
+      { chat_id: chatId ?? '', tool_call_id: toolCallId ?? '' },
+      { enabled: !!chatId && !!toolCallId, staleTime: 60_000 }
+    )
+  );
+  const draft = draft_q.data;
+  if (!gesture || !draft || proposed.length === 0 || sameStrokes(draft, proposed)) return null;
+  return () => {
+    const source = localFixSource(gesture, latest, saved, proposed).source;
+    return buildDraftEdit(source, initialStrokes(source), []);
+  };
 }
 
 /**
@@ -996,12 +1093,8 @@ function useReviewDialogController(session: ReviewSession, onSessionChange: SetR
   );
 
   const data = review_q.data;
-  const gesture = data?.gesture;
-  const latest = data?.latest_proposal ?? null;
-  const saved = gesture ? savedStrokesOf(gesture.gestures) : [];
-  const proposed = latest ? savedStrokesOf(latest.proposal.gestures) : [];
-  const runActive =
-    (data?.has_active_batch_run ?? false) || (data?.chats.some((c) => c.streaming) ?? false);
+  const view = deriveReviewView(data);
+  const { gesture, latest, saved, proposed, runActive, glyphChanged, changedSinceRun } = view;
 
   const currentBg = useGlyphBackground(gesture ?? null);
   const proposalBg = useGlyphBackground(latest?.proposal ?? null);
@@ -1020,13 +1113,6 @@ function useReviewDialogController(session: ReviewSession, onSessionChange: SetR
   const rejectBatch_mut = useMutation(trpc.agents.reject_batch_item.mutationOptions());
   const applyChat_mut = useMutation(trpc.agents.apply_gesture.mutationOptions());
   const steer_mut = useMutation({ mutationFn: postSteerRequest });
-
-  const glyphChanged = !!gesture && !!latest && didGlyphChange(gesture, latest.proposal);
-  const changedSinceRun =
-    !!gesture &&
-    latest?.kind === 'batch' &&
-    latest.based_on_revision !== null &&
-    gesture.revision !== latest.based_on_revision;
 
   const acceptPending = acceptBatch_mut.isPending || applyChat_mut.isPending;
   const rejectPending = rejectBatch_mut.isPending;
@@ -1088,8 +1174,9 @@ function useReviewDialogController(session: ReviewSession, onSessionChange: SetR
     );
   };
 
-  // Only reuse a focused chat for this gesture (never an unrelated free chat).
-  const activeChatId = latest?.chat_id ?? data?.chats.find((c) => c.focused)?.id ?? null;
+  const activeChatId = view.activeChatId;
+
+  const savedOrderEdit = useSavedOrderEdit(gesture, latest, saved, proposed);
 
   const sendSteer = (input: { text: string; draftEdit?: DraftEditData }) => {
     if (steer_mut.isPending || runActive) return;
@@ -1100,7 +1187,8 @@ function useReviewDialogController(session: ReviewSession, onSessionChange: SetR
         gesture_id: capturedId,
         chat_id: activeChatId,
         text: input.text,
-        draft_edit: input.draftEdit,
+        // a text steer after Save order: show the agent the saved order, or it re-proposes its trace
+        draft_edit: input.draftEdit ?? savedOrderEdit?.(),
         batch_id: session.batchId ?? latest?.batch_id ?? undefined
       },
       {
@@ -1115,7 +1203,12 @@ function useReviewDialogController(session: ReviewSession, onSessionChange: SetR
       }
     );
   };
-  const saveOrder = useSaveOrder({ gesture, latest, batchId: session.batchId });
+  const saveOrder = useSaveOrder({
+    gesture,
+    latest,
+    batchId: session.batchId,
+    onSaved: () => setTab('review')
+  });
 
   const handleSteer = () => sendSteer({ text: steerText.trim() });
   const handleSendEdit = (edit: DraftEditData, note: string) =>
@@ -1175,8 +1268,8 @@ function useReviewDialogController(session: ReviewSession, onSessionChange: SetR
     canAccept,
     canReject,
     activeChatId,
-    hasPractice: (latest ? proposed : saved).length > 0,
-    reviewTabLabel: latest ? (saved.length > 0 ? 'Compare' : 'Proposal') : 'Saved',
+    hasPractice: view.hasPractice,
+    reviewTabLabel: view.reviewTabLabel,
     goPrev,
     goNext,
     handleAccept,

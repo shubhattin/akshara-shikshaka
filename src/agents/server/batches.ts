@@ -38,6 +38,7 @@ import type { AgentUIMessage } from '~/agents/ui_message';
 import { appRuntime } from '~/effect/runtime';
 import { createAgentChat, liveStreaming, loadAgentMessages, requestChatStop } from './chat_store';
 import { lastProposalIn } from './batch_settle';
+import { REORDERED_NOTE } from '~/agents/gesture_creator/draft_source';
 import { getGestureForAgent, saveProposal } from './gestures';
 import { startAgentTurn } from './run_turn';
 import { savedStrokeCount } from './stroke_count';
@@ -727,8 +728,6 @@ export const reorderItemProposal = Effect.fn('batches.reorder_proposal')(functio
   }
   return { reordered: true as const };
 });
-
-const REORDERED_NOTE = '(Stroke order edited in review.)';
 
 /**
  * A rejected (or superseded) proposal back on the board, to review again: its strokes were kept

@@ -455,6 +455,7 @@ function SaveOrderButton({
   hint,
   primary,
   disabled,
+  forAgent,
   onStop
 }: {
   strokes: DraftStroke[];
@@ -464,16 +465,24 @@ function SaveOrderButton({
   primary: boolean;
   /** Nothing to save yet, or an agent or playback is busy */
   disabled: boolean;
+  /** Marked areas or a note: what they ask for needs the agent */
+  forAgent: boolean;
   onStop: () => void;
 }) {
   const orderOnly = isOrderOnly(strokes);
-  const canSave = !disabled && !pending && orderOnly && strokes.length > 0;
+  const canSave = !disabled && !pending && orderOnly && !forAgent && strokes.length > 0;
   return (
     <Button
       size="sm"
       variant={primary ? 'default' : 'outline'}
       disabled={!canSave}
-      title={orderOnly ? hint : 'Split or joined strokes need the agent: send them instead'}
+      title={
+        !orderOnly
+          ? 'Split or joined strokes need the agent: send them instead'
+          : forAgent
+            ? 'Marks and notes are for the agent: send them, or remove them to save the order'
+            : hint
+      }
       onClick={() => {
         if (!canSave) return;
         onStop();
@@ -521,6 +530,7 @@ function DraftFooter({
           hint={local.hint}
           primary={!agentTools}
           disabled={unchanged || replying || playing}
+          forAgent={notes}
           onStop={onStop}
         />
       ) : null}
@@ -544,7 +554,9 @@ function DraftFooter({
       <span className="text-xs text-muted-foreground">
         {local && !agentTools
           ? localHint({ replying, unchanged, canSave: !!local.onSave, hint: local.hint })
-          : footerHint({ replying, dirty, unchanged, notes })}
+          : local?.onSave && !unchanged && !notes && !replying && isOrderOnly(strokes)
+            ? 'Save order keeps your order as it is (no agent), or send it to the agent.'
+            : footerHint({ replying, dirty, unchanged, notes })}
       </span>
     </div>
   );

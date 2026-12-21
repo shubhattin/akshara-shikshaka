@@ -64,21 +64,29 @@ export function draftFromEdit(edit: DraftEditData): DraftSource {
 
 /**
  * A draft that starts from strokes rather than an agent's trace: the gesture's saved strokes
- * (`saved:v<revision>`) or a zero-LLM transferred proposal (`transfer:<batch item id>`). Such
+ * (`saved:v<revision>`), a zero-LLM transferred proposal (`transfer:<batch item id>`), or a
+ * batch proposal whose stroke order the admin already changed (`proposal:<batch item id>`). Such
  * an edit can open a new chat: there is no trace of it to find there.
  */
+/** Added to a batch proposal's summary once its stroke order was saved in review (no agent). */
+export const REORDERED_NOTE = '(Stroke order edited in review.)';
+
 export type StrokesBase =
   | { kind: 'saved'; revision: number }
-  | { kind: 'transfer'; itemId: number };
+  | { kind: 'transfer'; itemId: number }
+  | { kind: 'proposal'; itemId: number };
 
 export const strokesBaseId = (base: StrokesBase) =>
-  base.kind === 'saved' ? `saved:v${base.revision}` : `transfer:${base.itemId}`;
+  base.kind === 'saved' ? `saved:v${base.revision}` : `${base.kind}:${base.itemId}`;
 
 export function parseStrokesBaseId(id: string): StrokesBase | null {
   const saved = /^saved:v(\d+)$/.exec(id);
   if (saved) return { kind: 'saved', revision: Number(saved[1]) };
-  const transfer = /^transfer:(\d+)$/.exec(id);
-  if (transfer) return { kind: 'transfer', itemId: Number(transfer[1]) };
+  const item = /^(transfer|proposal):(\d+)$/.exec(id);
+  if (item) {
+    const itemId = Number(item[2]);
+    return item[1] === 'transfer' ? { kind: 'transfer', itemId } : { kind: 'proposal', itemId };
+  }
   return null;
 }
 

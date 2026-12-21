@@ -200,6 +200,38 @@ describe('groupByBase', () => {
       ['क\u093C', 2]
     ]);
   });
+
+  it('sorts standalone items in lesson order and keeps base series order when a bare base is present', () => {
+    const order = new Map<string, { category_order: number; lesson_order: number }>([
+      ['अ', { category_order: 1, lesson_order: 1 }],
+      ['क', { category_order: 2, lesson_order: 1 }],
+      ['ख', { category_order: 2, lesson_order: 2 }],
+      ['ग', { category_order: 2, lesson_order: 3 }],
+      ['का', { category_order: 3, lesson_order: 1 }],
+      ['खा', { category_order: 3, lesson_order: 13 }]
+    ]);
+    const list = items(
+      DEVANAGARI,
+      ['ख', 'खा', 'ग', 'अ', 'का', 'क'],
+      (text) => order.get(text) ?? {}
+    );
+    const groups = groupByBase(list);
+    expect(groups.map((g) => [g.kind, g.label, texts(g.items)])).toEqual([
+      ['base', 'क', ['क', 'का']],
+      ['base', 'ख', ['ख', 'खा']],
+      ['standalone', '', ['अ', 'ग']]
+    ]);
+  });
+
+  it('does not let a bare base from Vyanjana pull a later series ahead of an earlier one', () => {
+    const order = new Map<string, { category_order: number; lesson_order: number }>([
+      ['ख', { category_order: 2, lesson_order: 2 }],
+      ['का', { category_order: 3, lesson_order: 1 }],
+      ['खा', { category_order: 3, lesson_order: 13 }]
+    ]);
+    const list = items(DEVANAGARI, ['ख', 'खा', 'का'], (text) => order.get(text) ?? {});
+    expect(groupByBase(list).map((g) => g.label)).toEqual(['क', 'ख']);
+  });
 });
 
 describe('groupBySign', () => {
@@ -251,9 +283,22 @@ describe('groupBySign', () => {
 });
 
 describe('groupProposals', () => {
-  it('keeps the flat view as one group in the order given', () => {
+  it('keeps the flat view as one group in the order given when unordered, and in lesson order when known', () => {
     const list = items(DEVANAGARI, ['कि', 'अ', 'का']);
     expect(groupProposals(list, 'flat').map((g) => texts(g.items))).toEqual([['कि', 'अ', 'का']]);
+
+    const meta = new Map<string, { category_order: number; lesson_order: number }>([
+      ['अ', { category_order: 1, lesson_order: 1 }],
+      ['क', { category_order: 2, lesson_order: 1 }],
+      ['का', { category_order: 3, lesson_order: 1 }],
+      ['खा', { category_order: 3, lesson_order: 13 }],
+      ['०', { category_order: 4, lesson_order: 1 }]
+    ]);
+    const ordered = items(DEVANAGARI, ['खा', 'क', 'अ', 'का', '०'], (text) => meta.get(text) ?? {});
+    expect(groupProposals(ordered, 'flat').map((g) => texts(g.items))).toEqual([
+      ['अ', 'क', 'का', 'खा', '०']
+    ]);
+
     expect(groupProposals([], 'flat')).toEqual([]);
     expect(groupProposals([], 'base')).toEqual([]);
     expect(groupProposals([], 'sign')).toEqual([]);

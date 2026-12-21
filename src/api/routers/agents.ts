@@ -33,7 +33,7 @@ import {
 } from '~/agents/server/gesture_review';
 import { loadFocusContext } from '~/agents/server/focus';
 import { MAX_AGENT_NOTES_LENGTH } from '~/agents/gesture_review';
-import { create_batch_input_schema, MAX_BATCH_GESTURES } from '~/agents/batch';
+import { batch_title_schema, create_batch_input_schema, MAX_BATCH_GESTURES } from '~/agents/batch';
 import {
   acceptItem,
   cancelBatch,
@@ -43,6 +43,7 @@ import {
   listBatchProposals,
   listBatches,
   rejectItem,
+  renameBatch,
   rerunItems
 } from '~/agents/server/batches';
 
@@ -257,6 +258,12 @@ const batch_proposals_route = protectedAdminProcedure
     runTrpcEffect(listBatchProposals({ batchId: input.batch_id, itemIds: input.item_ids }))
   );
 
+const rename_batch_route = protectedAdminProcedure
+  .input(z.object({ batch_id: batch_id_schema, title: batch_title_schema }))
+  .mutation(({ input }) =>
+    runTrpcEffect(renameBatch({ batchId: input.batch_id, title: input.title }))
+  );
+
 const cancel_batch_route = protectedAdminProcedure
   .input(z.object({ batch_id: batch_id_schema }))
   .mutation(({ input }) => runTrpcEffect(cancelBatch(input.batch_id)));
@@ -298,6 +305,7 @@ export const agents_router = t.router({
   list_batches: list_batches_route,
   get_batch: get_batch_route,
   batch_proposals: batch_proposals_route,
+  rename_batch: rename_batch_route,
   cancel_batch: cancel_batch_route,
   delete_batch: delete_batch_route,
   rerun_batch_items: rerun_batch_items_route,

@@ -717,7 +717,7 @@ export const listBatchPickerGestures = Effect.fn('gesture_review.batch_picker')(
           where ${text_lessons.text_key} = ${text_gestures.text_key}
             and ${text_lessons.lang_id} = ${DEFAULT_GESTURE_CATEGORY_LANG_ID}
             and ${text_lessons.category_id} = ${gesture_text_key_lesson_category_join.lesson_category_id}
-        )`;
+        )`.mapWith((v) => (v === null ? null : Number(v)));
         return client
           .select({
             id: text_gestures.id,
@@ -727,6 +727,7 @@ export const listBatchPickerGestures = Effect.fn('gesture_review.batch_picker')(
             strokes: strokeCount,
             revision: text_gestures.revision,
             category_id: gesture_text_key_lesson_category_join.lesson_category_id,
+            category_order: lesson_categories.order,
             lesson_order: lessonOrder,
             has_pending_proposal: sql<boolean>`coalesce(${pendingBatches.pending}, false)`
           })
@@ -739,15 +740,24 @@ export const listBatchPickerGestures = Effect.fn('gesture_review.batch_picker')(
               eq(gesture_text_key_lesson_category_join.lang_id, DEFAULT_GESTURE_CATEGORY_LANG_ID)
             )
           )
+          .leftJoin(
+            lesson_categories,
+            eq(lesson_categories.id, gesture_text_key_lesson_category_join.lesson_category_id)
+          )
           .orderBy(
             asc(text_gestures.script_id),
+            sql`${lesson_categories.order} ASC NULLS LAST`,
             sql`${lessonOrder} ASC NULLS LAST`,
             asc(text_gestures.id)
           );
       }),
       dbRun('gesture_review.picker_categories', (client) =>
         client
-          .select({ id: lesson_categories.id, name: lesson_categories.name })
+          .select({
+            id: lesson_categories.id,
+            name: lesson_categories.name,
+            order: lesson_categories.order
+          })
           .from(lesson_categories)
           .where(eq(lesson_categories.lang_id, DEFAULT_GESTURE_CATEGORY_LANG_ID))
           .orderBy(asc(lesson_categories.order))

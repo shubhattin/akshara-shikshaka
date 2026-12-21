@@ -145,6 +145,8 @@ export function groupByBase<T extends GroupableItem>(items: readonly T[]): Revie
       members.sort(
         (a, b) => compareSigns(a.sign, b.sign) || compareKeys(keys.get(a.item)!, keys.get(b.item)!)
       );
+      const signed = members.filter((m) => m.sign !== '');
+      const rankPool = signed.length > 0 ? signed : members;
       return {
         group: {
           key: `base:${script_id}:${base}`,
@@ -153,12 +155,13 @@ export function groupByBase<T extends GroupableItem>(items: readonly T[]): Revie
           label: base,
           items: members.map((m) => m.item)
         },
-        rank: minKey(members.map((m) => keys.get(m.item)!))
+        rank: minKey(rankPool.map((m) => keys.get(m.item)!))
       };
     });
     groups.sort((a, b) => compareKeys(a.rank, b.rank));
     out.push(...groups.map((g) => g.group));
     if (standalone.length > 0) {
+      standalone.sort((a, b) => compareKeys(keys.get(a)!, keys.get(b)!));
       out.push({
         key: `standalone:${script_id}`,
         kind: 'standalone',
@@ -214,6 +217,7 @@ export function groupBySign<T extends GroupableItem>(items: readonly T[]): Revie
       });
     out.push(...groups);
     if (standalone.length > 0) {
+      standalone.sort((a, b) => compareKeys(keys.get(a)!, keys.get(b)!));
       out.push({
         key: `standalone:${script_id}`,
         kind: 'standalone',
@@ -226,24 +230,32 @@ export function groupBySign<T extends GroupableItem>(items: readonly T[]): Revie
   return out;
 }
 
-/** The groups of a view; `flat` is one group of everything, in the order given. */
+/**
+ * The groups of a view; `flat` is one group of everything, in curriculum / lesson order per script
+ * (preserving input order when no lesson order is present).
+ */
 export function groupProposals<T extends GroupableItem>(
   items: readonly T[],
   view: ReviewView
 ): ReviewGroup<T>[] {
   if (view === 'base') return groupByBase(items);
   if (view === 'sign') return groupBySign(items);
-  return items.length > 0
-    ? [
-        {
-          key: 'flat',
-          kind: 'standalone',
-          script_id: items[0]!.script_id,
-          label: '',
-          items: [...items]
-        }
-      ]
-    : [];
+  if (items.length === 0) return [];
+  const keys = orderKeys(items);
+  const ordered = scriptsInOrder(items).flatMap((script_id) =>
+    items
+      .filter((item) => item.script_id === script_id)
+      .sort((a, b) => compareKeys(keys.get(a)!, keys.get(b)!))
+  );
+  return [
+    {
+      key: 'flat',
+      kind: 'standalone',
+      script_id: ordered[0]!.script_id,
+      label: '',
+      items: ordered
+    }
+  ];
 }
 
 /**

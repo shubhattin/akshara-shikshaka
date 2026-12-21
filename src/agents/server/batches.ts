@@ -157,14 +157,16 @@ export const createBatch = Effect.fn('batches.create')(function* (
       .from(text_gestures)
       .where(inArray(text_gestures.id, gestureIds))
   );
-  if (gestures.length === 0) {
+  const existingIds = new Set(gestures.map((g) => g.id));
+  const orderedIds = gestureIds.filter((id) => existingIds.has(id));
+  if (orderedIds.length === 0) {
     return yield* Effect.fail(BadRequestError.make({ message: 'None of these gestures exist' }));
   }
   const [batch] = yield* dbRun('batches.insert', (client) =>
     client
       .insert(agent_batches)
       .values({
-        title: input.title ?? '',
+        title: input.title,
         user_id: userId,
         model: model.data,
         prompt: input.prompt,
@@ -176,7 +178,7 @@ export const createBatch = Effect.fn('batches.create')(function* (
   const items = yield* dbRun('batches.insert_items', (client) =>
     client
       .insert(agent_batch_items)
-      .values(gestures.map((g) => ({ batch_id: batch!.id, text_gesture_id: g.id })))
+      .values(orderedIds.map((id) => ({ batch_id: batch!.id, text_gesture_id: id })))
       .returning()
   );
   // A batch whose messages never went out would sit queued forever: drop it (items cascade).
@@ -472,6 +474,22 @@ export const markItemUndeliverable = Effect.fn('batches.mark_undeliverable')(fun
 
 // ---------------------------------------------------------------- control
 
+/** Rename an existing batch. */
+export const renameBatch = Effect.fn('batches.rename')(function* (input: {
+  batchId: number;
+  title: string;
+}) {
+  yield* findBatch(input.batchId);
+  const [updated] = yield* dbRun('batches.rename', (client) =>
+    client
+      .update(agent_batches)
+      .set({ title: input.title })
+      .where(eq(agent_batches.id, input.batchId))
+      .returning({ id: agent_batches.id, title: agent_batches.title })
+  );
+  return updated!;
+});
+
 export const cancelBatch = Effect.fn('batches.cancel')(function* (batchId: number) {
   const batch = yield* findBatch(batchId);
   if (batch.cancelled_at) return { cancelled: true as const };
@@ -744,48 +762,61 @@ export const getBatch = Effect.fn('batches.get')(function* (batchId: number) {
       .from(agent_batch_items)
       .where(eq(agent_batch_items.batch_id, batchId))
   );
-  const items = yield* dbRun('batches.items', (client) =>
-    client
-      .select({
-        id: agent_batch_items.id,
-        text_gesture_id: agent_batch_items.text_gesture_id,
-        text: text_gestures.text,
-        script_id: text_gestures.script_id,
-        status: agent_batch_items.status,
-        chat_id: agent_batch_items.chat_id,
-        tool_call_id: agent_batch_items.tool_call_id,
-        chat_streaming: liveStreaming,
-        cost: agent_batch_items.cost,
-        error: agent_batch_items.error,
-        attempts: agent_batch_items.attempts,
-        qstash_message_id: agent_batch_items.qstash_message_id,
-        based_on_revision: agent_batch_items.based_on_revision,
-        applied_revision: agent_batch_items.applied_revision,
-        current_revision: text_gestures.revision,
-        started_at: agent_batch_items.started_at,
-        finished_at: agent_batch_items.finished_at,
-        reviewed_at: agent_batch_items.reviewed_at,
-        category_id: gesture_text_key_lesson_category_join.lesson_category_id,
-        category: lesson_categories.name
-      })
-      .from(agent_batch_items)
-      .innerJoin(text_gestures, eq(text_gestures.id, agent_batch_items.text_gesture_id))
-      .leftJoin(agent_chats, eq(agent_chats.id, agent_batch_items.chat_id))
-      // categories of the default language (null: uncategorized)
-      .leftJoin(
-        gesture_text_key_lesson_category_join,
-        and(
-          eq(gesture_text_key_lesson_category_join.gesture_text_key, text_gestures.text_key),
-          eq(gesture_text_key_lesson_category_join.lang_id, DEFAULT_GESTURE_CATEGORY_LANG_ID)
+  const items = yield* dbRun('batches.items', (client) => {
+    const lessonOrder = sql<number | null>`(
+      select min(${text_lessons.order}) from ${text_lessons}
+      where ${text_lessons.text_key} = ${text_gestures.text_key}
+        and ${text_lessons.lang_id} = ${DEFAULT_GESTURE_CATEGORY_LANG_ID}
+        and ${text_lessons.category_id} = ${gesture_text_key_lesson_category_join.lesson_category_id}
+    )`;
+    return (
+      client
+        .select({
+          id: agent_batch_items.id,
+          text_gesture_id: agent_batch_items.text_gesture_id,
+          text: text_gestures.text,
+          script_id: text_gestures.script_id,
+          status: agent_batch_items.status,
+          chat_id: agent_batch_items.chat_id,
+          tool_call_id: agent_batch_items.tool_call_id,
+          chat_streaming: liveStreaming,
+          cost: agent_batch_items.cost,
+          error: agent_batch_items.error,
+          attempts: agent_batch_items.attempts,
+          qstash_message_id: agent_batch_items.qstash_message_id,
+          based_on_revision: agent_batch_items.based_on_revision,
+          applied_revision: agent_batch_items.applied_revision,
+          current_revision: text_gestures.revision,
+          started_at: agent_batch_items.started_at,
+          finished_at: agent_batch_items.finished_at,
+          reviewed_at: agent_batch_items.reviewed_at,
+          category_id: gesture_text_key_lesson_category_join.lesson_category_id,
+          category: lesson_categories.name
+        })
+        .from(agent_batch_items)
+        .innerJoin(text_gestures, eq(text_gestures.id, agent_batch_items.text_gesture_id))
+        .leftJoin(agent_chats, eq(agent_chats.id, agent_batch_items.chat_id))
+        // categories of the default language (null: uncategorized)
+        .leftJoin(
+          gesture_text_key_lesson_category_join,
+          and(
+            eq(gesture_text_key_lesson_category_join.gesture_text_key, text_gestures.text_key),
+            eq(gesture_text_key_lesson_category_join.lang_id, DEFAULT_GESTURE_CATEGORY_LANG_ID)
+          )
         )
-      )
-      .leftJoin(
-        lesson_categories,
-        eq(lesson_categories.id, gesture_text_key_lesson_category_join.lesson_category_id)
-      )
-      .where(eq(agent_batch_items.batch_id, batchId))
-      .orderBy(asc(text_gestures.script_id), asc(agent_batch_items.id))
-  );
+        .leftJoin(
+          lesson_categories,
+          eq(lesson_categories.id, gesture_text_key_lesson_category_join.lesson_category_id)
+        )
+        .where(eq(agent_batch_items.batch_id, batchId))
+        .orderBy(
+          asc(text_gestures.script_id),
+          sql`${lesson_categories.order} ASC NULLS LAST`,
+          sql`${lessonOrder} ASC NULLS LAST`,
+          asc(agent_batch_items.id)
+        )
+    );
+  });
   const names = yield* userNames([batch.user_id]);
   const now = Date.now();
   const c = counts!;
@@ -813,69 +844,77 @@ export const listBatchProposals = Effect.fn('batches.proposals')(function* (inpu
   batchId: number;
   itemIds?: number[];
 }) {
-  const rows = yield* dbRun('batches.proposals', (client) =>
-    client
-      .select({
-        id: agent_batch_items.id,
-        text_gesture_id: agent_batch_items.text_gesture_id,
-        status: agent_batch_items.status,
-        chat_id: agent_batch_items.chat_id,
-        tool_call_id: agent_batch_items.tool_call_id,
-        cost: agent_batch_items.cost,
-        proposal: agent_batch_items.proposal,
-        based_on_revision: agent_batch_items.based_on_revision,
-        /** The run's chat is replying (the admin steered it): a newer proposal is on its way */
-        replying: sql<boolean>`coalesce(${liveStreaming}, false)`,
-        /** Order of the key's chapter in the default language (null: uncategorized) */
-        category_order: lesson_categories.order,
-        /**
-         * Order of the key's lesson in the default language (null: no lesson, or unordered).
-         * min() of a smallint stays a smallint, which the driver reads as a number.
-         */
-        lesson_order: sql<number | null>`(
-          select min(${text_lessons.order}) from ${text_lessons}
-          where ${text_lessons.text_key} = ${text_gestures.text_key}
-            and ${text_lessons.lang_id} = ${DEFAULT_GESTURE_CATEGORY_LANG_ID}
-        )`,
-        current: {
-          text: text_gestures.text,
-          script_id: text_gestures.script_id,
-          revision: text_gestures.revision,
-          gestures: text_gestures.gestures,
-          font_family: text_gestures.font_family,
-          font_size: text_gestures.font_size,
-          text_center_offset: text_gestures.text_center_offset
-        }
-      })
-      .from(agent_batch_items)
-      .innerJoin(text_gestures, eq(text_gestures.id, agent_batch_items.text_gesture_id))
-      .leftJoin(agent_chats, eq(agent_chats.id, agent_batch_items.chat_id))
-      // read-only ordering hints, so the review grid can show series in lesson order
-      .leftJoin(
-        gesture_text_key_lesson_category_join,
-        and(
-          eq(gesture_text_key_lesson_category_join.gesture_text_key, text_gestures.text_key),
-          eq(gesture_text_key_lesson_category_join.lang_id, DEFAULT_GESTURE_CATEGORY_LANG_ID)
+  const rows = yield* dbRun('batches.proposals', (client) => {
+    const lessonOrder = sql<number | null>`(
+      select min(${text_lessons.order}) from ${text_lessons}
+      where ${text_lessons.text_key} = ${text_gestures.text_key}
+        and ${text_lessons.lang_id} = ${DEFAULT_GESTURE_CATEGORY_LANG_ID}
+        and ${text_lessons.category_id} = ${gesture_text_key_lesson_category_join.lesson_category_id}
+    )`.mapWith((v) => (v === null ? null : Number(v)));
+    return (
+      client
+        .select({
+          id: agent_batch_items.id,
+          text_gesture_id: agent_batch_items.text_gesture_id,
+          status: agent_batch_items.status,
+          chat_id: agent_batch_items.chat_id,
+          tool_call_id: agent_batch_items.tool_call_id,
+          cost: agent_batch_items.cost,
+          proposal: agent_batch_items.proposal,
+          based_on_revision: agent_batch_items.based_on_revision,
+          /** The run's chat is replying (the admin steered it): a newer proposal is on its way */
+          replying: sql<boolean>`coalesce(${liveStreaming}, false)`,
+          /** Order of the key's chapter in the default language (null: uncategorized) */
+          category_order: lesson_categories.order,
+          /**
+           * Order of the key's lesson in the default language (null: no lesson, or unordered).
+           */
+          lesson_order: lessonOrder,
+          current: {
+            text: text_gestures.text,
+            script_id: text_gestures.script_id,
+            revision: text_gestures.revision,
+            gestures: text_gestures.gestures,
+            font_family: text_gestures.font_family,
+            font_size: text_gestures.font_size,
+            text_center_offset: text_gestures.text_center_offset
+          }
+        })
+        .from(agent_batch_items)
+        .innerJoin(text_gestures, eq(text_gestures.id, agent_batch_items.text_gesture_id))
+        .leftJoin(agent_chats, eq(agent_chats.id, agent_batch_items.chat_id))
+        // read-only ordering hints, so the review grid can show series in lesson order
+        .leftJoin(
+          gesture_text_key_lesson_category_join,
+          and(
+            eq(gesture_text_key_lesson_category_join.gesture_text_key, text_gestures.text_key),
+            eq(gesture_text_key_lesson_category_join.lang_id, DEFAULT_GESTURE_CATEGORY_LANG_ID)
+          )
         )
-      )
-      .leftJoin(
-        lesson_categories,
-        eq(lesson_categories.id, gesture_text_key_lesson_category_join.lesson_category_id)
-      )
-      .where(
-        and(
-          eq(agent_batch_items.batch_id, input.batchId),
-          input.itemIds
-            ? inArray(agent_batch_items.id, input.itemIds)
-            : and(
-                eq(agent_batch_items.status, 'proposed'),
-                sql`${agent_batch_items.proposal} is not null`
-              )
+        .leftJoin(
+          lesson_categories,
+          eq(lesson_categories.id, gesture_text_key_lesson_category_join.lesson_category_id)
         )
-      )
-      .orderBy(asc(text_gestures.script_id), asc(agent_batch_items.id))
-      .limit(500)
-  );
+        .where(
+          and(
+            eq(agent_batch_items.batch_id, input.batchId),
+            input.itemIds
+              ? inArray(agent_batch_items.id, input.itemIds)
+              : and(
+                  eq(agent_batch_items.status, 'proposed'),
+                  sql`${agent_batch_items.proposal} is not null`
+                )
+          )
+        )
+        .orderBy(
+          asc(text_gestures.script_id),
+          sql`${lesson_categories.order} ASC NULLS LAST`,
+          sql`${lessonOrder} ASC NULLS LAST`,
+          asc(agent_batch_items.id)
+        )
+        .limit(500)
+    );
+  });
   return rows.flatMap((row) =>
     row.proposal
       ? [{ ...row, replying: !!row.replying, proposal: row.proposal satisfies ProposedGesture }]

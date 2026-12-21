@@ -84,11 +84,13 @@ export const signTransferToolCallId = (donorId: number) =>
 export const isSignTransferToolCallId = (toolCallId: string | null | undefined): boolean =>
   toolCallId != null && toolCallId.startsWith(SIGN_TRANSFER_TOOL_CALL_PREFIX);
 
+export const batch_title_schema = z.string().trim().min(1, 'Title is required').max(120);
+
 export const create_batch_input_schema = z.object({
   gesture_ids: z.array(z.int().positive()).min(1).max(MAX_BATCH_GESTURES),
   model: z.string(),
   prompt: z.string().trim().min(1).max(2000),
   reference: batch_reference_schema,
   parallelism: z.int().min(BATCH_PARALLELISM.min).max(BATCH_PARALLELISM.max),
-  title: z.string().trim().max(120).optional()
+  title: batch_title_schema
 });

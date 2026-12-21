@@ -1,7 +1,15 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { CopyIcon, RefreshCwIcon, RotateCcwIcon, Trash2Icon } from 'lucide-react';
+import {
+  CheckIcon,
+  CopyIcon,
+  PencilIcon,
+  RefreshCwIcon,
+  RotateCcwIcon,
+  Trash2Icon,
+  XIcon
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { useTRPC } from '~/api/client';
 import type { AppRouter } from '~/api/trpc_router';
@@ -18,6 +26,7 @@ import {
   AlertDialogTitle
 } from '~/components/ui/alert-dialog';
 import { Button } from '~/components/ui/button';
+import { Input } from '~/components/ui/input';
 import { Skeleton } from '~/components/ui/skeleton';
 import { Spinner } from '~/components/ui/spinner';
 import { Tabs, TabsList, TabsTrigger } from '~/components/ui/tabs';
@@ -152,6 +161,98 @@ function BatchItemRow({
         </Button>
       ) : null}
     </li>
+  );
+}
+
+/** Inline title editor for a batch header. */
+function BatchTitleEditor({ batchId, title }: { batchId: number; title: string }) {
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState('');
+
+  const rename_mut = useMutation(
+    trpc.agents.rename_batch.mutationOptions({
+      onSuccess: () => {
+        invalidateBatch(queryClient, trpc, batchId);
+        setEditing(false);
+        toast.success('Batch renamed');
+      },
+      onError: (error) => toast.error(error.message)
+    })
+  );
+
+  if (!editing) {
+    return (
+      <div className="flex min-w-0 flex-1 items-center gap-1">
+        <h1 className="truncate text-sm font-semibold">{title || `Batch #${batchId}`}</h1>
+        <Button
+          size="icon-xs"
+          variant="ghost"
+          aria-label="Edit batch title"
+          title="Edit batch title"
+          onClick={() => {
+            setDraft(title);
+            setEditing(true);
+          }}
+        >
+          <PencilIcon className="size-3.5 text-muted-foreground" />
+        </Button>
+      </div>
+    );
+  }
+
+  return (
+    <form
+      className="flex min-w-0 flex-1 items-center gap-1.5"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const next = draft.trim();
+        if (!next) {
+          toast.error('Title cannot be empty.');
+          return;
+        }
+        if (next === title) {
+          setEditing(false);
+          return;
+        }
+        rename_mut.mutate({ batch_id: batchId, title: next });
+      }}
+    >
+      <Input
+        value={draft}
+        onChange={(event) => setDraft(event.currentTarget.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') setEditing(false);
+        }}
+        maxLength={120}
+        placeholder={`Batch #${batchId}`}
+        aria-label="Batch title"
+        autoFocus
+        disabled={rename_mut.isPending}
+        className="h-7 max-w-sm text-sm"
+      />
+      <Button
+        type="submit"
+        size="icon-xs"
+        disabled={rename_mut.isPending || draft.trim() === ''}
+        aria-label="Save batch title"
+        title="Save"
+      >
+        {rename_mut.isPending ? <Spinner className="size-3" /> : <CheckIcon className="size-3.5" />}
+      </Button>
+      <Button
+        type="button"
+        size="icon-xs"
+        variant="ghost"
+        disabled={rename_mut.isPending}
+        onClick={() => setEditing(false)}
+        aria-label="Cancel editing title"
+        title="Cancel"
+      >
+        <XIcon className="size-3.5" />
+      </Button>
+    </form>
   );
 }
 
@@ -327,9 +428,7 @@ export function BatchPage({ batchId }: { batchId: number }) {
     <div className="flex h-full min-h-0 flex-col">
       <header className="flex items-center gap-2 border-b border-border/70 px-3 py-2">
         <MobileHistoryButton />
-        <h1 className="flex-1 truncate text-sm font-semibold">
-          {batch.title || `Batch #${batch.id}`}
-        </h1>
+        <BatchTitleEditor batchId={batch.id} title={batch.title} />
         <Button
           size="icon-sm"
           variant="outline"

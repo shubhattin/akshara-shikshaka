@@ -16,6 +16,7 @@ import { matchesCategory, type CategoryFilter } from '~/agents/gesture_review';
 import { AGENT_KIND_META } from '~/agents/agent_kinds';
 import type { AgentModelId } from '~/agents/models';
 import { Button } from '~/components/ui/button';
+import { Checkbox } from '~/components/ui/checkbox';
 import {
   Dialog,
   DialogContent,
@@ -34,6 +35,7 @@ import { cn } from '~/lib/utils';
 import { get_script_from_id, script_list_obj } from '~/state/lang_list';
 import { ModelPicker } from '../chat/ModelPicker';
 import { FilterSelect, type FilterOption } from '../gesture_hub/FilterSelect';
+import { buildPickerLayout } from './batch_picker_groups';
 
 type StrokeFilter = 'empty' | 'saved' | 'all';
 
@@ -97,6 +99,16 @@ export function StartBatchDialog({
     });
   }, [inCategory, search, strokeFilter]);
 
+  const pickerLayout = useMemo(
+    () =>
+      buildPickerLayout(
+        visible,
+        picker_q.data?.categories ?? [],
+        showAllVisible ? undefined : INITIAL_VISIBLE_LIMIT
+      ),
+    [visible, picker_q.data?.categories, showAllVisible]
+  );
+
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const cappedIds = useMemo(() => selectedIds.slice(0, MAX_BATCH_GESTURES), [selectedIds]);
   const deferredCappedIds = useDeferredValue(cappedIds);
@@ -157,12 +169,21 @@ export function StartBatchDialog({
       current.includes(id) ? current.filter((x) => x !== id) : [...current, id]
     );
 
-  const selectVisible = () =>
+  const setMany = (ids: number[], on: boolean) =>
     setSelectedIds((current) => {
       const next = new Set(current);
-      for (const g of visible) next.add(g.id);
+      for (const id of ids) {
+        if (on) next.add(id);
+        else next.delete(id);
+      }
       return [...next];
     });
+
+  const selectVisible = () =>
+    setMany(
+      visible.map((g) => g.id),
+      true
+    );
 
   const submit = () => {
     const clampedParallelism = Math.min(
@@ -170,6 +191,10 @@ export function StartBatchDialog({
       Math.max(BATCH_PARALLELISM.min, Math.floor(parallelism) || BATCH_PARALLELISM.default)
     );
     const trimmedTitle = title.trim();
+    if (!trimmedTitle) {
+      toast.error('Enter a title for the batch.');
+      return;
+    }
     if (selectedIds.length === 0) {
       toast.error('Select at least one gesture.');
       return;
@@ -183,13 +208,19 @@ export function StartBatchDialog({
       toast.error('The prompt cannot be empty.');
       return;
     }
+    const orderIndex = new Map(all.map((g, i) => [g.id, i]));
+    const orderedGestureIds = [...selectedIds].sort(
+      (a, b) =>
+        (orderIndex.get(a) ?? Number.POSITIVE_INFINITY) -
+        (orderIndex.get(b) ?? Number.POSITIVE_INFINITY)
+    );
     create_mut.mutate({
-      gesture_ids: selectedIds,
+      gesture_ids: orderedGestureIds,
       model,
       prompt: trimmedPrompt,
       reference,
       parallelism: clampedParallelism,
-      title: trimmedTitle === '' ? undefined : trimmedTitle
+      title: trimmedTitle
     });
   };
 
@@ -294,47 +325,112 @@ export function StartBatchDialog({
                   No gestures match these filters.
                 </p>
               ) : (
-                <>
-                  <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6">
-                    {(showAllVisible ? visible : visible.slice(0, INITIAL_VISIBLE_LIMIT)).map(
-                      (g) => {
-                        const checked = selectedSet.has(g.id);
-                        return (
-                          <button
-                            key={g.id}
-                            type="button"
-                            onClick={() => toggleOne(g.id)}
-                            title={`${g.text} (${get_script_from_id(g.script_id) ?? g.script_id} #${g.id})`}
-                            className={cn(
-                              'relative flex cursor-pointer flex-col items-center justify-center rounded-lg border px-1 py-1.5 transition-colors',
-                              checked
-                                ? 'border-primary bg-primary/12 text-foreground ring-1 ring-primary/50'
-                                : 'border-border/60 bg-card text-foreground hover:bg-muted/60'
-                            )}
-                          >
-                            {g.has_pending_proposal ? (
-                              <span
-                                title="Already has a pending batch proposal"
-                                className="absolute top-1 right-1 size-1.5 rounded-full bg-amber-500"
-                              />
-                            ) : null}
-                            <span className="text-lg leading-tight font-medium">{g.text}</span>
-                            <span className="text-[10px] text-muted-foreground tabular-nums">
-                              {g.strokes > 0 ? `${g.strokes} str` : 'empty'}
-                            </span>
-                          </button>
-                        );
-                      }
-                    )}
-                  </div>
-                  {!showAllVisible && visible.length > INITIAL_VISIBLE_LIMIT ? (
-                    <div className="mt-2 flex justify-center">
+                <div className="flex flex-col gap-3">
+                  {pickerLayout.sections.map((section) => {
+                    const showSectionHeading = pickerLayout.sections.length > 1;
+                    const renderTile = (g: (typeof visible)[number]) => {
+                      const checked = selectedSet.has(g.id);
+                      return (
+                        <button
+                          key={g.id}
+                          type="button"
+                          onClick={() => toggleOne(g.id)}
+                          title={`${g.text} (${get_script_from_id(g.script_id) ?? g.script_id} #${g.id})`}
+                          className={cn(
+                            'relative flex cursor-pointer flex-col items-center justify-center rounded-lg border px-1 py-1.5 transition-colors',
+                            checked
+                              ? 'border-primary bg-primary/12 text-foreground ring-1 ring-primary/50'
+                              : 'border-border/60 bg-card text-foreground hover:bg-muted/60'
+                          )}
+                        >
+                          {g.has_pending_proposal ? (
+                            <span
+                              title="Already has a pending batch proposal"
+                              className="absolute top-1 right-1 size-1.5 rounded-full bg-amber-500"
+                            />
+                          ) : null}
+                          <span className="text-lg leading-tight font-medium">{g.text}</span>
+                          <span className="text-[10px] text-muted-foreground tabular-nums">
+                            {g.strokes > 0 ? `${g.strokes} str` : 'empty'}
+                          </span>
+                        </button>
+                      );
+                    };
+
+                    if (section.kind === 'grid') {
+                      return (
+                        <div key={section.key} className="flex flex-col gap-1.5">
+                          {showSectionHeading ? (
+                            <p className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
+                              {section.title}
+                            </p>
+                          ) : null}
+                          <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6">
+                            {section.items.map(renderTile)}
+                          </div>
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div key={section.key} className="flex flex-col gap-2">
+                        {showSectionHeading ? (
+                          <p className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
+                            {section.title}
+                          </p>
+                        ) : null}
+                        {section.groups.map((group) => {
+                          const groupIds = group.items.map((item) => item.id);
+                          const selectedCount = groupIds.filter((id) => selectedSet.has(id)).length;
+                          const allGroupSelected =
+                            groupIds.length > 0 && selectedCount === groupIds.length;
+                          return (
+                            <div
+                              key={group.key}
+                              className="flex flex-col gap-1.5 rounded-lg border border-border/50 bg-background/60 p-2"
+                            >
+                              <label className="flex cursor-pointer items-center gap-2 select-none">
+                                <Checkbox
+                                  checked={allGroupSelected}
+                                  onCheckedChange={(next) => setMany(groupIds, next === true)}
+                                  aria-label={`Select all expansions of ${group.base}`}
+                                />
+                                <span className="text-base leading-none font-semibold text-foreground">
+                                  {group.base}
+                                </span>
+                                {script === 'all' ? (
+                                  <span className="text-[11px] text-muted-foreground">
+                                    · {get_script_from_id(group.script_id) ?? group.script_id}
+                                  </span>
+                                ) : null}
+                                <span className="ml-auto text-[11px] text-muted-foreground tabular-nums">
+                                  {selectedCount > 0
+                                    ? `${selectedCount}/${group.items.length}`
+                                    : group.items.length}
+                                </span>
+                              </label>
+                              <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6">
+                                {group.items.map(renderTile)}
+                              </div>
+                            </div>
+                          );
+                        })}
+                        {section.standalone.length > 0 ? (
+                          <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6">
+                            {section.standalone.map(renderTile)}
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                  {pickerLayout.truncated ? (
+                    <div className="flex justify-center">
                       <Button size="xs" variant="ghost" onClick={() => setShowAllVisible(true)}>
-                        Show all {visible.length} gestures
+                        Show all {pickerLayout.totalCount} gestures
                       </Button>
                     </div>
                   ) : null}
-                </>
+                </div>
               )}
             </div>
 
@@ -346,12 +442,15 @@ export function StartBatchDialog({
           {/* Right: Run settings */}
           <div className="flex flex-col gap-3 overflow-y-auto pr-0.5">
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="batch-title">Title (optional)</Label>
+              <Label htmlFor="batch-title">
+                Title <span className="text-destructive">*</span>
+              </Label>
               <Input
                 id="batch-title"
                 value={title}
                 onChange={(event) => setTitle(event.currentTarget.value)}
                 maxLength={120}
+                required
                 placeholder="e.g. Devanagari Expansions क–च"
               />
             </div>
@@ -422,6 +521,7 @@ export function StartBatchDialog({
             onClick={submit}
             disabled={
               create_mut.isPending ||
+              title.trim() === '' ||
               selectedIds.length === 0 ||
               selectedIds.length > MAX_BATCH_GESTURES
             }

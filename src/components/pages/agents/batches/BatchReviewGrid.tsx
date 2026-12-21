@@ -808,7 +808,7 @@ export function BatchReviewGrid({
 
       {view === 'flat' ? (
         <ul className="grid list-none gap-3 p-0 sm:grid-cols-2">
-          {rows.map(({ id, row }, idx) => (
+          {(groups[0]?.items ?? rows).map(({ id, row }, idx, list) => (
             <ReviewCard
               key={id}
               row={row}
@@ -817,7 +817,7 @@ export function BatchReviewGrid({
               onToggle={() => setSelected([id], !selected.has(id))}
               onOpenDialog={() =>
                 openReview({
-                  gestureIds: rows.map((r) => r.row.text_gesture_id),
+                  gestureIds: list.map((r) => r.row.text_gesture_id),
                   index: idx,
                   batchId
                 })

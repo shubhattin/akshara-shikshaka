@@ -45,6 +45,10 @@ import { motion } from 'framer-motion';
 import { TiTick } from 'react-icons/ti';
 import { layoutLessons } from '~/state/curriculum';
 import { AksharaIndexDialog } from '~/components/pages/learn/AksharaIndexDialog';
+import {
+  LearnWalkthrough,
+  LearnWalkthroughTrigger
+} from '~/components/pages/learn/LearnWalkthrough';
 
 type Props = {
   init_lang_id: number;
@@ -112,6 +116,7 @@ const LessonsList = (props: Props & { scriptSelect: React.ReactNode }) => {
   const [selectedLessonId, setSelectedLessonId] = useAtom(selected_lesson_id_atom);
   const [indexOpen, setIndexOpen] = useState(false);
   const [chapterOpen, setChapterOpen] = useState(false);
+  const [walkthroughOpen, setWalkthroughOpen] = useState(false);
 
   const selectedScriptName = get_script_from_id(selectedScriptId);
   const scriptFontClass = getScriptFontClass(selectedScriptName);
@@ -255,7 +260,10 @@ const LessonsList = (props: Props & { scriptSelect: React.ReactNode }) => {
   const lessonCount = lessons?.length ?? lessonsData?.length ?? null;
 
   const chapterField = (
-    <div className="flex h-10 w-full items-center overflow-hidden rounded-xl border border-border/75 bg-background/95 shadow-2xs transition-colors focus-within:border-indigo-400/70 hover:border-indigo-400/50">
+    <div
+      data-tour="chapter"
+      className="flex h-10 w-full items-center overflow-hidden rounded-xl border border-border/75 bg-background/95 shadow-2xs transition-colors focus-within:border-indigo-400/70 hover:border-indigo-400/50"
+    >
       <Popover open={chapterOpen} onOpenChange={setChapterOpen}>
         <PopoverTrigger
           role="combobox"
@@ -386,60 +394,79 @@ const LessonsList = (props: Props & { scriptSelect: React.ReactNode }) => {
   const carouselBasicClassName_akshara = 'basis-1/4 sm:basis-1/5 md:basis-1/6 lg:basis-1/7';
   return (
     <div className="space-y-5 px-2 pb-4 sm:px-4">
-      {/* Unified, compact Control Dock — no "Lipi" tag */}
-      <div className="mx-auto w-full max-w-4xl overflow-hidden rounded-2xl border border-border/70 bg-card/85 shadow-sm backdrop-blur-md">
-        {/* Top bar: 1 balanced row on desktop; compact 2-row on mobile */}
-        <div className="flex flex-col gap-2.5 px-3 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-4">
-          {/* Mobile row 1: Script selector + Lessons chart button; Desktop: Script selector sits on the left */}
-          <div className="flex items-center justify-between gap-2 sm:contents">
-            <div className="shrink-0 sm:order-1">{props.scriptSelect}</div>
-            <div className="shrink-0 sm:order-3">{indexDialog}</div>
-          </div>
-          {/* Compact chapter field: full width on mobile row 2, centered fixed width on desktop */}
-          <div className="w-full min-w-0 sm:order-2 sm:w-72 md:w-82">{chapterField}</div>
+      <div className="mx-auto flex w-full max-w-4xl flex-col gap-2">
+        <div className="flex items-center justify-end">
+          <LearnWalkthroughTrigger
+            onStart={() => {
+              setChapterOpen(false);
+              setIndexOpen(false);
+              setWalkthroughOpen(true);
+            }}
+          />
         </div>
 
-        {/* Hairline divider + Lessons strip */}
-        <div className="border-t border-border/50 bg-muted/20 px-3 py-2.5 sm:px-4">
-          <Carousel
-            opts={{
-              align: 'start'
-            }}
-            setApi={setCarouselApi}
-            className="w-full min-w-0 px-9 select-none sm:px-10"
-          >
-            <CarouselContent className="-ml-2">
-              {lessons === null && LOADING_SKELETONS.lessons(carouselBasicClassName_akshara)}
+        {/* Unified, compact Control Dock — no "Lipi" tag */}
+        <div className="w-full overflow-hidden rounded-2xl border border-border/70 bg-card/85 shadow-sm backdrop-blur-md">
+          {/* Top bar: 1 balanced row on desktop; compact 2-row on mobile */}
+          <div className="flex flex-col gap-2.5 px-3 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-4">
+            {/* Mobile row 1: Script selector + Lessons chart button; Desktop: Script selector sits on the left */}
+            <div className="flex items-center justify-between gap-2 sm:contents">
+              <div data-tour="script" className="shrink-0 sm:order-1">
+                {props.scriptSelect}
+              </div>
+              <div data-tour="lessons-chart" className="shrink-0 sm:order-3">
+                {indexDialog}
+              </div>
+            </div>
+            {/* Compact chapter field: full width on mobile row 2, centered fixed width on desktop */}
+            <div className="w-full min-w-0 sm:order-2 sm:w-72 md:w-82">{chapterField}</div>
+          </div>
 
-              {lessons?.map((lesson) => {
-                const selected = selectedLessonId === lesson.id;
-                return (
-                  <CarouselItem
-                    key={lesson.id}
-                    className={cn('pl-2', carouselBasicClassName_akshara)}
-                  >
-                    <Button
-                      variant={selected ? 'default' : 'outline'}
-                      className={cn(
-                        'h-11 w-full rounded-xl text-xl font-semibold transition-all duration-200',
-                        scriptFontClass,
-                        selected
-                          ? 'border-transparent bg-linear-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-indigo-600/20 hover:from-blue-700 hover:to-indigo-700 dark:from-blue-500 dark:to-indigo-500'
-                          : 'border-border/70 bg-background/90 text-foreground shadow-2xs hover:border-indigo-400/50 hover:bg-accent/70 hover:text-accent-foreground'
-                      )}
-                      onClick={() => selectLesson(lesson.id)}
+          {/* Hairline divider + Lessons strip */}
+          <div className="border-t border-border/50 bg-muted/20 px-3 py-2.5 sm:px-4">
+            <Carousel
+              data-tour="lessons-strip"
+              opts={{
+                align: 'start'
+              }}
+              setApi={setCarouselApi}
+              className="w-full min-w-0 px-9 select-none sm:px-10"
+            >
+              <CarouselContent className="-ml-2">
+                {lessons === null && LOADING_SKELETONS.lessons(carouselBasicClassName_akshara)}
+
+                {lessons?.map((lesson) => {
+                  const selected = selectedLessonId === lesson.id;
+                  return (
+                    <CarouselItem
+                      key={lesson.id}
+                      className={cn('pl-2', carouselBasicClassName_akshara)}
                     >
-                      {lesson.text}
-                    </Button>
-                  </CarouselItem>
-                );
-              })}
-            </CarouselContent>
-            <CarouselPrevious className="left-0 size-7.5 border-border/70 bg-background/90 shadow-2xs sm:size-8" />
-            <CarouselNext className="right-0 size-7.5 border-border/70 bg-background/90 shadow-2xs sm:size-8" />
-          </Carousel>
+                      <Button
+                        variant={selected ? 'default' : 'outline'}
+                        className={cn(
+                          'h-11 w-full rounded-xl text-xl font-semibold transition-all duration-200',
+                          scriptFontClass,
+                          selected
+                            ? 'border-transparent bg-linear-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-indigo-600/20 hover:from-blue-700 hover:to-indigo-700 dark:from-blue-500 dark:to-indigo-500'
+                            : 'border-border/70 bg-background/90 text-foreground shadow-2xs hover:border-indigo-400/50 hover:bg-accent/70 hover:text-accent-foreground'
+                        )}
+                        onClick={() => selectLesson(lesson.id)}
+                      >
+                        {lesson.text}
+                      </Button>
+                    </CarouselItem>
+                  );
+                })}
+              </CarouselContent>
+              <CarouselPrevious className="left-0 size-7.5 border-border/70 bg-background/90 shadow-2xs sm:size-8" />
+              <CarouselNext className="right-0 size-7.5 border-border/70 bg-background/90 shadow-2xs sm:size-8" />
+            </Carousel>
+          </div>
         </div>
       </div>
+
+      <LearnWalkthrough open={walkthroughOpen} onOpenChange={setWalkthroughOpen} />
 
       {lessons !== null && lessons.length === 0 ? (
         <div className="mx-auto flex max-w-md flex-col items-center gap-3 rounded-2xl border border-dashed border-border bg-card/50 p-8 text-center">
@@ -794,6 +821,7 @@ const Lesson = ({
 
   const varnaAudioKey = lesson?.optional_audio?.s3_key;
   const hasWords = !!(lesson?.words && lesson.words.length > 0);
+  const firstWordAudioIndex = lesson?.words?.findIndex((w) => !!w.audio?.s3_key) ?? -1;
   const carouselBasicClassName_card = 'basis-1/2 pl-2.5 sm:basis-1/3 md:basis-1/4 lg:basis-1/5';
 
   return (
@@ -804,6 +832,7 @@ const Lesson = ({
         <div className="flex justify-center">
           <button
             type="button"
+            data-tour="varna-audio"
             className={cn(
               'inline-flex items-center gap-2 rounded-full border px-4 py-1.5 text-sm font-semibold shadow-2xs transition-all',
               playingVarnaAudio
@@ -862,6 +891,7 @@ const Lesson = ({
                         {audioKey ? (
                           <button
                             type="button"
+                            data-tour={idx === firstWordAudioIndex ? 'word-audio' : undefined}
                             aria-label={`Play pronunciation of ${wordsTransliterated[idx] ?? w.word}`}
                             className={cn(
                               'inline-flex size-6.5 items-center justify-center rounded-full transition-colors',

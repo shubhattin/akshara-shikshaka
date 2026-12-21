@@ -637,6 +637,8 @@ function Practice({ text_data, play_gesture_on_mount, sandbox, children }: Props
                 <div className="pointer-events-none absolute inset-x-0 top-0 z-40 flex justify-between p-3">
                   <div className="pointer-events-auto">
                     <Button
+                      data-tour="canvas-play"
+                      aria-label="Watch stroke animation"
                       onClick={() => {
                         if (canvasCurrentMode === 'playing') return;
                         playAllGestures();
@@ -657,6 +659,8 @@ function Practice({ text_data, play_gesture_on_mount, sandbox, children }: Props
                   </div>
                   <div className="pointer-events-auto">
                     <Button
+                      data-tour="canvas-practice"
+                      aria-label="Practice writing"
                       onClick={() => {
                         if (totalGestures === 0 || canvasCurrentMode === 'playing') return;
                         startPractice();

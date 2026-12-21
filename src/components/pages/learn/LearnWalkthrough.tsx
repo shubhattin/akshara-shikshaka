@@ -39,7 +39,7 @@ export const LearnWalkthroughTrigger = ({
     size="sm"
     onClick={onStart}
     className={cn(
-      'h-8 gap-1.5 rounded-full border-border/70 bg-card/85 px-3 text-xs font-medium text-muted-foreground shadow-2xs transition-colors hover:border-indigo-400/60 hover:bg-card hover:text-foreground',
+      'h-8 gap-1.5 rounded-full border-indigo-200/85 bg-white/90 px-3 text-xs font-semibold text-indigo-700 shadow-xs shadow-indigo-950/5 transition-colors hover:border-indigo-400 hover:bg-indigo-50/90 hover:text-indigo-800 dark:border-border/70 dark:bg-card/85 dark:font-medium dark:text-muted-foreground dark:shadow-2xs dark:hover:border-indigo-400/60 dark:hover:bg-card dark:hover:text-foreground',
       className
     )}
   >
@@ -55,7 +55,8 @@ const PopoverArrow = ({
   placement: WalkthroughPlacement;
   offset: number;
 }) => {
-  const base = 'pointer-events-none absolute size-3 rotate-45 border border-border/80 bg-popover';
+  const base =
+    'pointer-events-none absolute size-3 rotate-45 border border-indigo-300/90 bg-white dark:border-indigo-400/55 dark:bg-slate-800';
   if (placement === 'bottom') {
     return (
       <span
@@ -282,7 +283,7 @@ const LearnWalkthroughSession = ({ onClose }: { onClose: () => void }) => {
           borderRadius: spotlight.radius
         }}
         transition={springTransition}
-        className="pointer-events-none fixed shadow-[0_0_0_4px_rgba(99,102,241,0.22)] ring-2 ring-indigo-400"
+        className="pointer-events-none fixed shadow-[0_0_0_4px_rgba(99,102,241,0.28),0_0_18px_rgba(129,140,248,0.38)] ring-2 ring-indigo-500 dark:ring-indigo-400"
       />
 
       {/* Callout card with arrow pointing to the spotlighted control */}
@@ -297,7 +298,7 @@ const LearnWalkthroughSession = ({ onClose }: { onClose: () => void }) => {
         }}
         transition={springTransition}
         style={{ width: cardWidth }}
-        className="fixed rounded-2xl border border-border/80 bg-popover p-4 text-popover-foreground shadow-2xl"
+        className="fixed rounded-2xl border border-indigo-300/90 bg-white p-4 text-slate-900 shadow-[0_18px_46px_-10px_rgba(15,23,42,0.32),0_0_0_1px_rgba(99,102,241,0.14)] dark:border-indigo-400/55 dark:bg-slate-800 dark:text-slate-50 dark:shadow-[0_22px_54px_-10px_rgba(0,0,0,0.85),0_0_26px_-4px_rgba(129,140,248,0.32)]"
       >
         <PopoverArrow placement={popover.placement} offset={popover.arrowOffset} />
 
@@ -325,10 +326,10 @@ const LearnWalkthroughSession = ({ onClose }: { onClose: () => void }) => {
               transition={{ duration: 0.14 }}
               className="flex flex-col gap-1"
             >
-              <h3 className="text-sm font-bold tracking-tight text-foreground">
+              <h3 className="text-sm font-bold tracking-tight text-slate-900 dark:text-slate-50">
                 {currentStep.title}
               </h3>
-              <p className="text-xs leading-relaxed text-muted-foreground">
+              <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
                 {currentStep.description}
               </p>
             </motion.div>

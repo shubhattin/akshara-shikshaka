@@ -599,7 +599,7 @@ const IndexTriggerButton = ({
       render={
         <Button
           variant="outline"
-          className="h-10 gap-0 overflow-hidden rounded-xl border-border/75 bg-background/95 p-0 font-semibold shadow-2xs hover:border-indigo-400/60"
+          className="h-10 gap-0 overflow-hidden rounded-xl border-indigo-200/85 bg-white p-0 font-semibold shadow-2xs hover:border-indigo-400/75 hover:bg-indigo-50/40 dark:border-border/75 dark:bg-background/95 dark:hover:border-indigo-400/60 dark:hover:bg-accent/50"
           disabled={totalLessons === 0}
           aria-label={
             hasCounter ? `Lessons chart (${currentPosition} of ${totalLessons})` : 'Lessons chart'
@@ -612,9 +612,9 @@ const IndexTriggerButton = ({
         <span className="truncate text-xs text-foreground sm:text-sm">Lessons chart</span>
       </span>
       {hasCounter ? (
-        <span className="flex h-full items-center border-l border-border/60 bg-muted/40 px-2.5 text-xs font-semibold text-foreground tabular-nums sm:px-3">
+        <span className="flex h-full items-center border-l border-indigo-200/75 bg-indigo-50/80 px-2.5 text-xs font-semibold text-indigo-900 tabular-nums sm:px-3 dark:border-border/60 dark:bg-muted/40 dark:text-foreground">
           {currentPosition}
-          <span className="text-muted-foreground">/{totalLessons}</span>
+          <span className="text-indigo-500/80 dark:text-muted-foreground">/{totalLessons}</span>
         </span>
       ) : null}
     </DialogTrigger>

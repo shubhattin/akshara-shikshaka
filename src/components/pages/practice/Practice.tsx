@@ -617,7 +617,7 @@ function Practice({ text_data, play_gesture_on_mount, sandbox, children }: Props
                   'relative rounded-[20px] p-[1.5px] leading-none transition-all duration-300',
                   isDrawing
                     ? 'bg-linear-to-b from-sky-400 via-indigo-500 to-sky-400/70 shadow-[0_14px_38px_-12px_rgba(59,130,246,0.4)] dark:from-sky-300/90 dark:via-indigo-400/70 dark:to-sky-400/50 dark:shadow-[0_18px_42px_-16px_rgba(56,189,248,0.45)]'
-                    : 'bg-linear-to-b from-slate-300/90 via-slate-200/80 to-slate-200/90 shadow-[0_14px_32px_-16px_rgba(15,23,42,0.18)] dark:from-indigo-300/55 dark:via-slate-400/18 dark:to-sky-400/25 dark:shadow-[0_18px_38px_-16px_rgba(2,6,23,0.85)]'
+                    : 'bg-linear-to-b from-indigo-300/90 via-sky-200/85 to-indigo-200/90 shadow-[0_18px_42px_-14px_rgba(79,70,229,0.22),0_4px_12px_-4px_rgba(15,23,42,0.08)] dark:from-indigo-300/55 dark:via-slate-400/18 dark:to-sky-400/25 dark:shadow-[0_18px_38px_-16px_rgba(2,6,23,0.85)]'
                 )}
               >
                 <Suspense fallback={practiceCanvasFallback}>

@@ -61,6 +61,7 @@ import { invalidateBatch } from '../batches/batch_invalidate';
 import { formatUsd } from '../batches/batch_format';
 import { useRestoreItem } from '../batches/use_restore_item';
 import { DraftEditor } from '../gesture/DraftEditor';
+import { buildDraftEdit, initialStrokes } from '../gesture/draft_state';
 import { useGlyphBackground } from '../gesture/use_glyph_background';
 import { GestureChats } from '../gesture_hub/GestureChats';
 import { GestureHistory } from '../gesture_hub/GestureHistory';
@@ -1016,6 +1017,34 @@ function reviewTabLabelOf(hasProposal: boolean, hasSaved: boolean) {
 }
 
 /**
+ * When a batch proposal's order was saved without the agent (it no longer matches the agent's
+ * draft), builds an unchanged edit of it, so a text steer carries the order the admin saved.
+ */
+function useSavedOrderEdit(
+  gesture: ReviewData['gesture'] | undefined,
+  latest: LatestProposal | null,
+  saved: Gesture[],
+  proposed: Gesture[]
+) {
+  const trpc = useTRPC();
+  const traced = latest?.kind === 'batch' && !latest.is_transfer;
+  const chatId = traced ? latest.chat_id : null;
+  const toolCallId = traced ? latest.tool_call_id : null;
+  const draft_q = useQuery(
+    trpc.agents.review_draft.queryOptions(
+      { chat_id: chatId ?? '', tool_call_id: toolCallId ?? '' },
+      { enabled: !!chatId && !!toolCallId, staleTime: 60_000 }
+    )
+  );
+  const draft = draft_q.data;
+  if (!gesture || !draft || proposed.length === 0 || sameStrokes(draft, proposed)) return null;
+  return () => {
+    const source = localFixSource(gesture, latest, saved, proposed).source;
+    return buildDraftEdit(source, initialStrokes(source), []);
+  };
+}
+
+/**
  * Stateful controller for `GestureReviewDialog`: fetches review data, executes per-gesture
  * mutations (capturing gesture id & label per call so rapid stepping never drifts), and wires
  * keyboard actions.
@@ -1139,6 +1168,8 @@ function useReviewDialogController(session: ReviewSession, onSessionChange: SetR
 
   const activeChatId = view.activeChatId;
 
+  const savedOrderEdit = useSavedOrderEdit(gesture, latest, saved, proposed);
+
   const sendSteer = (input: { text: string; draftEdit?: DraftEditData }) => {
     if (steer_mut.isPending || runActive) return;
     if (!input.text && !input.draftEdit) return;
@@ -1148,7 +1179,8 @@ function useReviewDialogController(session: ReviewSession, onSessionChange: SetR
         gesture_id: capturedId,
         chat_id: activeChatId,
         text: input.text,
-        draft_edit: input.draftEdit,
+        // a text steer after Save order: show the agent the saved order, or it re-proposes its trace
+        draft_edit: input.draftEdit ?? savedOrderEdit?.(),
         batch_id: session.batchId ?? latest?.batch_id ?? undefined
       },
       {

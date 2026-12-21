@@ -1,5 +1,6 @@
 import { findTraceInMessages, type GestureHarness } from '~/agents/gesture_creator/harness';
 import { draftEditContext } from '~/agents/gesture_creator/draft_edit_context';
+import { parseStrokesBaseId } from '~/agents/gesture_creator/draft_source';
 import type { DraftEditData } from '~/agents/gesture_creator/schemas';
 import type { AgentUIMessage } from '~/agents/ui_message';
 
@@ -44,13 +45,15 @@ export async function resolveDraftEdit(
   }
   const edit = clientFields(editPart.data);
   const base = findTraceInMessages(history, edit.base_id);
+  // an edit of saved or transferred strokes has no trace to start from
+  const fromStrokes = !base && parseStrokesBaseId(edit.base_id) !== null;
   const parts: Part[] = [];
   let filled: DraftEditData;
-  if (!base || base.gesture_id !== edit.gesture_id) {
+  if (!fromStrokes && (!base || base.gesture_id !== edit.gesture_id)) {
     filled = { ...edit, error: 'The draft this edit is based on is not in this chat.' };
   } else {
     const traced = await harness.traceEdit(
-      { gesture_id: edit.gesture_id, base, strokes: edit.strokes, marks: edit.marks },
+      { gesture_id: edit.gesture_id, base: base ?? null, strokes: edit.strokes, marks: edit.marks },
       signal
     );
     if (traced.ok) {

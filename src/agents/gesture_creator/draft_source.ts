@@ -1,3 +1,4 @@
+import { waypointsSpec } from './draft_plan';
 import type {
   DraftEditData,
   StrokeSpec,
@@ -58,5 +59,61 @@ export function draftFromEdit(edit: DraftEditData): DraftSource {
     ok: edit.trace?.ok,
     coverage: edit.trace?.coverage,
     issues: edit.error ? [edit.error] : (edit.trace?.issues ?? [])
+  };
+}
+
+/**
+ * A draft that starts from strokes rather than an agent's trace: the gesture's saved strokes
+ * (`saved:v<revision>`) or a zero-LLM transferred proposal (`transfer:<batch item id>`). Such
+ * an edit can open a new chat: there is no trace of it to find there.
+ */
+export type StrokesBase =
+  | { kind: 'saved'; revision: number }
+  | { kind: 'transfer'; itemId: number };
+
+export const strokesBaseId = (base: StrokesBase) =>
+  base.kind === 'saved' ? `saved:v${base.revision}` : `transfer:${base.itemId}`;
+
+export function parseStrokesBaseId(id: string): StrokesBase | null {
+  const saved = /^saved:v(\d+)$/.exec(id);
+  if (saved) return { kind: 'saved', revision: Number(saved[1]) };
+  const transfer = /^transfer:(\d+)$/.exec(id);
+  if (transfer) return { kind: 'transfer', itemId: Number(transfer[1]) };
+  return null;
+}
+
+/** Strokes this short are drawn as a dot (a bindu, a nukta…). */
+const DOT_SPAN = 6;
+
+function strokeSpecOf(points: readonly Pt[]): StrokeSpec {
+  const xs = points.map((p) => p[0]);
+  const ys = points.map((p) => p[1]);
+  const span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+  if (points.length < 2 || span < DOT_SPAN) {
+    const cx = xs.reduce((a, b) => a + b, 0) / xs.length;
+    const cy = ys.reduce((a, b) => a + b, 0) / ys.length;
+    return { dot: [Math.round(cx * 10) / 10, Math.round(cy * 10) / 10] };
+  }
+  return waypointsSpec(points);
+}
+
+/** Strokes (saved, or a proposal's) as an editable draft; empty strokes are left out. */
+export function draftFromStrokes(input: {
+  base: StrokesBase;
+  gesture_id: number;
+  glyph: TracedGlyph;
+  strokes: readonly { points: readonly Pt[] }[];
+}): DraftSource {
+  return {
+    id: strokesBaseId(input.base),
+    gesture_id: input.gesture_id,
+    glyph: input.glyph,
+    strokes: input.strokes
+      .filter((stroke) => stroke.points.length > 0)
+      .map((stroke) => ({
+        spec: strokeSpecOf(stroke.points),
+        points: stroke.points.map(([x, y]): Pt => [x, y])
+      })),
+    issues: []
   };
 }

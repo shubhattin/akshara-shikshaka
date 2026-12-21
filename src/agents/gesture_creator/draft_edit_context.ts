@@ -1,4 +1,5 @@
 import { describeDirection } from './draft_plan';
+import { parseStrokesBaseId } from './draft_source';
 import type {
   DraftEditData,
   DraftMarkInfo,
@@ -45,10 +46,22 @@ function markText(mark: DraftMarkInfo, edit: DraftEditData): string {
   return `- ${mark.id} at ${pt([mark.x, mark.y])}, radius ${Math.round(mark.r)}: ${note} — ${where.join('; ')}`;
 }
 
+/** How an edit of saved or transferred strokes (no trace of yours) is introduced. */
+function strokesBaseText(baseId: string): string | null {
+  const base = parseStrokesBaseId(baseId);
+  if (!base) return null;
+  const from =
+    base.kind === 'saved'
+      ? `the gesture's saved strokes (v${base.revision})`
+      : 'the proposal transferred from the base akṣara without an LLM';
+  return `The admin edited ${from} in the draft editor; there is no earlier trace of yours ("was stroke N" counts those strokes). The edited strokes, in their new writing order:`;
+}
+
 export function draftEditContext(edit: DraftEditData, base: TraceStrokesOutput | undefined) {
   const lines = [
     `<admin_draft_edit edit_id="${edit.edit_id}" gesture_id="${edit.gesture_id}" based_on="${edit.base_id}">`,
-    'The admin edited the draft in the draft editor. The edited strokes, in their new writing order:'
+    strokesBaseText(edit.base_id) ??
+      'The admin edited the draft in the draft editor. The edited strokes, in their new writing order:'
   ];
   const trace = edit.trace;
   edit.strokes.forEach((spec, index) => {

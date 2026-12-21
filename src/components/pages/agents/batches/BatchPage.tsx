@@ -25,6 +25,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle
 } from '~/components/ui/alert-dialog';
+import { LazyGestureThumb } from '~/components/gesture/LazyGestureThumb';
 import { Button } from '~/components/ui/button';
 import { Input } from '~/components/ui/input';
 import { Skeleton } from '~/components/ui/skeleton';
@@ -42,6 +43,7 @@ import { FilterSelect, type FilterOption } from '../gesture_hub/FilterSelect';
 import { BatchStatusBadge } from './BatchStatusBadge';
 import { formatDuration, formatEta, formatUsd, runSeconds } from './batch_format';
 import { invalidateBatch } from './batch_invalidate';
+import { InfoPopover } from './InfoPopover';
 
 type RouterOutputs = inferRouterOutputs<AppRouter>;
 type BatchDetail = RouterOutputs['agents']['get_batch'];
@@ -64,7 +66,79 @@ function modelLabel(model: string): string {
   return parsed.success ? AGENT_MODELS[parsed.data].label : model;
 }
 
-/** One item of the batch: its state, run stats, and dialog/chat links. */
+/** Where an item's chat is, as a link or a short reason there is none. */
+function ItemChatLink({ item }: { item: BatchItem }) {
+  if (item.chat_id) {
+    return (
+      <Link
+        to="/admin/agents/$chatId"
+        params={{ chatId: item.chat_id }}
+        className="underline decoration-dotted underline-offset-2 hover:text-primary"
+      >
+        Open chat{item.chat_streaming ? ' (replying)' : ''}
+      </Link>
+    );
+  }
+  if (isSignTransferToolCallId(item.tool_call_id)) return <span>Transferred · no chat</span>;
+  const settled =
+    item.status === 'proposed' ||
+    item.status === 'applied' ||
+    item.status === 'rejected' ||
+    item.status === 'superseded';
+  return <span>{settled ? 'Chat deleted' : 'No chat yet'}</span>;
+}
+
+/** An item's run stats and ids, behind the ⓘ button. */
+function ItemInfo({ item }: { item: BatchItem }) {
+  const duration = formatDuration(runSeconds(item.started_at, item.finished_at));
+  return (
+    <InfoPopover
+      label={`Details of ${item.text}`}
+      rows={[
+        { label: 'Gesture', value: `#${item.text_gesture_id}` },
+        { label: 'Attempts', value: item.attempts },
+        duration && { label: 'Run time', value: duration },
+        { label: 'Cost', value: formatUsd(item.cost) },
+        isSignTransferToolCallId(item.tool_call_id) && {
+          label: 'Source',
+          value: 'Transferred (no LLM)'
+        },
+        item.applied_revision !== null && { label: 'Saved as', value: `v${item.applied_revision}` },
+        item.reviewed_at && {
+          label: 'Reviewed',
+          value: new Date(item.reviewed_at).toLocaleString()
+        },
+        item.qstash_message_id && {
+          label: 'QStash',
+          value: (
+            <button
+              type="button"
+              title={`Copy QStash message id ${item.qstash_message_id}`}
+              aria-label={`Copy QStash message id for ${item.text}`}
+              className="inline-flex max-w-full cursor-pointer items-center gap-1 truncate rounded px-0.5 font-mono text-[11px] hover:bg-muted"
+              onClick={() => {
+                void navigator.clipboard
+                  .writeText(item.qstash_message_id ?? '')
+                  .then(() => toast.success('Message id copied'))
+                  .catch(() => toast.error('Copy failed'));
+              }}
+            >
+              <CopyIcon className="size-3 shrink-0" />
+              <span className="truncate">{item.qstash_message_id}</span>
+            </button>
+          )
+        }
+      ]}
+      footer={
+        <span className="text-xs text-muted-foreground">
+          <ItemChatLink item={item} />
+        </span>
+      }
+    />
+  );
+}
+
+/** A run that is going, or ended without a proposal: its state, error and Re-run. */
 function BatchItemRow({
   item,
   rerunPending,
@@ -76,8 +150,6 @@ function BatchItemRow({
   onRerun: () => void;
   onOpenReview: () => void;
 }) {
-  const seconds = runSeconds(item.started_at, item.finished_at);
-  const duration = formatDuration(seconds);
   const rerunnable =
     item.status === 'failed' ||
     item.status === 'no_proposal' ||
@@ -100,52 +172,11 @@ function BatchItemRow({
             onClick={onOpenReview}
             className="cursor-pointer font-medium text-foreground hover:text-primary"
           >
-            {get_script_from_id(item.script_id) ?? item.script_id} #{item.text_gesture_id}
+            {get_script_from_id(item.script_id) ?? item.script_id}
           </button>
           <BatchStatusBadge status={item.status} stuck={item.stuck} />
           {item.category ? (
             <span className="text-xs text-muted-foreground">{item.category}</span>
-          ) : null}
-          <span className="text-xs text-muted-foreground">
-            {item.attempts} {item.attempts === 1 ? 'attempt' : 'attempts'}
-            {duration ? ` · ${duration}` : ''} · {formatUsd(item.cost)}
-          </span>
-        </p>
-        <p className="flex flex-wrap items-center gap-x-2 truncate text-xs text-muted-foreground">
-          {item.chat_id ? (
-            <Link
-              to="/admin/agents/$chatId"
-              params={{ chatId: item.chat_id }}
-              className="underline decoration-dotted underline-offset-2 hover:text-primary"
-            >
-              chat{item.chat_streaming ? ' (replying)' : ''}
-            </Link>
-          ) : isSignTransferToolCallId(item.tool_call_id) ? (
-            <span>transferred · no chat</span>
-          ) : item.status === 'proposed' ||
-            item.status === 'applied' ||
-            item.status === 'rejected' ||
-            item.status === 'superseded' ? (
-            <span>chat deleted</span>
-          ) : (
-            <span>no chat yet</span>
-          )}
-          {item.qstash_message_id ? (
-            <button
-              type="button"
-              title={`Copy QStash message id ${item.qstash_message_id}`}
-              aria-label={`Copy QStash message id for ${item.text}`}
-              className="inline-flex max-w-40 cursor-pointer items-center gap-1 truncate rounded px-0.5 font-mono text-[11px] hover:bg-muted"
-              onClick={() => {
-                void navigator.clipboard
-                  .writeText(item.qstash_message_id ?? '')
-                  .then(() => toast.success('Message id copied'))
-                  .catch(() => toast.error('Copy failed'));
-              }}
-            >
-              <CopyIcon className="size-3 shrink-0" />
-              <span className="truncate">{item.qstash_message_id}</span>
-            </button>
           ) : null}
         </p>
         {item.error ? (
@@ -154,6 +185,7 @@ function BatchItemRow({
           </p>
         ) : null}
       </div>
+      <ItemInfo item={item} />
       {rerunnable ? (
         <Button size="sm" variant="outline" disabled={rerunPending} onClick={onRerun}>
           {rerunPending ? <Spinner className="size-3.5" /> : <RotateCcwIcon />}
@@ -161,6 +193,88 @@ function BatchItemRow({
         </Button>
       ) : null}
     </li>
+  );
+}
+
+/** A settled item (applied, rejected, superseded) as a card with its saved strokes. */
+function DoneItemCard({ item, onOpenReview }: { item: BatchItem; onOpenReview: () => void }) {
+  return (
+    <li className="group relative flex flex-col gap-2 rounded-xl border border-border/60 bg-card/40 p-2 transition-colors focus-within:border-primary/60 hover:border-border hover:bg-card">
+      <LazyGestureThumb
+        id={item.text_gesture_id}
+        text={item.text}
+        strokes={item.strokes}
+        version={item.gesture_updated_at}
+        onInspect={onOpenReview}
+        className="w-full"
+      />
+      <div className="flex items-center gap-1.5">
+        <button
+          type="button"
+          onClick={onOpenReview}
+          title="Open in review dialog"
+          className="min-w-0 flex-1 cursor-pointer truncate text-left text-sm font-medium text-foreground after:absolute after:inset-0 after:rounded-xl hover:text-primary focus-visible:outline-none"
+        >
+          <span className="mr-1.5 text-base">{item.text}</span>
+          <span className="text-xs text-muted-foreground">
+            {get_script_from_id(item.script_id) ?? item.script_id}
+          </span>
+        </button>
+        <ItemInfo item={item} />
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <BatchStatusBadge status={item.status} stuck={item.stuck} />
+        {item.current_revision !== item.applied_revision && item.applied_revision !== null ? (
+          <span
+            className="text-[11px] text-muted-foreground"
+            title={`Saved again since: now v${item.current_revision}`}
+          >
+            edited since
+          </span>
+        ) : null}
+      </div>
+    </li>
+  );
+}
+
+/** The Runs & Issues rows, or the Done tab's cards. */
+function ItemList({
+  tab,
+  rows,
+  rerunPending,
+  onRerun,
+  onOpenReview
+}: {
+  tab: 'runs' | 'done';
+  rows: BatchItem[];
+  rerunPending: boolean;
+  onRerun: (item: BatchItem) => void;
+  onOpenReview: (index: number) => void;
+}) {
+  if (rows.length === 0) {
+    return <p className="py-10 text-center text-sm text-muted-foreground">Nothing here.</p>;
+  }
+  if (tab === 'done') {
+    return (
+      <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+        {rows.map((item, index) => (
+          <DoneItemCard key={item.id} item={item} onOpenReview={() => onOpenReview(index)} />
+        ))}
+      </ul>
+    );
+  }
+  return (
+    <ul className="flex flex-col gap-1">
+      {rows.map((item, index) => (
+        <BatchItemRow
+          key={item.id}
+          item={item}
+          rerunPending={rerunPending}
+          onRerun={() => onRerun(item)}
+          onOpenReview={() => onOpenReview(index)}
+        />
+      ))}
+    </ul>
   );
 }
 
@@ -542,26 +656,20 @@ export function BatchPage({ batchId }: { batchId: number }) {
 
           {tab === 'review' ? (
             <BatchReviewGrid batchId={batchId} visibleIds={scopedIds} active={active} />
-          ) : listRows.length === 0 ? (
-            <p className="py-10 text-center text-sm text-muted-foreground">Nothing here.</p>
           ) : (
-            <ul className="flex flex-col gap-1">
-              {listRows.map((item, index) => (
-                <BatchItemRow
-                  key={item.id}
-                  item={item}
-                  rerunPending={rerun_mut.isPending}
-                  onRerun={() => rerun_mut.mutate({ batch_id: batchId, item_ids: [item.id] })}
-                  onOpenReview={() =>
-                    openReview({
-                      gestureIds: listRows.map((row) => row.text_gesture_id),
-                      index,
-                      batchId
-                    })
-                  }
-                />
-              ))}
-            </ul>
+            <ItemList
+              tab={tab}
+              rows={listRows}
+              rerunPending={rerun_mut.isPending}
+              onRerun={(item) => rerun_mut.mutate({ batch_id: batchId, item_ids: [item.id] })}
+              onOpenReview={(index) =>
+                openReview({
+                  gestureIds: listRows.map((row) => row.text_gesture_id),
+                  index,
+                  batchId
+                })
+              }
+            />
           )}
         </div>
       </div>

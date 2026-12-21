@@ -28,6 +28,7 @@ import {
   getProposalDraft,
   listBatchPickerGestures,
   listGestureRevisions,
+  reorderSavedStrokes,
   revertGestureRevision,
   setGestureAgentNotes
 } from '~/agents/server/gesture_review';
@@ -44,6 +45,7 @@ import {
   listBatches,
   rejectItem,
   renameBatch,
+  reorderItemProposal,
   rerunItems
 } from '~/agents/server/batches';
 
@@ -298,6 +300,39 @@ const reject_batch_item_route = protectedAdminProcedure
     runTrpcEffect(rejectItem({ itemId: input.item_id, userId: ctx.user.id }))
   );
 
+/** A new stroke order (1-based drawn strokes, each maybe reversed), as the Fix tab sends it. */
+const stroke_order_schema = z
+  .array(z.object({ from: z.int().positive().max(64), reversed: z.boolean() }))
+  .min(1)
+  .max(64);
+
+/** Save the saved strokes in a new order (no agent): a new version. */
+const reorder_saved_strokes_route = protectedAdminProcedure
+  .input(
+    z.object({
+      gesture_id: gesture_id_schema,
+      order: stroke_order_schema,
+      expected_revision: z.int().positive()
+    })
+  )
+  .mutation(({ input, ctx }) =>
+    runTrpcEffect(
+      reorderSavedStrokes({
+        gestureId: input.gesture_id,
+        order: input.order,
+        expectedRevision: input.expected_revision,
+        userId: ctx.user.id
+      })
+    )
+  );
+
+/** Put a batch item's pending proposal in a new order (no agent); it stays to review. */
+const reorder_batch_proposal_route = protectedAdminProcedure
+  .input(z.object({ item_id: z.int().positive(), order: stroke_order_schema }))
+  .mutation(({ input }) =>
+    runTrpcEffect(reorderItemProposal({ itemId: input.item_id, order: input.order }))
+  );
+
 export const agents_router = t.router({
   create_batch: create_batch_route,
   batch_base_coverage: batch_base_coverage_route,
@@ -311,6 +346,8 @@ export const agents_router = t.router({
   rerun_batch_items: rerun_batch_items_route,
   accept_batch_item: accept_batch_item_route,
   reject_batch_item: reject_batch_item_route,
+  reorder_batch_proposal: reorder_batch_proposal_route,
+  reorder_saved_strokes: reorder_saved_strokes_route,
   list_chats: list_chats_route,
   sidebar_gestures: sidebar_gestures_route,
   get_chat: get_chat_route,

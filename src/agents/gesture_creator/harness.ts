@@ -411,14 +411,15 @@ export function createGestureHarness(deps: {
   async function traceEdit(
     input: {
       gesture_id: number;
-      base: TraceStrokesOutput;
+      /** The trace edited; null for an edit of saved or transferred strokes (no trace) */
+      base: TraceStrokesOutput | null;
       strokes: StrokeSpec[];
       marks: DraftMark[];
     },
     signal: AbortSignal
   ): Promise<TracedEdit> {
     const gesture = await deps.loadGesture(input.gesture_id);
-    if (glyphKey(glyphOf(gesture)) !== glyphKey(input.base.glyph)) {
+    if (input.base && glyphKey(glyphOf(gesture)) !== glyphKey(input.base.glyph)) {
       return {
         ok: false,
         error: 'The glyph font, size or position changed since the draft was traced.'

@@ -230,7 +230,7 @@ const PracticeKonvaCanvas = forwardRef<Konva.Stage, PracticeKonvaCanvasProps>(
       <div
         ref={containerRef}
         className={cn(
-          'relative block touch-none overflow-hidden rounded-[18.5px] bg-linear-to-b from-white via-white to-slate-50/75 select-none',
+          'relative block touch-none overflow-hidden rounded-[18.5px] bg-[radial-gradient(ellipse_at_50%_-12%,rgba(99,102,241,0.13)_0%,transparent_54%),linear-gradient(180deg,#ffffff_0%,#f5f7ff_100%)] shadow-[inset_0_1px_0_rgba(255,255,255,0.95)] select-none',
           'dark:bg-[radial-gradient(ellipse_at_50%_-10%,rgba(129,140,248,0.18)_0%,transparent_52%),linear-gradient(180deg,#181e30_0%,#101522_100%)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.15)]',
           canvasCurrentMode === 'practicing' && 'cursor-crosshair'
         )}

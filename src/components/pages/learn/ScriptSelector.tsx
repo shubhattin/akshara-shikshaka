@@ -31,7 +31,7 @@ const ScriptAvatar = ({ script, className }: { script: FontScript; className?: s
   <Avatar className={cn('size-7 shrink-0', className)}>
     <AvatarFallback
       className={cn(
-        'flex items-center justify-center bg-indigo-500/10 text-base font-semibold text-indigo-700 dark:bg-indigo-400/15 dark:text-indigo-300',
+        'flex items-center justify-center bg-indigo-100 text-base font-semibold text-indigo-700 dark:bg-indigo-400/15 dark:text-indigo-300',
         getScriptFontClass(script)
       )}
     >
@@ -88,7 +88,7 @@ export const ScriptSelector = ({
         aria-label="Script"
         title="Choose script"
         className={cn(
-          'h-10 min-w-40 gap-2 rounded-full border-border/70 bg-background/90 pr-3 pl-1.5 text-sm font-semibold shadow-2xs transition-colors hover:border-indigo-400/60 hover:bg-background dark:hover:border-indigo-500/50',
+          'h-10 min-w-40 gap-2 rounded-full border-indigo-200/85 bg-white pr-3 pl-1.5 text-sm font-semibold shadow-2xs transition-colors hover:border-indigo-400/75 hover:bg-indigo-50/40 dark:border-border/70 dark:bg-background/90 dark:hover:border-indigo-500/50 dark:hover:bg-background',
           className
         )}
         onPointerEnter={() => prefetchScript(current)}

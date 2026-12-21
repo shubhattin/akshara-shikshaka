@@ -144,7 +144,7 @@ export default function Home() {
       to="/learn"
       className={cn(
         buttonVariants({ size: 'lg' }),
-        'bg-linear-to-r from-amber-500 to-orange-500 text-lg font-semibold text-white shadow-lg hover:from-amber-600 hover:to-orange-600'
+        'bg-linear-to-r from-amber-500 to-orange-500 text-lg font-semibold text-white shadow-lg shadow-orange-500/25 hover:from-amber-600 hover:to-orange-600 hover:shadow-xl hover:shadow-orange-500/35'
       )}
     >
       <FaBookOpen className="mr-2" />
@@ -153,7 +153,13 @@ export default function Home() {
   );
 
   return (
-    <div className="min-h-screen overflow-hidden">
+    <div className="relative min-h-screen overflow-hidden">
+      {/* Light-mode ambient sunlit wash across the landing page */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 -z-10 bg-[radial-gradient(ellipse_75%_50%_at_50%_0%,rgba(251,191,36,0.20),transparent_62%),radial-gradient(ellipse_55%_45%_at_12%_65%,rgba(249,115,22,0.11),transparent_58%),radial-gradient(ellipse_55%_50%_at_88%_70%,rgba(99,102,241,0.12),transparent_60%),linear-gradient(180deg,#fffbeb_0%,#fff7ed_38%,#f8faff_100%)] dark:hidden"
+      />
+
       {/* Hero Section */}
       <section className="relative px-4 py-16 md:py-20">
         <div className="pointer-events-none absolute inset-0 select-none" aria-hidden>
@@ -162,7 +168,7 @@ export default function Home() {
               key={`${char}-${className}`}
               animate={{ y: [-6, 6, -6] }}
               transition={{ duration, repeat: Infinity, ease: 'easeInOut', delay }}
-              className={cn('absolute text-amber-800/80 dark:text-amber-200/70', className)}
+              className={cn('absolute text-amber-600/85 dark:text-amber-200/70', className)}
             >
               {char}
             </motion.div>
@@ -212,7 +218,7 @@ export default function Home() {
       </section>
 
       {/* Features Section */}
-      <section className="bg-linear-to-b from-slate-50 to-white px-4 py-12 md:py-16 dark:from-slate-900 dark:to-slate-800">
+      <section className="rounded-3xl bg-linear-to-b from-amber-50/75 via-indigo-50/45 to-sky-50/55 px-4 py-12 md:py-16 dark:rounded-none dark:from-slate-900 dark:via-slate-900 dark:to-slate-800">
         <div className="mx-auto max-w-6xl">
           <motion.div
             initial={{ opacity: 0, y: 20 }}
@@ -238,8 +244,8 @@ export default function Home() {
           >
             {/* Feature Card 1 */}
             <motion.div variants={itemVariants} transition={{ duration: 0.5 }}>
-              <Card className="group h-full border-2 border-slate-200 bg-white p-6 transition-all hover:border-emerald-400 hover:shadow-xl dark:border-slate-700 dark:bg-slate-800">
-                <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-xl bg-linear-to-br from-emerald-400 to-teal-500 text-white shadow-lg">
+              <Card className="group h-full border-2 border-emerald-200/80 bg-linear-to-br from-white via-white to-emerald-50/75 p-6 shadow-sm shadow-emerald-950/5 transition-all hover:border-emerald-400 hover:shadow-xl hover:shadow-emerald-500/15 dark:border-slate-700 dark:bg-slate-800 dark:bg-none">
+                <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-xl bg-linear-to-br from-emerald-400 to-teal-500 text-white shadow-lg shadow-emerald-500/25">
                   <MdDraw className="text-2xl" />
                 </div>
                 <h3 className="mb-3 text-xl font-semibold text-slate-800 dark:text-slate-100">
@@ -254,8 +260,8 @@ export default function Home() {
 
             {/* Feature Card 2 */}
             <motion.div variants={itemVariants} transition={{ duration: 0.5 }}>
-              <Card className="group h-full border-2 border-slate-200 bg-white p-6 transition-all hover:border-rose-400 hover:shadow-xl dark:border-slate-700 dark:bg-slate-800">
-                <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-xl bg-linear-to-br from-rose-400 to-pink-500 text-white shadow-lg">
+              <Card className="group h-full border-2 border-rose-200/80 bg-linear-to-br from-white via-white to-rose-50/75 p-6 shadow-sm shadow-rose-950/5 transition-all hover:border-rose-400 hover:shadow-xl hover:shadow-rose-500/15 dark:border-slate-700 dark:bg-slate-800 dark:bg-none">
+                <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-xl bg-linear-to-br from-rose-400 to-pink-500 text-white shadow-lg shadow-rose-500/25">
                   <MdRecordVoiceOver className="text-2xl" />
                 </div>
                 <h3 className="mb-3 text-xl font-semibold text-slate-800 dark:text-slate-100">
@@ -270,8 +276,8 @@ export default function Home() {
 
             {/* Feature Card 3 */}
             <motion.div variants={itemVariants} transition={{ duration: 0.5 }}>
-              <Card className="group h-full border-2 border-slate-200 bg-white p-6 transition-all hover:border-amber-400 hover:shadow-xl dark:border-slate-700 dark:bg-slate-800">
-                <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-xl bg-linear-to-br from-amber-400 to-yellow-500 text-white shadow-lg">
+              <Card className="group h-full border-2 border-amber-200/80 bg-linear-to-br from-white via-white to-amber-50/75 p-6 shadow-sm shadow-amber-950/5 transition-all hover:border-amber-400 hover:shadow-xl hover:shadow-amber-500/15 dark:border-slate-700 dark:bg-slate-800 dark:bg-none">
+                <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-xl bg-linear-to-br from-amber-400 to-yellow-500 text-white shadow-lg shadow-amber-500/25">
                   <IoLanguage className="text-2xl" />
                 </div>
                 <h3 className="mb-3 text-xl font-semibold text-slate-800 dark:text-slate-100">
@@ -286,8 +292,8 @@ export default function Home() {
 
             {/* Feature Card 4 */}
             <motion.div variants={itemVariants} transition={{ duration: 0.5 }}>
-              <Card className="group h-full border-2 border-slate-200 bg-white p-6 transition-all hover:border-purple-400 hover:shadow-xl dark:border-slate-700 dark:bg-slate-800">
-                <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-xl bg-linear-to-br from-purple-400 to-indigo-500 text-white shadow-lg">
+              <Card className="group h-full border-2 border-indigo-200/80 bg-linear-to-br from-white via-white to-indigo-50/75 p-6 shadow-sm shadow-indigo-950/5 transition-all hover:border-purple-400 hover:shadow-xl hover:shadow-indigo-500/15 dark:border-slate-700 dark:bg-slate-800 dark:bg-none">
+                <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-xl bg-linear-to-br from-purple-400 to-indigo-500 text-white shadow-lg shadow-indigo-500/25">
                   <FaBookOpen className="text-2xl" />
                 </div>
                 <h3 className="mb-3 text-xl font-semibold text-slate-800 dark:text-slate-100">
@@ -302,8 +308,8 @@ export default function Home() {
 
             {/* Feature Card 5 */}
             <motion.div variants={itemVariants} transition={{ duration: 0.5 }}>
-              <Card className="group h-full border-2 border-slate-200 bg-white p-6 transition-all hover:border-cyan-400 hover:shadow-xl dark:border-slate-700 dark:bg-slate-800">
-                <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-xl bg-linear-to-br from-cyan-400 to-blue-500 text-white shadow-lg">
+              <Card className="group h-full border-2 border-sky-200/80 bg-linear-to-br from-white via-white to-sky-50/75 p-6 shadow-sm shadow-sky-950/5 transition-all hover:border-cyan-400 hover:shadow-xl hover:shadow-sky-500/15 dark:border-slate-700 dark:bg-slate-800 dark:bg-none">
+                <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-xl bg-linear-to-br from-cyan-400 to-blue-500 text-white shadow-lg shadow-sky-500/25">
                   <FaVolumeUp className="text-2xl" />
                 </div>
                 <h3 className="mb-3 text-xl font-semibold text-slate-800 dark:text-slate-100">
@@ -318,8 +324,8 @@ export default function Home() {
 
             {/* Feature Card 6 */}
             <motion.div variants={itemVariants} transition={{ duration: 0.5 }}>
-              <Card className="group h-full border-2 border-slate-200 bg-white p-6 transition-all hover:border-orange-400 hover:shadow-xl dark:border-slate-700 dark:bg-slate-800">
-                <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-xl bg-linear-to-br from-orange-400 to-red-500 text-white shadow-lg">
+              <Card className="group h-full border-2 border-orange-200/80 bg-linear-to-br from-white via-white to-orange-50/75 p-6 shadow-sm shadow-orange-950/5 transition-all hover:border-orange-400 hover:shadow-xl hover:shadow-orange-500/15 dark:border-slate-700 dark:bg-slate-800 dark:bg-none">
+                <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-xl bg-linear-to-br from-orange-400 to-red-500 text-white shadow-lg shadow-orange-500/25">
                   <FaPencilAlt className="text-2xl" />
                 </div>
                 <h3 className="mb-3 text-xl font-semibold text-slate-800 dark:text-slate-100">
@@ -359,13 +365,13 @@ export default function Home() {
             whileInView={{ opacity: 1, scale: 1 }}
             viewport={{ once: true }}
             transition={{ duration: 0.8 }}
-            className="overflow-hidden rounded-2xl border-2 border-slate-200 bg-linear-to-br from-white via-amber-50 to-orange-50 p-8 shadow-2xl md:p-12 dark:border-slate-700 dark:from-slate-800 dark:via-slate-800 dark:to-slate-900"
+            className="overflow-hidden rounded-2xl border-2 border-amber-200/90 bg-linear-to-br from-amber-50/90 via-orange-50/75 to-rose-50/85 p-8 shadow-xl shadow-amber-900/10 md:p-12 dark:border-slate-700 dark:from-slate-800 dark:via-slate-800 dark:to-slate-900 dark:shadow-2xl"
           >
             <div className="grid gap-8 md:grid-cols-2">
               <motion.div
                 whileHover={{ scale: 1.05 }}
                 transition={{ type: 'spring', stiffness: 300 }}
-                className="rounded-xl bg-white p-6 shadow-lg dark:bg-slate-800"
+                className="rounded-xl border border-amber-200/80 bg-white/95 p-6 shadow-md shadow-amber-900/6 dark:border-slate-700/80 dark:bg-slate-800 dark:shadow-lg"
               >
                 <h3 className="mb-2 text-sm font-semibold tracking-wide text-amber-600 uppercase dark:text-amber-400">
                   Devanagari
@@ -378,7 +384,7 @@ export default function Home() {
               <motion.div
                 whileHover={{ scale: 1.05 }}
                 transition={{ type: 'spring', stiffness: 300 }}
-                className="rounded-xl bg-white p-6 shadow-lg dark:bg-slate-800"
+                className="rounded-xl border border-orange-200/80 bg-white/95 p-6 shadow-md shadow-orange-900/6 dark:border-slate-700/80 dark:bg-slate-800 dark:shadow-lg"
               >
                 <h3 className="mb-2 text-sm font-semibold tracking-wide text-orange-600 uppercase dark:text-orange-400">
                   Telugu
@@ -391,7 +397,7 @@ export default function Home() {
               <motion.div
                 whileHover={{ scale: 1.05 }}
                 transition={{ type: 'spring', stiffness: 300 }}
-                className="rounded-xl bg-white p-6 shadow-lg dark:bg-slate-800"
+                className="rounded-xl border border-rose-200/80 bg-white/95 p-6 shadow-md shadow-rose-900/6 dark:border-slate-700/80 dark:bg-slate-800 dark:shadow-lg"
               >
                 <h3 className="mb-2 text-sm font-semibold tracking-wide text-rose-600 uppercase dark:text-rose-400">
                   Kannada
@@ -404,7 +410,7 @@ export default function Home() {
               <motion.div
                 whileHover={{ scale: 1.05 }}
                 transition={{ type: 'spring', stiffness: 300 }}
-                className="rounded-xl bg-white p-6 shadow-lg dark:bg-slate-800"
+                className="rounded-xl border border-emerald-200/80 bg-white/95 p-6 shadow-md shadow-emerald-900/6 dark:border-slate-700/80 dark:bg-slate-800 dark:shadow-lg"
               >
                 <h3 className="mb-2 text-sm font-semibold tracking-wide text-emerald-600 uppercase dark:text-emerald-400">
                   Malayalam
@@ -431,7 +437,7 @@ export default function Home() {
       </section>
 
       {/* CTA Section */}
-      <section className="bg-linear-to-r from-amber-500 via-orange-500 to-rose-500 px-4 py-16 md:py-20">
+      <section className="rounded-3xl bg-linear-to-r from-amber-500 via-orange-500 to-rose-500 px-4 py-16 shadow-xl shadow-orange-500/20 md:py-20 dark:rounded-none dark:shadow-none">
         <div className="mx-auto max-w-4xl text-center">
           <motion.div
             initial={{ opacity: 0, y: 20 }}
@@ -463,7 +469,7 @@ export default function Home() {
       </section>
 
       {/* Footer Section */}
-      <section className="bg-slate-100 px-4 py-12 dark:bg-slate-900">
+      <section className="mt-8 rounded-2xl border border-amber-200/60 bg-linear-to-r from-amber-50/75 via-white/80 to-indigo-50/75 px-4 py-10 dark:mt-0 dark:rounded-none dark:border-none dark:bg-slate-900 dark:bg-none dark:py-12">
         <div className="mx-auto max-w-6xl text-center">
           <motion.div
             initial={{ opacity: 0 }}

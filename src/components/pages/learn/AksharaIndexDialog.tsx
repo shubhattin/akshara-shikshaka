@@ -582,6 +582,45 @@ const AnimatedBody = ({
   );
 };
 
+const IndexTriggerButton = ({
+  lessons,
+  selectedLessonId
+}: {
+  lessons: Lesson[] | null;
+  selectedLessonId: number | null;
+}) => {
+  const totalLessons = lessons?.length ?? 0;
+  const currentIndex = lessons?.findIndex((l) => l.id === selectedLessonId) ?? -1;
+  const currentPosition = currentIndex >= 0 ? currentIndex + 1 : null;
+  const hasCounter = currentPosition !== null && totalLessons > 0;
+
+  return (
+    <DialogTrigger
+      render={
+        <Button
+          variant="outline"
+          className="h-10 gap-0 overflow-hidden rounded-xl border-indigo-200/85 bg-white p-0 font-semibold shadow-2xs hover:border-indigo-400/75 hover:bg-indigo-50/40 dark:border-border/75 dark:bg-background/95 dark:hover:border-indigo-400/60 dark:hover:bg-accent/50"
+          disabled={totalLessons === 0}
+          aria-label={
+            hasCounter ? `Lessons chart (${currentPosition} of ${totalLessons})` : 'Lessons chart'
+          }
+        />
+      }
+    >
+      <span className="flex h-full items-center gap-2 px-2.5 sm:px-3">
+        <LayoutGrid className="size-4 shrink-0 text-indigo-600 dark:text-indigo-400" />
+        <span className="truncate text-xs text-foreground sm:text-sm">Lessons chart</span>
+      </span>
+      {hasCounter ? (
+        <span className="flex h-full items-center border-l border-indigo-200/75 bg-indigo-50/80 px-2.5 text-xs font-semibold text-indigo-900 tabular-nums sm:px-3 dark:border-border/60 dark:bg-muted/40 dark:text-foreground">
+          {currentPosition}
+          <span className="text-indigo-500/80 dark:text-muted-foreground">/{totalLessons}</span>
+        </span>
+      ) : null}
+    </DialogTrigger>
+  );
+};
+
 /**
  * Every akshara of the chapter, laid out as in the curriculum, to jump straight to one; the
  * chapter can be changed from here too.
@@ -617,7 +656,6 @@ export const AksharaIndexDialog = <T extends Lesson>({
   scriptName: script_and_lang_list_type;
   onSelect: (lesson_id: number) => void;
 }) => {
-  const currentIndex = lessons?.findIndex((l) => l.id === selectedLessonId) ?? -1;
   // the last chapter laid out, kept while the next one loads
   const shown = useLastNonNull(layout);
   // a chapter change clears the selection until the new chapter loads: keep the series view
@@ -630,24 +668,7 @@ export const AksharaIndexDialog = <T extends Lesson>({
   const chapterName = chapters.find((c) => c.id === chapterId)?.name ?? 'All aksharas';
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogTrigger
-        render={
-          <Button
-            variant="outline"
-            className="h-10 gap-2 rounded-full border-border/70 bg-background/90 px-3.5 font-semibold shadow-2xs hover:border-indigo-400/60"
-            disabled={!lessons || lessons.length === 0}
-            aria-label="Show all aksharas"
-          />
-        }
-      >
-        <LayoutGrid className="size-4 text-muted-foreground" />
-        {lessons && currentIndex >= 0 ? (
-          <span className="text-sm text-foreground tabular-nums">
-            {currentIndex + 1}
-            <span className="text-muted-foreground">/{lessons.length}</span>
-          </span>
-        ) : null}
-      </DialogTrigger>
+      <IndexTriggerButton lessons={lessons} selectedLessonId={selectedLessonId} />
       {/* pinned near the top (not centred), so a height change never moves the header and pills */}
       <DialogContent className="top-[6vh] flex max-h-[88vh] translate-y-0 flex-col gap-3 p-4 sm:top-[10vh] sm:max-h-[80vh] sm:max-w-[min(45rem,calc(100%-2rem))] sm:p-5">
         <DialogHeader className="gap-0.5 pr-8">

@@ -45,6 +45,10 @@ import { motion } from 'framer-motion';
 import { TiTick } from 'react-icons/ti';
 import { layoutLessons } from '~/state/curriculum';
 import { AksharaIndexDialog } from '~/components/pages/learn/AksharaIndexDialog';
+import {
+  LearnWalkthrough,
+  LearnWalkthroughTrigger
+} from '~/components/pages/learn/LearnWalkthrough';
 
 type Props = {
   init_lang_id: number;
@@ -112,6 +116,7 @@ const LessonsList = (props: Props & { scriptSelect: React.ReactNode }) => {
   const [selectedLessonId, setSelectedLessonId] = useAtom(selected_lesson_id_atom);
   const [indexOpen, setIndexOpen] = useState(false);
   const [chapterOpen, setChapterOpen] = useState(false);
+  const [walkthroughOpen, setWalkthroughOpen] = useState(false);
 
   const selectedScriptName = get_script_from_id(selectedScriptId);
   const scriptFontClass = getScriptFontClass(selectedScriptName);
@@ -255,17 +260,20 @@ const LessonsList = (props: Props & { scriptSelect: React.ReactNode }) => {
   const lessonCount = lessons?.length ?? lessonsData?.length ?? null;
 
   const chapterField = (
-    <div className="flex h-10 w-full items-center overflow-hidden rounded-xl border border-border/75 bg-background/95 shadow-2xs transition-colors focus-within:border-indigo-400/70 hover:border-indigo-400/50">
+    <div
+      data-tour="chapter"
+      className="flex h-10 w-full items-center overflow-hidden rounded-xl border border-indigo-200/85 bg-white shadow-2xs transition-colors focus-within:border-indigo-400 hover:border-indigo-400/75 dark:border-border/75 dark:bg-background/95 dark:focus-within:border-indigo-400/70 dark:hover:border-indigo-400/50"
+    >
       <Popover open={chapterOpen} onOpenChange={setChapterOpen}>
         <PopoverTrigger
           role="combobox"
           aria-expanded={chapterOpen}
           aria-label="Chapter"
-          className="flex h-full min-w-0 flex-1 items-center justify-between gap-2 px-3 text-left transition-colors hover:bg-accent/50 focus-visible:outline-none"
+          className="flex h-full min-w-0 flex-1 items-center justify-between gap-2 px-3 text-left transition-colors hover:bg-indigo-50/60 focus-visible:outline-none dark:hover:bg-accent/50"
         >
           <span className="flex min-w-0 items-center gap-2.5">
             {chapterNumber ? (
-              <span className="shrink-0 rounded-md bg-indigo-500/12 px-2 py-0.5 text-xs font-bold text-indigo-700 tabular-nums dark:bg-indigo-400/15 dark:text-indigo-300">
+              <span className="shrink-0 rounded-md bg-indigo-100 px-2 py-0.5 text-xs font-bold text-indigo-700 tabular-nums dark:bg-indigo-400/15 dark:text-indigo-300">
                 {chapterNumber}
               </span>
             ) : null}
@@ -318,7 +326,7 @@ const LessonsList = (props: Props & { scriptSelect: React.ReactNode }) => {
         aria-label={prevCategory ? `Previous chapter: ${prevCategory.name}` : 'Previous chapter'}
         title={prevCategory ? `Previous: ${prevCategory.name}` : 'Previous chapter'}
         onClick={() => prevCategory && selectCategory(prevCategory.id)}
-        className="flex h-full w-9 shrink-0 items-center justify-center border-l border-border/60 text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:bg-accent/60 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-35"
+        className="flex h-full w-9 shrink-0 items-center justify-center border-l border-indigo-200/70 text-indigo-600/80 transition-colors hover:bg-indigo-50/80 hover:text-indigo-700 focus-visible:bg-indigo-50/80 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-35 dark:border-border/60 dark:text-muted-foreground dark:hover:bg-accent/60 dark:hover:text-foreground dark:focus-visible:bg-accent/60"
       >
         <ChevronLeft className="size-4" />
       </button>
@@ -328,7 +336,7 @@ const LessonsList = (props: Props & { scriptSelect: React.ReactNode }) => {
         aria-label={nextCategory ? `Next chapter: ${nextCategory.name}` : 'Next chapter'}
         title={nextCategory ? `Next: ${nextCategory.name}` : 'Next chapter'}
         onClick={() => nextCategory && selectCategory(nextCategory.id)}
-        className="flex h-full w-9 shrink-0 items-center justify-center border-l border-border/60 text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:bg-accent/60 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-35"
+        className="flex h-full w-9 shrink-0 items-center justify-center border-l border-indigo-200/70 text-indigo-600/80 transition-colors hover:bg-indigo-50/80 hover:text-indigo-700 focus-visible:bg-indigo-50/80 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-35 dark:border-border/60 dark:text-muted-foreground dark:hover:bg-accent/60 dark:hover:text-foreground dark:focus-visible:bg-accent/60"
       >
         <ChevronRight className="size-4" />
       </button>
@@ -379,67 +387,103 @@ const LessonsList = (props: Props & { scriptSelect: React.ReactNode }) => {
     });
   }, [selectedLessonId, categories_q.data, selectedCategoryId, setAdminContext]);
 
+  const startWalkthrough = () => {
+    setChapterOpen(false);
+    setIndexOpen(false);
+    setWalkthroughOpen(true);
+  };
+
   const initialScriptId = props.init_script_id ?? script_list_obj['Devanagari'];
   const matchesInitialSsr =
     selectedLessonId === props.saved_lesson_id && selectedScriptId === initialScriptId;
 
   const carouselBasicClassName_akshara = 'basis-1/4 sm:basis-1/5 md:basis-1/6 lg:basis-1/7';
   return (
-    <div className="space-y-5 px-2 pb-4 sm:px-4">
-      {/* Unified, compact Control Dock — no "Lipi" tag */}
-      <div className="mx-auto w-full max-w-4xl overflow-hidden rounded-2xl border border-border/70 bg-card/85 shadow-sm backdrop-blur-md">
-        {/* Top bar: 1 balanced row on desktop; compact 2-row on mobile */}
-        <div className="flex flex-col gap-2.5 px-3 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-4">
-          {/* Mobile row 1: Script selector + Index pill; Desktop: Script selector sits on the left */}
-          <div className="flex items-center justify-between gap-2 sm:contents">
-            <div className="shrink-0 sm:order-1">{props.scriptSelect}</div>
-            <div className="shrink-0 sm:order-3">{indexDialog}</div>
+    <div className="relative space-y-5 px-2 pb-4 sm:px-4">
+      {/* Light-mode ambient colour wash matching dark mode's depth and vibrancy */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 -z-10 bg-[radial-gradient(ellipse_75%_50%_at_50%_-5%,rgba(99,102,241,0.14),transparent_62%),radial-gradient(ellipse_55%_45%_at_90%_55%,rgba(251,146,60,0.11),transparent_58%),radial-gradient(ellipse_55%_50%_at_10%_70%,rgba(56,189,248,0.13),transparent_60%),linear-gradient(180deg,#eef2ff_0%,#f8faff_45%,#fffbeb_100%)] dark:hidden"
+      />
+
+      <div className="mx-auto flex w-full max-w-4xl flex-col gap-2">
+        {/* Unified, compact Control Dock — no "Lipi" tag */}
+        <div className="w-full overflow-hidden rounded-2xl border border-indigo-200/80 bg-white/90 shadow-md shadow-indigo-950/6 backdrop-blur-md dark:border-border/70 dark:bg-card/85 dark:shadow-sm">
+          {/* Top bar: 1 balanced row on desktop; compact 2-row on mobile */}
+          <div className="flex flex-col gap-2.5 px-3 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-4">
+            {/* Mobile row 1: Script selector + Lessons chart button; Desktop: Script selector sits on the left */}
+            <div className="flex items-center justify-between gap-2 sm:contents">
+              <div data-tour="script" className="shrink-0 sm:order-1">
+                {props.scriptSelect}
+              </div>
+              <div className="flex shrink-0 items-center gap-2 sm:order-3">
+                <div data-tour="lessons-chart" className="shrink-0">
+                  {indexDialog}
+                </div>
+                {/* Desktop: Guide sits in the dock next to the Lessons chart */}
+                <LearnWalkthroughTrigger
+                  variant="inline"
+                  onStart={startWalkthrough}
+                  className="hidden lg:inline-flex"
+                />
+              </div>
+            </div>
+            {/* Compact chapter field: full width on mobile row 2, centered fixed width on desktop */}
+            <div className="w-full min-w-0 sm:order-2 sm:w-72 md:w-82">{chapterField}</div>
           </div>
-          {/* Wide Option C chapter field: full width on mobile row 2, fills middle on desktop */}
-          <div className="w-full min-w-0 sm:order-2 sm:flex-1">{chapterField}</div>
-        </div>
 
-        {/* Hairline divider + Lessons strip */}
-        <div className="border-t border-border/50 bg-muted/20 px-3 py-2.5 sm:px-4">
-          <Carousel
-            opts={{
-              align: 'start'
-            }}
-            setApi={setCarouselApi}
-            className="w-full min-w-0 px-9 select-none sm:px-10"
-          >
-            <CarouselContent className="-ml-2">
-              {lessons === null && LOADING_SKELETONS.lessons(carouselBasicClassName_akshara)}
+          {/* Hairline divider + Lessons strip */}
+          <div className="border-t border-indigo-100/90 bg-linear-to-r from-indigo-50/75 via-sky-50/55 to-amber-50/55 px-3 py-2.5 sm:px-4 dark:border-border/50 dark:bg-muted/20 dark:bg-none">
+            <Carousel
+              data-tour="lessons-strip"
+              opts={{
+                align: 'start'
+              }}
+              setApi={setCarouselApi}
+              className="w-full min-w-0 px-9 select-none sm:px-10"
+            >
+              <CarouselContent className="-ml-2">
+                {lessons === null && LOADING_SKELETONS.lessons(carouselBasicClassName_akshara)}
 
-              {lessons?.map((lesson) => {
-                const selected = selectedLessonId === lesson.id;
-                return (
-                  <CarouselItem
-                    key={lesson.id}
-                    className={cn('pl-2', carouselBasicClassName_akshara)}
-                  >
-                    <Button
-                      variant={selected ? 'default' : 'outline'}
-                      className={cn(
-                        'h-11 w-full rounded-xl text-xl font-semibold transition-all duration-200',
-                        scriptFontClass,
-                        selected
-                          ? 'border-transparent bg-linear-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-indigo-600/20 hover:from-blue-700 hover:to-indigo-700 dark:from-blue-500 dark:to-indigo-500'
-                          : 'border-border/70 bg-background/90 text-foreground shadow-2xs hover:border-indigo-400/50 hover:bg-accent/70 hover:text-accent-foreground'
-                      )}
-                      onClick={() => selectLesson(lesson.id)}
+                {lessons?.map((lesson) => {
+                  const selected = selectedLessonId === lesson.id;
+                  return (
+                    <CarouselItem
+                      key={lesson.id}
+                      className={cn('pl-2', carouselBasicClassName_akshara)}
                     >
-                      {lesson.text}
-                    </Button>
-                  </CarouselItem>
-                );
-              })}
-            </CarouselContent>
-            <CarouselPrevious className="left-0 size-7.5 border-border/70 bg-background/90 shadow-2xs sm:size-8" />
-            <CarouselNext className="right-0 size-7.5 border-border/70 bg-background/90 shadow-2xs sm:size-8" />
-          </Carousel>
+                      <Button
+                        variant={selected ? 'default' : 'outline'}
+                        className={cn(
+                          'h-11 w-full rounded-xl text-xl font-semibold transition-all duration-200',
+                          scriptFontClass,
+                          selected
+                            ? 'border-transparent bg-linear-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-indigo-600/25 hover:from-blue-700 hover:to-indigo-700 dark:from-blue-500 dark:to-indigo-500'
+                            : 'border-indigo-200/75 bg-white text-slate-800 shadow-2xs hover:border-indigo-400 hover:bg-indigo-50/70 hover:text-indigo-900 dark:border-border/70 dark:bg-background/90 dark:text-foreground dark:hover:border-indigo-400/50 dark:hover:bg-accent/70 dark:hover:text-accent-foreground'
+                        )}
+                        onClick={() => selectLesson(lesson.id)}
+                      >
+                        {lesson.text}
+                      </Button>
+                    </CarouselItem>
+                  );
+                })}
+              </CarouselContent>
+              <CarouselPrevious className="left-0 size-7.5 border-indigo-200/80 bg-white text-indigo-700 shadow-2xs hover:bg-indigo-50 sm:size-8 dark:border-border/70 dark:bg-background/90 dark:text-foreground" />
+              <CarouselNext className="right-0 size-7.5 border-indigo-200/80 bg-white text-indigo-700 shadow-2xs hover:bg-indigo-50 sm:size-8 dark:border-border/70 dark:bg-background/90 dark:text-foreground" />
+            </Carousel>
+          </div>
         </div>
       </div>
+
+      {/* Mobile / tablet: floating Guide button so it never takes up a full row */}
+      <LearnWalkthroughTrigger
+        variant="floating"
+        onStart={startWalkthrough}
+        hidden={walkthroughOpen}
+        className="lg:hidden"
+      />
+      <LearnWalkthrough open={walkthroughOpen} onOpenChange={setWalkthroughOpen} />
 
       {lessons !== null && lessons.length === 0 ? (
         <div className="mx-auto flex max-w-md flex-col items-center gap-3 rounded-2xl border border-dashed border-border bg-card/50 p-8 text-center">
@@ -514,13 +558,14 @@ const LessonStepButton = ({
       onClick={() => step?.go()}
       aria-label={`${fallback}: ${step?.label ?? ''}`}
       className={cn(
-        'group flex w-24 flex-col items-center justify-center gap-1.5 rounded-2xl border border-border/70 bg-card/85 px-2.5 py-3.5 text-center shadow-xs backdrop-blur-xs transition-all duration-200 outline-none',
-        'hover:-translate-y-0.5 hover:border-indigo-400/60 hover:bg-card hover:shadow-md focus-visible:ring-2 focus-visible:ring-ring',
-        'disabled:pointer-events-none disabled:opacity-35',
+        'group flex w-24 flex-col items-center justify-center gap-1.5 rounded-2xl border border-indigo-200/80 bg-white/95 px-2.5 py-3.5 text-center shadow-sm shadow-indigo-950/6 backdrop-blur-xs transition-all duration-200 outline-none',
+        'hover:-translate-y-0.5 hover:border-indigo-400 hover:bg-indigo-50/40 hover:shadow-md focus-visible:ring-2 focus-visible:ring-ring',
+        'disabled:pointer-events-none disabled:opacity-45',
+        'dark:border-border/70 dark:bg-card/85 dark:shadow-xs dark:hover:border-indigo-400/60 dark:hover:bg-card dark:disabled:opacity-35',
         className
       )}
     >
-      <span className="flex size-10 items-center justify-center rounded-full bg-muted/70 text-foreground transition-colors group-hover:bg-indigo-500/12 group-hover:text-indigo-600 dark:group-hover:text-indigo-300">
+      <span className="flex size-10 items-center justify-center rounded-full bg-indigo-500/12 text-indigo-600 transition-colors group-hover:bg-indigo-500/20 dark:bg-muted/70 dark:text-foreground dark:group-hover:bg-indigo-500/12 dark:group-hover:text-indigo-300">
         <Icon className="size-5" />
       </span>
       {step ? (
@@ -561,9 +606,9 @@ const LessonStepBar = ({
       variant="outline"
       disabled={!prevStep}
       onClick={() => prevStep?.go()}
-      className="h-11 min-w-0 flex-1 justify-start gap-2 rounded-full border-border/70 bg-card/90 shadow-2xs"
+      className="h-11 min-w-0 flex-1 justify-start gap-2 rounded-full border-indigo-200/85 bg-white/95 shadow-xs hover:border-indigo-400 hover:bg-indigo-50/50 dark:border-border/70 dark:bg-card/90 dark:shadow-2xs"
     >
-      <ChevronLeft className="size-4 shrink-0" />
+      <ChevronLeft className="size-4 shrink-0 text-indigo-600 dark:text-foreground" />
       <span
         className={cn(
           'truncate text-base font-semibold',
@@ -577,7 +622,7 @@ const LessonStepBar = ({
       variant="outline"
       disabled={!nextStep}
       onClick={() => nextStep?.go()}
-      className="h-11 min-w-0 flex-1 justify-end gap-2 rounded-full border-border/70 bg-card/90 shadow-2xs"
+      className="h-11 min-w-0 flex-1 justify-end gap-2 rounded-full border-indigo-200/85 bg-white/95 shadow-xs hover:border-indigo-400 hover:bg-indigo-50/50 dark:border-border/70 dark:bg-card/90 dark:shadow-2xs"
     >
       <span
         className={cn(
@@ -587,7 +632,7 @@ const LessonStepBar = ({
       >
         {nextStep?.label ?? 'Next'}
       </span>
-      <ChevronRight className="size-4 shrink-0" />
+      <ChevronRight className="size-4 shrink-0 text-indigo-600 dark:text-foreground" />
     </Button>
   </div>
 );
@@ -794,6 +839,7 @@ const Lesson = ({
 
   const varnaAudioKey = lesson?.optional_audio?.s3_key;
   const hasWords = !!(lesson?.words && lesson.words.length > 0);
+  const firstWordAudioIndex = lesson?.words?.findIndex((w) => !!w.audio?.s3_key) ?? -1;
   const carouselBasicClassName_card = 'basis-1/2 pl-2.5 sm:basis-1/3 md:basis-1/4 lg:basis-1/5';
 
   return (
@@ -804,11 +850,12 @@ const Lesson = ({
         <div className="flex justify-center">
           <button
             type="button"
+            data-tour="varna-audio"
             className={cn(
-              'inline-flex items-center gap-2 rounded-full border px-4 py-1.5 text-sm font-semibold shadow-2xs transition-all',
+              'inline-flex items-center gap-2 rounded-full border px-4 py-1.5 text-sm font-semibold shadow-xs transition-all',
               playingVarnaAudio
-                ? 'border-indigo-500/60 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300'
-                : 'border-border/70 bg-card/90 text-foreground hover:border-indigo-400/50 hover:bg-accent/60'
+                ? 'border-indigo-500/70 bg-indigo-100 text-indigo-800 dark:border-indigo-500/60 dark:bg-indigo-500/10 dark:text-indigo-300'
+                : 'border-indigo-200/85 bg-white/95 text-indigo-950 hover:border-indigo-400 hover:bg-indigo-50/70 dark:border-border/70 dark:bg-card/90 dark:text-foreground dark:hover:border-indigo-400/50 dark:hover:bg-accent/60'
             )}
             onClick={() => togglePlayVarnaAudio(varnaAudioKey)}
           >
@@ -845,10 +892,10 @@ const Lesson = ({
                   <CarouselItem key={w.id} className={carouselBasicClassName_card}>
                     <div
                       className={cn(
-                        'flex h-full flex-col items-center justify-center rounded-xl border bg-card/90 px-3 py-2.5 text-center shadow-2xs transition-all duration-200',
+                        'flex h-full flex-col items-center justify-center rounded-xl border px-3 py-2.5 text-center shadow-xs transition-all duration-200',
                         isPlaying
-                          ? 'border-amber-400/80 ring-1 ring-amber-400/30'
-                          : 'border-border/70 hover:border-indigo-300/70 hover:shadow-xs dark:hover:border-indigo-500/40'
+                          ? 'border-amber-400 bg-amber-50/90 ring-1 ring-amber-400/40 dark:border-amber-400/80 dark:bg-card/90 dark:ring-amber-400/30'
+                          : 'border-amber-200/80 bg-linear-to-b from-white to-amber-50/60 shadow-amber-950/5 hover:border-amber-400/80 hover:shadow-sm dark:border-border/70 dark:bg-card/90 dark:bg-none dark:hover:border-indigo-500/40'
                       )}
                     >
                       <div className="flex items-center justify-center gap-1.5">
@@ -862,12 +909,13 @@ const Lesson = ({
                         {audioKey ? (
                           <button
                             type="button"
+                            data-tour={idx === firstWordAudioIndex ? 'word-audio' : undefined}
                             aria-label={`Play pronunciation of ${wordsTransliterated[idx] ?? w.word}`}
                             className={cn(
                               'inline-flex size-6.5 items-center justify-center rounded-full transition-colors',
                               isPlaying
-                                ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
-                                : 'text-muted-foreground hover:bg-accent hover:text-foreground'
+                                ? 'bg-amber-500/20 text-amber-700 dark:bg-amber-500/15 dark:text-amber-400'
+                                : 'bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 hover:text-amber-800 dark:bg-transparent dark:text-muted-foreground dark:hover:bg-accent dark:hover:text-foreground'
                             )}
                             onClick={() => togglePlay(idx, audioKey)}
                           >
@@ -891,8 +939,8 @@ const Lesson = ({
                 );
               })}
             </CarouselContent>
-            <CarouselPrevious className="left-0 size-7.5 border-border/70 bg-card/90 shadow-2xs sm:size-8" />
-            <CarouselNext className="right-0 size-7.5 border-border/70 bg-card/90 shadow-2xs sm:size-8" />
+            <CarouselPrevious className="left-0 size-7.5 border-amber-200/85 bg-white text-amber-700 shadow-2xs hover:bg-amber-50 sm:size-8 dark:border-border/70 dark:bg-card/90 dark:text-foreground" />
+            <CarouselNext className="right-0 size-7.5 border-amber-200/85 bg-white text-amber-700 shadow-2xs hover:bg-amber-50 sm:size-8 dark:border-border/70 dark:bg-card/90 dark:text-foreground" />
           </Carousel>
         </div>
       ) : null}

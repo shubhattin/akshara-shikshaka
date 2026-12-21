@@ -6,6 +6,7 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   createContext,
   useContext,
   Children,
@@ -15,20 +16,16 @@ import {
 } from 'react';
 import type Konva from 'konva';
 import { cn } from '~/lib/utils';
-import { MdPlayArrow, MdArrowForward, MdRefresh, MdClose, MdReplay } from 'react-icons/md';
+import { MdPlayArrow, MdArrowForward, MdClose, MdReplay } from 'react-icons/md';
 import { animateGesture, sleep } from '~/tools/stroke_data/animation';
-import {
-  scoreGlyphStroke,
-  type GestureIssue,
-  type GestureScore
-} from '~/tools/stroke_data/gesture_scoring';
+import { scoreGlyphStroke, type GestureScore } from '~/tools/stroke_data/gesture_scoring';
 import {
   CANVAS_DIMS,
   GESTURE_GAP_DURATION,
   type GesturePoints,
   type Gesture
 } from '~/tools/stroke_data/types';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, useAnimationControls } from 'framer-motion';
 import { AiOutlineSignature } from 'react-icons/ai';
 import { atom, useAtom, useSetAtom } from 'jotai';
 import { useHydrateAtoms } from 'jotai/utils';
@@ -38,13 +35,14 @@ import {
   is_drawing_atom,
   completed_gestures_count_atom,
   is_animating_current_gesture_atom,
-  show_try_again_atom,
-  last_gesture_score_atom,
   scaling_factor_atom,
   animated_gesture_lines_atom,
   current_gesture_points_atom,
-  TRY_AGAIN_WAIT_DURATION
+  miss_count_atom,
+  rejected_stroke_atom
 } from './practice_state';
+import { missHaptic, SHAKE_DURATION_S, SHAKE_X, SKIP_AFTER_MISSES } from './miss_feedback';
+import { MissRing, SkipArrow } from './MissFeedback';
 import { useTRPC } from '~/api/client';
 import { useMutation } from '@tanstack/react-query';
 import { useTurnstile } from 'react-turnstile';
@@ -93,9 +91,9 @@ function PracticeWrapper(props: Props) {
     [is_drawing_atom, false],
     [completed_gestures_count_atom, 0],
     [is_animating_current_gesture_atom, false],
-    [show_try_again_atom, false],
-    [last_gesture_score_atom, null],
-    [animated_gesture_lines_atom, []]
+    [animated_gesture_lines_atom, []],
+    [rejected_stroke_atom, null],
+    [miss_count_atom, 0]
   ]);
 
   const setTurnstileToken = useSetAtom(turnstile_token_atom);
@@ -159,21 +157,15 @@ function Practice({ text_data, play_gesture_on_mount, sandbox, children }: Props
   const [isAnimatingCurrentGesture, setIsAnimatingCurrentGesture] = useAtom(
     is_animating_current_gesture_atom
   );
-  const [showTryAgain, setShowTryAgain] = useAtom(show_try_again_atom);
-  const [lastGestureScore, setLastGestureScore] = useAtom(last_gesture_score_atom);
   const [scalingFactor, setScalingFactor] = useAtom(scaling_factor_atom);
   const setAnimatedGestureLines = useSetAtom(animated_gesture_lines_atom);
   const setCurrentGesturePoints = useSetAtom(current_gesture_points_atom);
 
-  const tryAgainTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-  useEffect(() => {
-    return () => {
-      if (tryAgainTimeoutRef.current) {
-        clearTimeout(tryAgainTimeoutRef.current);
-        tryAgainTimeoutRef.current = null;
-      }
-    };
-  }, []);
+  // wrong-stroke feedback: the board shakes and glows red, the ink fades; no text
+  const setRejectedStroke = useSetAtom(rejected_stroke_atom);
+  const [missCount, setMissCount] = useAtom(miss_count_atom);
+  const [missId, setMissId] = useState<number | null>(null);
+  const boardControls = useAnimationControls();
 
   const userGestureVectorsRef = useRef<
     {
@@ -409,25 +401,31 @@ function Practice({ text_data, play_gesture_on_mount, sandbox, children }: Props
     }
 
     if (result.passed) {
-      // completeCurrentGesture
-      setShowTryAgain(false);
+      setRejectedStroke(null);
       playNextGesture();
     } else {
-      setLastGestureScore(result);
-      setShowTryAgain(true);
-
-      if (tryAgainTimeoutRef.current) {
-        clearTimeout(tryAgainTimeoutRef.current);
-      }
-      tryAgainTimeoutRef.current = setTimeout(() => {
-        setCurrentGesturePoints([]);
-        setShowTryAgain(false);
-      }, TRY_AGAIN_WAIT_DURATION);
+      showMiss(userPoints);
     }
+  };
+
+  /** A wrong stroke, without words: the board shakes and glows red, the ink fades on its own. */
+  const showMiss = (userPoints: GesturePoints[]) => {
+    const id = performance.now();
+    setMissCount((misses) => misses + 1);
+    setMissId(id);
+    setRejectedStroke({ id, points: userPoints });
+    // the board is free at once: the red copy fades on its own, the learner can draw over it
+    setCurrentGesturePoints([]);
+    missHaptic();
+    void boardControls.start({
+      x: SHAKE_X,
+      transition: { duration: SHAKE_DURATION_S, ease: 'easeOut' }
+    });
   };
 
   const playNextGesture = () => {
     setCurrentGesturePoints([]);
+    setMissCount(0);
 
     setCurrentGestureIndex(currentGestureIndex + 1);
     setCompletedGesturesCount(completedGesturesCount + 1);
@@ -463,7 +461,7 @@ function Practice({ text_data, play_gesture_on_mount, sandbox, children }: Props
   const skipCurrentGesture = () => {
     if (canvasCurrentMode !== 'practicing' || isAnimatingCurrentGesture) return;
 
-    setShowTryAgain(false);
+    setRejectedStroke(null);
 
     // Move to next gesture
     playNextGesture();
@@ -475,15 +473,17 @@ function Practice({ text_data, play_gesture_on_mount, sandbox, children }: Props
     setCanvasCurrentMode('none');
     setCurrentGestureIndex(0);
     setCompletedGesturesCount(0);
-    setShowTryAgain(false);
+    setRejectedStroke(null);
+    setMissCount(0);
     setIsDrawing(false);
     setAnimatedGestureLines([]);
     userGestureVectorsRef.current = [];
   }, [
+    setRejectedStroke,
+    setMissCount,
     setCanvasCurrentMode,
     setCurrentGestureIndex,
     setCompletedGesturesCount,
-    setShowTryAgain,
     setIsDrawing,
     setAnimatedGestureLines,
     setIsAnimatingCurrentGesture
@@ -499,7 +499,8 @@ function Practice({ text_data, play_gesture_on_mount, sandbox, children }: Props
     setCanvasCurrentMode('practicing');
     setCurrentGestureIndex(0);
     setCompletedGesturesCount(0);
-    setShowTryAgain(false);
+    setRejectedStroke(null);
+    setMissCount(0);
     setAnimatedGestureLines([]);
     clearCurrentAnimatedGesture();
     userGestureVectorsRef.current = [];
@@ -515,6 +516,8 @@ function Practice({ text_data, play_gesture_on_mount, sandbox, children }: Props
   }, [text_data.id, text_data.uuid, resetPractice]);
 
   const isCompleted = completedGesturesCount === gestureData.length;
+  const skipArrowShown =
+    canvasCurrentMode === 'practicing' && !isCompleted && missCount >= SKIP_AFTER_MISSES;
 
   // Detect custom Completed slot usage
   // SAFETY: children prop is ReactNode union - assertion narrows for Children.toArray iteration.
@@ -585,16 +588,6 @@ function Practice({ text_data, play_gesture_on_mount, sandbox, children }: Props
 
         <div className="flex justify-center">
           <div className="relative">
-            <AnimatePresence>
-              {showTryAgain && canvasCurrentMode === 'practicing' && (
-                <TryAgainSection
-                  result={lastGestureScore}
-                  currentStrokeIndex={currentGestureIndex}
-                  onSkipGesture={skipCurrentGesture}
-                />
-              )}
-            </AnimatePresence>
-
             {/* CanvasCenterCompleted slot - centered overlay when completed */}
             {isCompleted && hasCanvasCenterCompleted && (
               <div className="pointer-events-none absolute inset-0 z-40 mt-4 flex justify-center">
@@ -616,24 +609,28 @@ function Practice({ text_data, play_gesture_on_mount, sandbox, children }: Props
               </div>
             )}
 
-            {/* Option 4: Top-lit metallic glass bevel frame (satin light pad / obsidian-indigo bevel in dark) */}
-            <div
-              className={cn(
-                'relative rounded-[20px] p-[1.5px] leading-none transition-all duration-300',
-                isDrawing
-                  ? 'bg-linear-to-b from-sky-400 via-indigo-500 to-sky-400/70 shadow-[0_14px_38px_-12px_rgba(59,130,246,0.4)] dark:from-sky-300/90 dark:via-indigo-400/70 dark:to-sky-400/50 dark:shadow-[0_18px_42px_-16px_rgba(56,189,248,0.45)]'
-                  : 'bg-linear-to-b from-slate-300/90 via-slate-200/80 to-slate-200/90 shadow-[0_14px_32px_-16px_rgba(15,23,42,0.18)] dark:from-indigo-300/55 dark:via-slate-400/18 dark:to-sky-400/25 dark:shadow-[0_18px_38px_-16px_rgba(2,6,23,0.85)]'
-              )}
-            >
-              <Suspense fallback={practiceCanvasFallback}>
-                <PracticeKonvaCanvas
-                  key={`${text_data.uuid}-${text_data.id}`}
-                  ref={stageRef}
-                  gestureData={gestureData}
-                  onUserStroke={handleUserStroke}
-                />
-              </Suspense>
-            </div>
+            {/* shakes on a miss; the frame inside keeps its own CSS transitions */}
+            <motion.div className="relative" animate={boardControls}>
+              {/* Option 4: Top-lit metallic glass bevel frame (satin light pad / obsidian-indigo bevel in dark) */}
+              <div
+                className={cn(
+                  'relative rounded-[20px] p-[1.5px] leading-none transition-all duration-300',
+                  isDrawing
+                    ? 'bg-linear-to-b from-sky-400 via-indigo-500 to-sky-400/70 shadow-[0_14px_38px_-12px_rgba(59,130,246,0.4)] dark:from-sky-300/90 dark:via-indigo-400/70 dark:to-sky-400/50 dark:shadow-[0_18px_42px_-16px_rgba(56,189,248,0.45)]'
+                    : 'bg-linear-to-b from-slate-300/90 via-slate-200/80 to-slate-200/90 shadow-[0_14px_32px_-16px_rgba(15,23,42,0.18)] dark:from-indigo-300/55 dark:via-slate-400/18 dark:to-sky-400/25 dark:shadow-[0_18px_38px_-16px_rgba(2,6,23,0.85)]'
+                )}
+              >
+                <Suspense fallback={practiceCanvasFallback}>
+                  <PracticeKonvaCanvas
+                    key={`${text_data.uuid}-${text_data.id}`}
+                    ref={stageRef}
+                    gestureData={gestureData}
+                    onUserStroke={handleUserStroke}
+                  />
+                </Suspense>
+              </div>
+              <MissRing missId={missId} />
+            </motion.div>
 
             {(canvasCurrentMode === 'none' || canvasCurrentMode === 'playing') && (
               <>
@@ -705,6 +702,7 @@ function Practice({ text_data, play_gesture_on_mount, sandbox, children }: Props
                     <MdReplay className="size-6 text-base drop-shadow" />
                   </Button>
                 </div>
+                <SkipArrow show={skipArrowShown} onSkip={skipCurrentGesture} />
                 <div className="pointer-events-auto">
                   <Button
                     onClick={async () => {
@@ -733,127 +731,6 @@ function Practice({ text_data, play_gesture_on_mount, sandbox, children }: Props
     </PracticeContext.Provider>
   );
 }
-
-const ISSUE_HINTS = {
-  backwards: 'Drawn in the wrong direction',
-  misplaced: 'Draw it over the guide',
-  too_small: 'Too small, trace the whole guide',
-  too_large: 'Too big, stay on the guide',
-  incomplete: 'Draw the whole stroke in one go',
-  mismatch: "Doesn't match the guide",
-  wrong_stroke: 'That is a different stroke'
-} satisfies Record<GestureIssue, string>;
-
-const tryAgainHint = (result: GestureScore | null, currentStrokeIndex: number) => {
-  if (!result?.issue) return 'Try Again';
-  if (result.issue === 'wrong_stroke' && result.matchedStrokeIndex !== undefined) {
-    return `That's stroke ${result.matchedStrokeIndex + 1}, draw stroke ${currentStrokeIndex + 1} first`;
-  }
-  return ISSUE_HINTS[result.issue];
-};
-
-// Try Again Section Component
-const TryAgainSection = ({
-  result,
-  currentStrokeIndex,
-  onSkipGesture
-}: {
-  result: GestureScore | null;
-  currentStrokeIndex: number;
-  onSkipGesture: () => void;
-}) => {
-  const setCurrentGesturePoints = useSetAtom(current_gesture_points_atom);
-  const setShowTryAgain = useSetAtom(show_try_again_atom);
-
-  const onTryAgain = () => {
-    setCurrentGesturePoints([]);
-    setShowTryAgain(false);
-  };
-
-  return (
-    <motion.div
-      className="absolute top-4 left-1/2 z-50 -translate-x-1/2"
-      initial={{ y: -20, opacity: 0 }}
-      animate={{
-        y: 0,
-        opacity: 1
-      }}
-      transition={{
-        type: 'spring',
-        stiffness: 300,
-        damping: 25
-      }}
-      exit={{
-        y: -20,
-        opacity: 0,
-        transition: { duration: 0.2 }
-      }}
-    >
-      <div
-        className={cn(
-          'flex items-center gap-3 rounded-lg border border-red-200 bg-white/95 px-4 py-2.5 shadow-lg backdrop-blur-xl',
-          'dark:border-red-800 dark:bg-gray-900/95'
-        )}
-      >
-        {/* Accuracy Badge */}
-        <div className="flex items-center gap-2">
-          <span className="text-lg">📊</span>
-          {/* <div
-            className={cn(
-              'rounded-md px-2.5 py-1 text-sm font-bold',
-              isBelowThreshold
-                ? 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300'
-                : 'bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300'
-            )}
-          >
-            {accuracyPercent}%
-          </div> */}
-          <span className="max-w-56 text-center text-sm font-medium text-gray-600 dark:text-gray-400">
-            {tryAgainHint(result, currentStrokeIndex)}
-          </span>
-        </div>
-
-        {/* Divider */}
-        <div className="h-6 w-px bg-gray-300 dark:bg-gray-600"></div>
-
-        {/* Action Buttons */}
-        <div className="flex gap-2">
-          <Button
-            onClick={() => onTryAgain()}
-            size="sm"
-            className={cn(
-              'gap-1.5',
-              'bg-linear-to-r from-orange-400 to-red-500 text-white shadow-md backdrop-blur-xl',
-              'border border-white/30 dark:border-white/20',
-              'hover:border-white/40 hover:from-orange-500 hover:to-red-600 hover:shadow-lg',
-              'dark:from-orange-600 dark:to-red-700 dark:hover:from-orange-700 dark:hover:to-red-800',
-              'transition-all duration-300'
-            )}
-          >
-            <MdRefresh className="size-4" />
-            Try Again
-          </Button>
-
-          <Button
-            onClick={onSkipGesture}
-            size="sm"
-            className={cn(
-              'gap-1.5',
-              'bg-linear-to-r from-blue-400 to-blue-600 text-white shadow-md backdrop-blur-xl',
-              'border border-white/30 dark:border-white/20',
-              'hover:border-white/40 hover:from-blue-500 hover:to-blue-700 hover:shadow-lg',
-              'dark:from-blue-600 dark:to-blue-800 dark:hover:from-blue-700 dark:hover:to-blue-900',
-              'transition-all duration-300'
-            )}
-          >
-            <MdArrowForward className="size-4" />
-            Next
-          </Button>
-        </div>
-      </div>
-    </motion.div>
-  );
-};
 
 // Completed slot subcomponent
 const PracticeCompleted = ({

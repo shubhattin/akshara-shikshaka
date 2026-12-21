@@ -13,12 +13,20 @@ import { useStoredValue } from '~/hooks/use_stored_value';
 import { cn } from '~/lib/utils';
 import { get_script_from_id } from '~/state/lang_list';
 import type { inferRouterOutputs } from '@trpc/server';
+import { FilterSelect, type FilterOption } from '../gesture_hub/FilterSelect';
 import { MobileHistoryButton } from '../sidebar/AgentsSidebar';
 import { timeAgo } from '../gesture_hub/time';
 import { useReviewDialog } from '../review/ReviewDialogContext';
 import { BatchProgress } from './BatchProgress';
 import { formatUsd } from './batch_format';
-import { batchGroup, matchBatch, type BatchGroup } from './batch_search';
+import {
+  batchGroup,
+  batchHasScript,
+  batchScripts,
+  matchBatch,
+  parseScriptFilter,
+  type BatchGroup
+} from './batch_search';
 import { InfoPopover } from './InfoPopover';
 import { useSearchTokens } from './use_batch_search';
 
@@ -27,8 +35,11 @@ type BatchRow = RouterOutputs['agents']['list_batches'][number];
 type ListFilter = BatchGroup | 'all';
 
 const FILTER_KEY = 'agent_batch_list_filter';
+const SCRIPT_KEY = 'agent_batch_list_script';
 /** Akṣaras shown on a card before "+N" */
 const PREVIEW_ITEMS = 18;
+
+const scriptName = (id: number) => get_script_from_id(id) ?? `Script ${id}`;
 
 const isFilter = (value: string | null): value is ListFilter =>
   value === 'open' || value === 'completed' || value === 'all';
@@ -166,9 +177,30 @@ function BatchCard({ batch, matched }: { batch: BatchRow; matched: ReadonlySet<n
   );
 }
 
+/** Why the list is empty, naming the script filter when one is on. */
+function emptyMessage({
+  query,
+  filter,
+  script
+}: {
+  query: string;
+  filter: ListFilter;
+  /** " in <script>", or empty for every script */
+  script: string;
+}) {
+  if (query) return `No ${filter === 'all' ? '' : `${filter} `}batch matches “${query}”${script}.`;
+  if (filter === 'open') {
+    return script
+      ? `Nothing open${script}: every batch is reviewed.`
+      : 'Nothing open: every batch is reviewed.';
+  }
+  return `No completed batches${script} yet.`;
+}
+
 /**
  * Every batch as a card, open ones first by default (completed ones a tab away), searchable by
- * title or by the akṣaras inside (natively, with Lipi Lekhika, or in plain Roman letters).
+ * title or by the akṣaras inside (natively, with Lipi Lekhika, or in plain Roman letters), and
+ * narrowed to the batches with akṣaras of one script.
  * Polls while any batch still runs.
  */
 export function BatchList() {
@@ -187,8 +219,18 @@ export function BatchList() {
   const tokens = useSearchTokens(query, typing.enabled ? typing.script : null);
   const [storedFilter, storeFilter] = useStoredValue(FILTER_KEY);
   const filter: ListFilter = isFilter(storedFilter) ? storedFilter : 'open';
+  const [storedScript, storeScript] = useStoredValue(SCRIPT_KEY);
+  const scripts = batchScripts(batches);
+  const chosen = parseScriptFilter(storedScript);
+  // a script no batch has any more: every batch
+  const script = scripts.some((s) => s.id === chosen) ? chosen : 'all';
+  const scriptOptions: FilterOption[] = [
+    { value: 'all', label: 'All scripts', count: batches.length },
+    ...scripts.map((s) => ({ value: String(s.id), label: scriptName(s.id), count: s.count }))
+  ];
 
   const searched = batches
+    .filter((batch) => batchHasScript(batch, script))
     .map((batch) => ({ batch, match: matchBatch(batch, tokens), group: batchGroup(batch) }))
     .filter((row) => row.match.matches);
   const counts = {
@@ -198,6 +240,7 @@ export function BatchList() {
   };
   const shown = searched.filter((row) => filter === 'all' || row.group === filter);
   const otherFilter: BatchGroup = filter === 'completed' ? 'open' : 'completed';
+  const inScript = script === 'all' ? '' : ` in ${scriptName(script)}`;
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -218,6 +261,12 @@ export function BatchList() {
               typing={typing}
               placeholder="Search batches or akṣaras (gha, कू …)"
               className="min-w-64 flex-1"
+            />
+            <FilterSelect
+              label="Script"
+              value={String(script)}
+              options={scriptOptions}
+              onChange={storeScript}
             />
             <Tabs value={filter} onValueChange={(value) => storeFilter(String(value))}>
               <TabsList>
@@ -261,13 +310,7 @@ export function BatchList() {
             </div>
           ) : shown.length === 0 ? (
             <div className="flex flex-col items-center gap-2 py-12 text-center text-sm text-muted-foreground">
-              <p>
-                {query.trim()
-                  ? `No ${filter === 'all' ? '' : `${filter} `}batch matches “${query.trim()}”.`
-                  : filter === 'open'
-                    ? 'Nothing open: every batch is reviewed.'
-                    : 'No completed batches yet.'}
-              </p>
+              <p>{emptyMessage({ query: query.trim(), filter, script: inScript })}</p>
               {filter !== 'all' && counts[otherFilter] > 0 ? (
                 <Button size="sm" variant="outline" onClick={() => storeFilter(otherFilter)}>
                   Show {counts[otherFilter]} {otherFilter}

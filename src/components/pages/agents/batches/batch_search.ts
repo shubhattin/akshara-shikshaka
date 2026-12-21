@@ -84,3 +84,26 @@ export function matchBatch(batch: SearchableBatch, tokens: readonly SearchToken[
   }
   return { matches: all, matchedGestureIds: matched };
 }
+
+/** The script filter of the batch list: every batch, or those with akṣaras of one script. */
+export type ScriptFilter = number | 'all';
+
+export const parseScriptFilter = (value: string | null): ScriptFilter => {
+  const id = Number(value);
+  return value !== null && value !== 'all' && Number.isInteger(id) && id > 0 ? id : 'all';
+};
+
+/** The batch has akṣaras of the script (a batch can mix scripts). */
+export const batchHasScript = (batch: SearchableBatch, script: ScriptFilter) =>
+  script === 'all' || batch.items.some((item) => item.script_id === script);
+
+/** The scripts of the batches, by id, each with how many batches have akṣaras of it. */
+export function batchScripts(batches: readonly SearchableBatch[]): { id: number; count: number }[] {
+  const counts = new Map<number, number>();
+  for (const batch of batches) {
+    for (const id of new Set(batch.items.map((item) => item.script_id))) {
+      counts.set(id, (counts.get(id) ?? 0) + 1);
+    }
+  }
+  return [...counts].sort((a, b) => a[0] - b[0]).map(([id, count]) => ({ id, count }));
+}

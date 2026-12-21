@@ -387,6 +387,12 @@ const LessonsList = (props: Props & { scriptSelect: React.ReactNode }) => {
     });
   }, [selectedLessonId, categories_q.data, selectedCategoryId, setAdminContext]);
 
+  const startWalkthrough = () => {
+    setChapterOpen(false);
+    setIndexOpen(false);
+    setWalkthroughOpen(true);
+  };
+
   const initialScriptId = props.init_script_id ?? script_list_obj['Devanagari'];
   const matchesInitialSsr =
     selectedLessonId === props.saved_lesson_id && selectedScriptId === initialScriptId;
@@ -401,16 +407,6 @@ const LessonsList = (props: Props & { scriptSelect: React.ReactNode }) => {
       />
 
       <div className="mx-auto flex w-full max-w-4xl flex-col gap-2">
-        <div className="flex items-center justify-end">
-          <LearnWalkthroughTrigger
-            onStart={() => {
-              setChapterOpen(false);
-              setIndexOpen(false);
-              setWalkthroughOpen(true);
-            }}
-          />
-        </div>
-
         {/* Unified, compact Control Dock — no "Lipi" tag */}
         <div className="w-full overflow-hidden rounded-2xl border border-indigo-200/80 bg-white/90 shadow-md shadow-indigo-950/6 backdrop-blur-md dark:border-border/70 dark:bg-card/85 dark:shadow-sm">
           {/* Top bar: 1 balanced row on desktop; compact 2-row on mobile */}
@@ -420,8 +416,16 @@ const LessonsList = (props: Props & { scriptSelect: React.ReactNode }) => {
               <div data-tour="script" className="shrink-0 sm:order-1">
                 {props.scriptSelect}
               </div>
-              <div data-tour="lessons-chart" className="shrink-0 sm:order-3">
-                {indexDialog}
+              <div className="flex shrink-0 items-center gap-2 sm:order-3">
+                <div data-tour="lessons-chart" className="shrink-0">
+                  {indexDialog}
+                </div>
+                {/* Desktop: Guide sits in the dock next to the Lessons chart */}
+                <LearnWalkthroughTrigger
+                  variant="inline"
+                  onStart={startWalkthrough}
+                  className="hidden lg:inline-flex"
+                />
               </div>
             </div>
             {/* Compact chapter field: full width on mobile row 2, centered fixed width on desktop */}
@@ -472,6 +476,13 @@ const LessonsList = (props: Props & { scriptSelect: React.ReactNode }) => {
         </div>
       </div>
 
+      {/* Mobile / tablet: floating Guide button so it never takes up a full row */}
+      <LearnWalkthroughTrigger
+        variant="floating"
+        onStart={startWalkthrough}
+        hidden={walkthroughOpen}
+        className="lg:hidden"
+      />
       <LearnWalkthrough open={walkthroughOpen} onOpenChange={setWalkthroughOpen} />
 
       {lessons !== null && lessons.length === 0 ? (

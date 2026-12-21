@@ -25,7 +25,7 @@ import { toast } from 'sonner';
 import { useTRPC } from '~/api/client';
 import type { AppRouter } from '~/api/trpc_router';
 import type { DraftEditData, ProposedGesture } from '~/agents/gesture_creator/schemas';
-import { draftFromStrokes } from '~/agents/gesture_creator/draft_source';
+import { draftFromStrokes, type DraftSource } from '~/agents/gesture_creator/draft_source';
 import { GesturePreview, type InspectOptions } from '~/components/gesture/GesturePreview';
 import {
   ReplayControls,
@@ -470,7 +470,7 @@ function localFixSource(
       source: draftFromStrokes({
         base:
           latest.kind === 'batch'
-            ? { kind: 'transfer', itemId: latest.item_id }
+            ? { kind: latest.is_transfer ? 'transfer' : 'proposal', itemId: latest.item_id }
             : { kind: 'saved', revision: gesture.revision },
         gesture_id: gesture.id,
         glyph: {
@@ -555,9 +555,21 @@ function LocalFix(props: FixTabProps) {
   );
 }
 
-/** The agent's draft behind a proposal (its trace or the admin's earlier edit), loaded on open. */
+/** The draft's strokes are exactly the proposal's, in the same order and direction. */
+const sameStrokes = (draft: DraftSource, proposed: Gesture[]) =>
+  draft.strokes.length === proposed.length &&
+  draft.strokes.every(
+    (stroke, i) => JSON.stringify(stroke.points) === JSON.stringify(proposed[i]!.points)
+  );
+
+/**
+ * The agent's draft behind a proposal (its trace or the admin's earlier edit), loaded on open.
+ * A batch proposal can also take a new stroke order without the agent (Save order). Once its
+ * order was saved that way it no longer matches the draft: its own strokes open instead.
+ */
 function TracedFix(props: FixTabProps & { chatId: string; toolCallId: string }) {
   const trpc = useTRPC();
+  const { latest, proposed } = props;
   const draft_q = useQuery(
     trpc.agents.review_draft.queryOptions(
       { chat_id: props.chatId, tool_call_id: props.toolCallId },
@@ -568,15 +580,30 @@ function TracedFix(props: FixTabProps & { chatId: string; toolCallId: string }) 
     return <p className="py-10 text-center text-sm text-destructive">{draft_q.error.message}</p>;
   }
   if (draft_q.isPending) return <Skeleton className="aspect-square w-full max-w-md" />;
-  // the chat no longer holds the draft: fix the proposal's strokes instead
-  if (!draft_q.data) return <LocalFix {...props} />;
+  const draft = draft_q.data;
+  // the chat no longer holds the draft, or the order was changed since: fix the proposal's strokes
+  if (!draft || (latest?.kind === 'batch' && !sameStrokes(draft, proposed))) {
+    return <LocalFix {...props} />;
+  }
   return (
     <DraftEditor
-      key={draft_q.data.id}
-      source={draft_q.data}
+      key={draft.id}
+      source={draft}
       title="Fix the proposal"
       replying={props.busy}
       onSend={props.onSend}
+      local={
+        latest?.kind === 'batch'
+          ? {
+              hint: 'Updates the proposal; Accept still saves it.',
+              pending: props.saveOrderPending,
+              onSave: (order) => props.onSaveOrder('proposal', order),
+              agentStarted: true,
+              onStartAgent: () => undefined,
+              hasChat: true
+            }
+          : undefined
+      }
     />
   );
 }
@@ -914,11 +941,14 @@ function ReviewTabsBody({
 function useSaveOrder({
   gesture,
   latest,
-  batchId
+  batchId,
+  onSaved
 }: {
   gesture: ReviewData['gesture'] | undefined;
   latest: LatestProposal | null;
   batchId: number | undefined;
+  /** After a save (the dialog shows the result on its first tab) */
+  onSaved: () => void;
 }) {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
@@ -939,6 +969,7 @@ function useSaveOrder({
       );
       refreshGesture(capturedId);
       if (batchTarget) invalidateBatch(queryClient, trpc, batchTarget);
+      onSaved();
     };
     const onError = (error: { message: string }) => toast.error(error.message);
     if (target === 'proposal') {
@@ -1115,7 +1146,12 @@ function useReviewDialogController(session: ReviewSession, onSessionChange: SetR
       }
     );
   };
-  const saveOrder = useSaveOrder({ gesture, latest, batchId: session.batchId });
+  const saveOrder = useSaveOrder({
+    gesture,
+    latest,
+    batchId: session.batchId,
+    onSaved: () => setTab('review')
+  });
 
   const handleSteer = () => sendSteer({ text: steerText.trim() });
   const handleSendEdit = (edit: DraftEditData, note: string) =>

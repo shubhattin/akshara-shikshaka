@@ -35,11 +35,15 @@ describe('SANSKRIT_CURRICULUM', () => {
     expect(rows[0]).toMatchObject({
       base: 'क',
       title: 'Ka-varga',
-      letters: words('का कि की कु कू कृ के कै को कौ कं कः')
+      columns: 5,
+      letters: words('का कि की कु कू कृ कॄ कॢ कॣ के कै को कौ कं कः')
     });
-    expect(rows[1]!.letters).toEqual(words('खा खि खी खु खू खृ खे खै खो खौ खं खः'));
+    expect(rows[1]).toMatchObject({
+      columns: 6,
+      letters: words('खा खि खी खु खू खृ खे खै खो खौ खं खः')
+    });
     expect(rows.at(-1)!.letters).toEqual(words('श्रा श्रि श्री श्रु श्रू श्रृ श्रे श्रै श्रो श्रौ श्रं श्रः'));
-    expect(curriculumLetters(chapter('Expansions'))).toHaveLength(37 * 12);
+    expect(curriculumLetters(chapter('Expansions'))).toHaveLength(37 * 12 + 3);
   });
 
   it('has no lesson twice', () => {

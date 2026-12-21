@@ -975,9 +975,17 @@ const Lesson = ({
                             'rounded-full px-4 transition-all duration-300'
                           )}
                         >
-                          Next
-                          <span className={cn(!nextStep.isChapterBoundary && scriptFontClass)}>
-                            {nextStep.label}
+                          {/* on one baseline: centring the boxes lifts the akshara, as Indic
+                              fonts carry a much deeper descent (room for marks below) */}
+                          <span className="inline-flex items-baseline gap-1.5 leading-none">
+                            Next
+                            <span
+                              className={cn(
+                                !nextStep.isChapterBoundary && [scriptFontClass, 'text-[0.9rem]']
+                              )}
+                            >
+                              {nextStep.label}
+                            </span>
                           </span>
                           <MdArrowForward className="size-4 transition-transform group-hover:translate-x-0.5" />
                         </Button>

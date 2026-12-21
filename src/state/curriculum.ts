@@ -39,8 +39,16 @@ export type CurriculumRow = {
 
 const split = (letters: string) => letters.trim().split(/\s+/);
 
-/** ā … aḥ as vowel signs, the same 12 for every consonant (no ॄ ॢ ॣ: ṝ ḷ ḹ). */
+/** ā … aḥ as vowel signs, the 12 of every consonant but क (no ॄ ॢ ॣ: ṝ ḷ ḹ). */
 const VOWEL_SIGNS = split('ा ि ी ु ू ृ े ै ो ौ ं ः');
+/** क alone also takes ॄ ॢ ॣ (ṝ ḷ ḹ), after ृ, to show the rare signs once. */
+const FULL_VOWEL_SIGNS = split('ा ि ी ु ू ृ ॄ ॢ ॣ े ै ो ौ ं ः');
+const signsOf = (base: string) => (base === 'क' ? FULL_VOWEL_SIGNS : VOWEL_SIGNS);
+/**
+ * Even lines of a series at every width: 12 signs make two lines of 6, क's 15 three lines of 5
+ * (6 would leave a short last line of 3).
+ */
+const seriesColumns = (count: number) => (count % 6 === 0 ? 6 : 5);
 
 /** The consonants and conjuncts, in sections: the vargas, antaḥstha, ūṣman, conjuncts. */
 const CONSONANT_SECTIONS: CurriculumSection[] = [
@@ -71,15 +79,17 @@ const CONSONANT_SECTIONS: CurriculumSection[] = [
 const EXPANSION_SECTIONS: CurriculumSection[] = CONSONANT_SECTIONS.map(({ rows, ...section }) => ({
   ...section,
   rows: rows.flatMap(({ letters, title, hint }, line) =>
-    letters.map((base) => ({
-      base,
-      line,
-      title,
-      hint,
-      // two even lines of 6 at every width
-      columns: 6,
-      letters: VOWEL_SIGNS.map((sign) => base + sign)
-    }))
+    letters.map((base) => {
+      const signs = signsOf(base);
+      return {
+        base,
+        line,
+        title,
+        hint,
+        columns: seriesColumns(signs.length),
+        letters: signs.map((sign) => base + sign)
+      };
+    })
   )
 }));
 

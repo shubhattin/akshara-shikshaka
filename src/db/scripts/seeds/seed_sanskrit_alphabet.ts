@@ -1,6 +1,7 @@
 /*
  * Seed for #67: the Sanskrit curriculum (`SANSKRIT_CURRICULUM` in `~/state/curriculum`) as
- * lessons, with their gestures in every script that has a Gesture Creator style guide.
+ * lessons, with their gestures in every script that has a Gesture Creator style guide. Letters
+ * added to the curriculum later (e.g. कॄ कॢ कॣ, the क series only) are written by re-running it.
  *
  * Run from this folder (`--prod` must come first):
  *   bun seed_sanskrit_alphabet.ts                              # local, dry run

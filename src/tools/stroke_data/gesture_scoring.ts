@@ -74,16 +74,25 @@ type Pt = { x: number; y: number };
 
 const SAMPLE_SIZE = 64;
 const DEFAULT_MIN_TOLERANCE = 10;
+/**
+ * Caller-supplied minimum tolerance is capped: past this a stroke stops being judged at all (on a
+ * 400 unit canvas it would take a canvas under ~100px on screen to need more)
+ */
+const MAX_MIN_TOLERANCE = 40;
 /** Positional tolerance as a fraction of the glyph size */
 const TOLERANCE_FRAC = 0.05;
-/** Rotations tried when comparing paths (degrees) — covers natural handwriting slant */
-const SLANT_ROTATIONS = [-20, -15, -10, -5, 0, 5, 10, 15, 20].map((d) => (d * Math.PI) / 180);
+/**
+ * Rotations tried when comparing paths (degrees) — covers natural handwriting slant. Wider lets a
+ * clearly turned stroke through: on the stored glyphs ±20° passed twice as many strokes turned by
+ * 90° as ±15°, while real learner attempts don't need more than ±15°.
+ */
+const SLANT_ROTATIONS = [-15, -10, -5, 0, 5, 10, 15].map((d) => (d * Math.PI) / 180);
 /** Size difference that is normalised away before comparing paths */
 const SIZE_NORMALISE_RANGE = [0.8, 1.25] as const;
 /** Samples back from an end used to estimate the direction a stroke ends in */
 const TANGENT_SPAN = 5;
 /** The final score never exceeds the worst single check by more than this */
-const GATE_MARGIN = 0.4;
+const GATE_MARGIN = 0.3;
 /** A retraced run at a stroke's end shorter than this many tolerances is just a junction */
 const MIN_RETRACE_TOLS = 2;
 /** What is left of a stroke after skipping its retraced ends must be at least this long … */
@@ -151,10 +160,31 @@ const toPts = (points: GesturePoints[]): Pt[] => {
   return out;
 };
 
-/** Moving average — removes pointer jitter and the stair-steps of integer reference points */
-const smooth = (pts: Pt[], half = 1) => {
-  if (pts.length <= 2) return pts;
-  return pts.map((_, i) => {
+/** Split segments longer than `step` so that smoothing only ever blends nearby points */
+const densify = (pts: Pt[], step: number) => {
+  const out: Pt[] = [pts[0]];
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1];
+    const b = pts[i];
+    const parts = Math.min(64, Math.ceil(dist(a, b) / step));
+    for (let k = 1; k < parts; k++) {
+      out.push({ x: a.x + ((b.x - a.x) * k) / parts, y: a.y + ((b.y - a.y) * k) / parts });
+    }
+    out.push(b);
+  }
+  return out;
+};
+
+/**
+ * Moving average — removes pointer jitter and the stair-steps of integer reference points. The
+ * ends stay put, and long segments (a fast, sparsely sampled stroke) are split first so a corner
+ * is only rounded off locally instead of the whole stroke shrinking.
+ */
+const smooth = (raw: Pt[], step: number, half = 1) => {
+  if (raw.length <= 2) return raw;
+  const pts = densify(raw, step);
+  return pts.map((p, i) => {
+    if (i === 0 || i === pts.length - 1) return p;
     const start = Math.max(0, i - half);
     const end = Math.min(pts.length - 1, i + half);
     let x = 0;
@@ -247,6 +277,7 @@ const dtwMeanDistance = (a: Pt[], b: Pt[]) => {
 
 /** 1 when `err <= lo`, 0 when `err >= hi`, smooth in between */
 const soft = (err: number, lo: number, hi: number) => {
+  if (!(hi > lo)) return err <= lo ? 1 : 0;
   const t = Math.max(0, Math.min(1, (err - lo) / (hi - lo)));
   return 1 - t * t * (3 - 2 * t);
 };
@@ -306,7 +337,7 @@ const combine = (checks: Check[]) => {
     if (c.score < worst.score) worst = c;
     if (!c.soft) gate = Math.min(gate, c.score + GATE_MARGIN);
   }
-  // One clearly failed check (score < ~0.2) fails the stroke however good the rest is
+  // One clearly failed check (score < ~0.3) fails the stroke however good the rest is
   const score = Math.min(Math.exp(logSum / weightSum), gate);
   return {
     score,
@@ -331,20 +362,33 @@ const result = ({
   issue: GestureIssue;
   checks: Record<string, number>;
 }): GestureScore => {
+  // Never let a numeric blow-up (absurd coordinates) reach the caller or the database as NaN
+  if (!Number.isFinite(score)) return failed(issue);
   const passed = score >= GESTURE_PASS_THRESHOLD;
   return { score, passed, issue: passed ? null : issue, checks };
 };
 
+const positive = (v: number | undefined) =>
+  v !== undefined && v > 0 && Number.isFinite(v) ? v : undefined;
+
+const glyphSizeFor = (target: Pt[], options: GestureScoreOptions) =>
+  positive(options.glyphSize) ?? boxSize(target);
+
 const tolerance = (target: Pt[], options: GestureScoreOptions) => {
-  const glyphSize = options.glyphSize ?? boxSize(target);
-  return Math.max(options.minTolerance ?? DEFAULT_MIN_TOLERANCE, TOLERANCE_FRAC * glyphSize);
+  const minTolerance = Math.min(
+    MAX_MIN_TOLERANCE,
+    positive(options.minTolerance) ?? DEFAULT_MIN_TOLERANCE
+  );
+  return Math.max(minTolerance, TOLERANCE_FRAC * glyphSizeFor(target, options));
 };
 
-/** Tiny reference strokes (dots) are judged only on placement and size */
-const isDotStroke = (target: GesturePoints[], options: GestureScoreOptions = {}) => {
-  const pts = toPts(target);
+/**
+ * Tiny reference strokes (dots) are judged only on placement and size. Classified with the default
+ * tolerance, so a stroke is a dot or not whatever the screen size (a small canvas widens `tol`).
+ */
+const isDotStroke = (pts: Pt[], options: GestureScoreOptions) => {
   if (pts.length === 0) return false;
-  const tol = tolerance(pts, options);
+  const tol = tolerance(pts, { glyphSize: options.glyphSize });
   return pathLength(pts) < 2 * tol && boxSize(pts) < 1.5 * tol;
 };
 
@@ -383,9 +427,9 @@ const scoreLine = (
   glyphSize: number,
   prior: Pt[][]
 ) => {
-  const target = resample(smooth(targetRaw), SAMPLE_SIZE);
+  const target = resample(smooth(targetRaw, tol / 2), SAMPLE_SIZE);
   const closed = isClosed(target, tol);
-  const drawn = resample(smooth(userRaw), SAMPLE_SIZE);
+  const drawn = resample(smooth(userRaw, tol / 2), SAMPLE_SIZE);
   let best = scorePath(drawn, target, closed, tol, glyphSize);
   if (prior.length === 0) return best;
 
@@ -696,9 +740,9 @@ export const scoreGesture = (
   if (user.length === 0) return failed('incomplete');
 
   const tol = tolerance(target, options);
-  const glyphSize = Math.max(options.glyphSize ?? boxSize(target), 4 * tol);
+  const glyphSize = Math.max(glyphSizeFor(target, options), 4 * tol);
 
-  if (isDotStroke(targetPoints, options)) return scoreDot(user, target, tol);
+  if (isDotStroke(target, options)) return scoreDot(user, target, tol);
   if (pathLength(user) < 0.5 * tol) return failed('incomplete');
 
   const prior = (options.priorStrokes ?? []).map(toPts).filter((p) => p.length > 0);
@@ -711,9 +755,43 @@ export const glyphSizeOf = (strokes: GesturePoints[][]) => {
   return pts.length ? boxSize(pts) : 0;
 };
 
+/** Score given to a drawing that fits the expected stroke but is really another stroke of the glyph */
+const RIVAL_SCORE = 0.3;
+
+const sampledCentroid = (points: GesturePoints[]) => {
+  const pts = toPts(points);
+  return pts.length ? centroid(resample(pts, SAMPLE_SIZE)) : null;
+};
+
+/**
+ * Another stroke of the glyph that the drawing is clearly a copy of, even though it also fits the
+ * expected stroke. Happens with small look-alike strokes near each other (the two ticks of ఊ, the
+ * mātrās of औ), where the placement slack of the glyph is larger than the gap between them.
+ */
+const rivalStroke = (
+  userPoints: GesturePoints[],
+  strokes: GesturePoints[][],
+  index: number,
+  options: GestureScoreOptions
+) => {
+  const cu = sampledCentroid(userPoints);
+  const own = sampledCentroid(strokes[index] ?? []);
+  if (!cu || !own) return null;
+  const offset = dist(cu, own);
+  if (offset <= 1.5 * tolerance(toPts(strokes[index]), options)) return null;
+  for (let i = 0; i < strokes.length; i++) {
+    if (i === index) continue;
+    const c = sampledCentroid(strokes[i]);
+    if (!c || dist(cu, c) >= 0.5 * offset) continue;
+    if (scoreGesture(userPoints, strokes[i], options).passed) return i;
+  }
+  return null;
+};
+
 /**
  * Score a drawn stroke against stroke `index` of a glyph. When it fails, also check the strokes
- * still to be drawn, so drawing them out of order gets specific feedback.
+ * still to be drawn, so drawing them out of order gets specific feedback. When it passes but is
+ * plainly another stroke of the glyph (redrawn, or drawn early), it fails as `wrong_stroke`.
  */
 export const scoreGlyphStroke = (
   userPoints: GesturePoints[],
@@ -728,7 +806,19 @@ export const scoreGlyphStroke = (
     priorStrokes: strokes.slice(0, index)
   };
   const own = scoreGesture(userPoints, strokes[index] ?? [], opts);
-  if (own.passed) return own;
+  if (own.passed) {
+    const rival = rivalStroke(userPoints, strokes, index, opts);
+    if (rival === null) return own;
+    const rejected: GestureScore = {
+      ...own,
+      score: Math.min(own.score, RIVAL_SCORE),
+      passed: false,
+      issue: 'wrong_stroke'
+    };
+    // Only a stroke still to come is named ("draw stroke N first"); an earlier one is already drawn
+    if (rival > index) rejected.matchedStrokeIndex = rival;
+    return rejected;
+  }
   for (let i = index + 1; i < strokes.length; i++) {
     const other = scoreGesture(userPoints, strokes[i], opts);
     if (other.passed && other.score > own.score + 0.15) {

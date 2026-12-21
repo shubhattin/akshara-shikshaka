@@ -1,11 +1,15 @@
 /*
- * Re-score stored practice attempts (`user_gesture_recording_vectors.recorded_accuracy`) with the
- * current stroke scorer and compare them with the scores stored by the scorer at the time.
+ * Re-score stored practice attempts (`user_gesture_recording_vectors.recorded_accuracy`) with a
+ * stroke scorer and compare them with the scores stored by the scorer at the time.
  *
  * Reads the JSON dump written by `import_data.ts`. Run from this folder:
  *   bun rescore_gesture_accuracy.ts                    # local dump  (out/db_data.json)
  *   bun rescore_gesture_accuracy.ts --prod             # prod dump   (out/db_data_prod.json)
  *   bun rescore_gesture_accuracy.ts --prod --update    # also write the new scores to the prod DB
+ *
+ * `--scorer current` (the live `gesture_scoring.ts`) or `--scorer previous` (the frozen scorer in
+ * use until 2026-12-21, `scorers/gesture_scoring_2026_10.ts` — to compare, or to roll stored
+ * scores back). Without the flag the script asks, defaulting to `current`.
  *
  * The stored scores are taken to come from the current scorer family (passing at
  * `GESTURE_PASS_THRESHOLD`). For a dump still holding scores from the legacy scorer that was
@@ -31,6 +35,16 @@ import {
   type GestureIssue
 } from '~/tools/stroke_data/gesture_scoring';
 import type { GesturePoints } from '~/tools/stroke_data/types';
+import { scoreGlyphStroke as scoreGlyphStroke2026_10 } from './scorers/gesture_scoring_2026_10';
+
+/** Scorers attempts can be re-scored with (both pass at `GESTURE_PASS_THRESHOLD`) */
+const SCORERS = {
+  current: { score: scoreGlyphStroke, label: 'current scorer' },
+  previous: { score: scoreGlyphStroke2026_10, label: 'previous scorer (until 2026-12-21)' }
+} as const;
+type ScorerName = keyof typeof SCORERS;
+const isScorerName = (name: string | undefined): name is ScorerName =>
+  name === 'current' || name === 'previous';
 
 /** The legacy scorer (replaced in Oct 2026) accepted strokes scoring strictly above this */
 const LEGACY_PASS_THRESHOLD = 0.75;
@@ -44,6 +58,9 @@ const UPDATE_BATCH_SIZE = 500;
 const args = process.argv.slice(2);
 const mode = args.includes('--prod') ? 'PROD' : args.includes('--preview') ? 'PREVIEW' : 'LOCAL';
 const shouldUpdate = args.includes('--update');
+const scorerArg = args.includes('--scorer') ? args[args.indexOf('--scorer') + 1] : undefined;
+/** The scorer producing the "after" scores; chosen in `main` before anything is scored */
+let afterScorer: (typeof SCORERS)[ScorerName] = SCORERS.current;
 
 /** How the stored ("before") scores were judged by the scorer that produced them */
 const BEFORE_RULE = args.includes('--legacy')
@@ -144,7 +161,7 @@ const rescore = (dump: Dump): Row[] => {
     const glyphStrokes = Array.from(strokes, (s) => s ?? []);
 
     for (const v of vectors) {
-      const result = scoreGlyphStroke(unflatten(v.drawn_vector), glyphStrokes, v.index);
+      const result = afterScorer.score(unflatten(v.drawn_vector), glyphStrokes, v.index);
       rows.push({
         id: v.id,
         glyph: recording.text,
@@ -216,7 +233,7 @@ const printReport = (rows: Row[], dump: Dump) => {
   );
   console.log(
     `Before: ${BEFORE_RULE.source} scores, ${BEFORE_RULE.label}. ` +
-      `After: current scorer, pass ≥ ${GESTURE_PASS_THRESHOLD}.`
+      `After: ${afterScorer.label}, pass ≥ ${GESTURE_PASS_THRESHOLD}.`
   );
 
   heading('Score distribution');
@@ -370,7 +387,7 @@ const distributionChart = (rows: Row[]) => {
       label: BEFORE_RULE.label
     },
     {
-      name: 'After (current scorer)',
+      name: `After (${afterScorer.label})`,
       color: COLORS.after,
       counts: histogram(rows.map((r) => r.after)),
       threshold: GESTURE_PASS_THRESHOLD,
@@ -453,7 +470,7 @@ const scatterChart = (rows: Row[]) => {
   body += text(
     20,
     top + S / 2,
-    'After (current scorer)',
+    `After (${afterScorer.label})`,
     `text-anchor="middle" transform="rotate(-90 20 ${top + S / 2})"`
   );
   return svgDoc(left + S + 40, top + S + 64, 'Each attempt: score before vs after', body);
@@ -580,11 +597,27 @@ const updateScores = async (rows: Row[]) => {
 
 // ---------------------------------------------------------------------------------------------
 
+const chooseScorer = async (): Promise<ScorerName> => {
+  if (scorerArg !== undefined) {
+    if (isScorerName(scorerArg)) return scorerArg;
+    throw new Error(`--scorer must be "current" or "previous", got: ${scorerArg}`);
+  }
+  const answer = (
+    await take_input(chalk.yellow('Re-score with which scorer? [current]/previous: '))
+  ).trim();
+  if (answer === '') return 'current';
+  if (isScorerName(answer)) return answer;
+  throw new Error(`Unknown scorer: ${answer}`);
+};
+
 const main = async () => {
   // `client.ts` picks the database from the *first* argument only, so make sure both agree
   if (shouldUpdate && mode !== dbMode) {
     throw new Error(`Pass the mode flag first (e.g. \`--prod --update\`), got: ${args.join(' ')}`);
   }
+
+  afterScorer = SCORERS[await chooseScorer()];
+  console.log(chalk.dim(`Scoring with the ${afterScorer.label}`));
 
   console.log(chalk.dim(`Reading ${OUT_DIR}${DATA_FILE} ...`));
   const dump = DumpSchema.parse(JSON.parse(await readFile(`${OUT_DIR}${DATA_FILE}`, 'utf-8')));

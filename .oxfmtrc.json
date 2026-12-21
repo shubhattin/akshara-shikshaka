@@ -13,6 +13,7 @@
   },
   "ignorePatterns": [
     "node_modules",
+    "src/tools/stroke_data/fixtures",
     "build",
     ".netlify",
     ".vercel",

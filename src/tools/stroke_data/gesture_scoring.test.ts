@@ -229,3 +229,120 @@ describe('scoreGlyphStroke — retracing earlier strokes', () => {
     expect(ri(jitter(CIRCLE)).passed).toBe(false);
   });
 });
+
+/** Straight segments through the given corners */
+const polyline = (...corners: GesturePoints[]): GesturePoints[] =>
+  corners
+    .slice(1)
+    .flatMap((p, i) => line(corners[i][0], corners[i][1], p[0], p[1], 20).slice(i === 0 ? 0 : 1));
+
+describe('scoreGesture — fast, sparsely sampled strokes', () => {
+  it('accepts a quick line that only left a few points', () => {
+    const quick: GesturePoints[] = [
+      [90, 110],
+      [195, 110],
+      [300, 110]
+    ];
+    expect(scoreGesture(quick, SHIROREKHA, { glyphSize: 230 }).passed).toBe(true);
+  });
+
+  it('keeps a sparse corner instead of shrinking the stroke', () => {
+    const corner = polyline([100, 100], [100, 250], [220, 250]);
+    const quick: GesturePoints[] = [
+      [100, 100],
+      [100, 175],
+      [100, 250],
+      [220, 250]
+    ];
+    expect(scoreGesture(quick, corner, { glyphSize: 230 }).passed).toBe(true);
+  });
+});
+
+describe('scoreGesture — option and input guards', () => {
+  const finiteScore = (r: { score: number }) =>
+    Number.isFinite(r.score) && r.score >= 0 && r.score <= 1;
+
+  it('never returns NaN for odd glyph sizes or tolerances', () => {
+    for (const glyphSize of [Number.NaN, Infinity, 0, -10]) {
+      const r = scoreGesture(DANDA, DANDA, { glyphSize });
+      expect(finiteScore(r), `glyphSize ${glyphSize}`).toBe(true);
+      expect(r.passed).toBe(true);
+    }
+    for (const minTolerance of [Number.NaN, Infinity, 0, -5]) {
+      expect(finiteScore(scoreGesture(DANDA, DANDA, { minTolerance })), `${minTolerance}`).toBe(
+        true
+      );
+    }
+    const flat: GesturePoints[] = [
+      [100, 100],
+      [100, 100]
+    ];
+    expect(finiteScore(scoreGesture(flat, flat, { glyphSize: 0, minTolerance: 0 }))).toBe(true);
+    const huge: GesturePoints[] = [
+      [1e200, 1e200],
+      [1e200, 2e200]
+    ];
+    expect(finiteScore(scoreGesture(huge, DANDA))).toBe(true);
+    expect(
+      finiteScore(
+        scoreGesture(DANDA, DANDA, {
+          priorStrokes: [
+            [
+              [Number.NaN, 0],
+              [Infinity, 10]
+            ]
+          ]
+        })
+      )
+    ).toBe(true);
+  });
+
+  it('does not turn a real stroke into a dot when the tolerance is huge', () => {
+    expect(scoreGesture([[195, 110]], SHIROREKHA, { minTolerance: 200 }).passed).toBe(false);
+  });
+});
+
+describe('scoreGlyphStroke — look-alike strokes near each other', () => {
+  // ఊ-like: a body, then two short ticks side by side — the glyph's placement slack is wider
+  // than the gap between them
+  const BODY = arc(160, 230, 80, Math.PI, 2.2 * Math.PI, 80);
+  const TICK_A = line(160, 145, 160, 170, 20);
+  const TICK_B = line(192, 147, 192, 174, 20);
+  const TICKS = [BODY, TICK_A, TICK_B];
+
+  it('accepts each tick in its own place', () => {
+    expect(scoreGlyphStroke(jitter(TICK_A, 2), TICKS, 1).passed).toBe(true);
+    expect(scoreGlyphStroke(jitter(TICK_B, 2), TICKS, 2).passed).toBe(true);
+  });
+
+  it('rejects the next tick drawn first, naming it', () => {
+    const r = scoreGlyphStroke(jitter(TICK_B, 2), TICKS, 1);
+    expect(r.passed).toBe(false);
+    expect(r.issue).toBe('wrong_stroke');
+    expect(r.matchedStrokeIndex).toBe(2);
+  });
+
+  it('rejects redrawing the tick already on the canvas', () => {
+    const r = scoreGlyphStroke(jitter(TICK_A, 2), TICKS, 2);
+    expect(r.passed).toBe(false);
+    expect(r.issue).toBe('wrong_stroke');
+    // Already drawn, so there is no "draw stroke N first" to point at
+    expect(r.matchedStrokeIndex).toBeUndefined();
+  });
+});
+
+describe('scoreGlyphStroke — crossing or running along earlier ink', () => {
+  const BAR = line(100, 200, 300, 200);
+
+  it('accepts a stroke that crosses an earlier one', () => {
+    const cross = line(200, 100, 200, 300);
+    expect(scoreGlyphStroke(jitter(cross), [BAR, cross], 1).passed).toBe(true);
+  });
+
+  it('accepts a stroke whose middle runs along an earlier one', () => {
+    const along = polyline([120, 120], [150, 200], [250, 200], [280, 280]);
+    expect(scoreGlyphStroke(jitter(along), [BAR, along], 1).passed).toBe(true);
+    // …but not just the shared middle, which adds nothing new
+    expect(scoreGlyphStroke(jitter(line(150, 200, 250, 200)), [BAR, along], 1).passed).toBe(false);
+  });
+});

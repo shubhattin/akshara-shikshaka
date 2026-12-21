@@ -1,3 +1,4 @@
+import { JOIN_GAP } from '~/tools/stroke_data/stroke_order';
 import type { StrokeSpec } from './schemas';
 
 /**
@@ -102,17 +103,9 @@ export function splitPoints(points: readonly Pt[], index: number): [Pt[], Pt[]] 
   return [first, second];
 }
 
-/** How close one stroke's end must be to the next one's start to join them. */
-export const JOIN_GAP = 16;
-
+/** One stroke's end is within `JOIN_GAP` of the next one's start, so they can be joined. */
 export const canJoin = (a: readonly Pt[], b: readonly Pt[]) =>
   a.length > 0 && b.length > 0 && dist(a.at(-1)!, b[0]!) <= JOIN_GAP;
-
-/** One stroke through both: the second continues where the first ends. */
-export function joinPoints(a: readonly Pt[], b: readonly Pt[]): Pt[] {
-  const tail = dist(a.at(-1)!, b[0]!) < 1 ? b.slice(1) : b;
-  return [...a, ...tail];
-}
 
 type Compass = 'right' | 'left' | 'down' | 'up' | `${'down' | 'up'}-${'right' | 'left'}`;
 

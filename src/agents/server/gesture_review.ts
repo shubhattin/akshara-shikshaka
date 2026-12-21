@@ -183,8 +183,8 @@ export const revertGestureRevision = Effect.fn('gesture_review.revert')(function
 });
 
 /**
- * The saved strokes in another order, some reversed or left out (the review dialog's Fix tab,
- * no agent): saved as a new version, as a manual save.
+ * The saved strokes in another order, some reversed, split, joined or left out (the review
+ * dialog's Fix tab, no agent): saved as a new version, as a manual save.
  */
 export const reorderSavedStrokes = Effect.fn('gesture_review.reorder_saved')(function* (input: {
   gestureId: number;
@@ -199,7 +199,7 @@ export const reorderSavedStrokes = Effect.fn('gesture_review.reorder_saved')(fun
       BadRequestError.make({ message: 'That order does not match the saved strokes. Reload.' })
     );
   }
-  if (isIdentityOrder(drawnStrokes(current.gestures).length, input.order)) {
+  if (isIdentityOrder(drawnStrokes(current.gestures), input.order)) {
     return yield* Effect.fail(BadRequestError.make({ message: 'The order is unchanged' }));
   }
   return yield* editTextGestureData({

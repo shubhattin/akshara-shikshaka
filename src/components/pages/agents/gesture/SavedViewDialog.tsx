@@ -23,6 +23,7 @@ import { Textarea } from '~/components/ui/textarea';
 import { Tooltip, TooltipContent, TooltipTrigger } from '~/components/ui/tooltip';
 import { cn } from '~/lib/utils';
 import { get_script_from_id } from '~/state/lang_list';
+import { wholePiece } from '~/tools/stroke_data/stroke_order';
 import type { Gesture } from '~/tools/stroke_data/types';
 import type { AgentUIMessage } from '~/agents/ui_message';
 import { useAgentChatContext } from '../chat/agent_chat_context';
@@ -43,7 +44,8 @@ function savedAsDraft(gestures: Gesture[]): DraftStroke[] {
         key: `saved-${i}`,
         spec: { waypoints: [points[0]!, points.at(-1)!] },
         points,
-        origin: { from: [i + 1], reversed: false }
+        origin: { from: [i + 1], reversed: false },
+        pieces: [wholePiece(i + 1, points.length)]
       };
     });
 }

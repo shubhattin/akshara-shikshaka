@@ -301,9 +301,17 @@ const reject_batch_item_route = protectedAdminProcedure
     runTrpcEffect(rejectItem({ itemId: input.item_id, userId: ctx.user.id }))
   );
 
-/** A new stroke order (1-based drawn strokes, each maybe reversed), as the Fix tab sends it. */
+/**
+ * The strokes as the Fix tab edited them (see `StrokeOrderEntry`): each a chain of pieces of the
+ * drawn strokes, so a stroke can be reordered, reversed, split or joined.
+ */
+const stroke_piece_schema = z.object({
+  from: z.int().positive().max(64),
+  range: z.tuple([z.int().min(0).max(100_000), z.int().min(0).max(100_000)]),
+  reversed: z.boolean()
+});
 const stroke_order_schema = z
-  .array(z.object({ from: z.int().positive().max(64), reversed: z.boolean() }))
+  .array(z.object({ pieces: z.array(stroke_piece_schema).min(1).max(64) }))
   .min(1)
   .max(64);
 

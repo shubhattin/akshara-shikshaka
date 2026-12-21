@@ -20,15 +20,22 @@ import { useAtomValue } from 'jotai';
 import {
   ArrowLeftRightIcon,
   GripVerticalIcon,
+  Link2Icon,
+  MousePointer2Icon,
   PlayIcon,
   Redo2Icon,
+  ScissorsIcon,
   SquareIcon,
   Trash2Icon,
   Undo2Icon
 } from 'lucide-react';
 import { describeDirection, strokeColor, waypointsSpec } from '~/agents/gesture_creator/draft_plan';
 import type { StrokeSpec } from '~/agents/gesture_creator/schemas';
-import { DraftCanvas, type DraftPlayback } from '~/components/pages/agents/gesture/DraftCanvas';
+import {
+  DraftCanvas,
+  type DraftPlayback,
+  type DraftTool
+} from '~/components/pages/agents/gesture/DraftCanvas';
 import type { DraftStroke } from '~/components/pages/agents/gesture/draft_state';
 import { useGlyphBackground } from '~/components/pages/agents/gesture/use_glyph_background';
 import { Button } from '~/components/ui/button';
@@ -41,6 +48,7 @@ import {
 } from '~/components/ui/dialog';
 import { useEditorHistoryActions, useEditorHistoryState } from '~/hooks/useEditorHistory';
 import { cn } from '~/lib/utils';
+import { wholePiece } from '~/tools/stroke_data/stroke_order';
 import type { Gesture } from '~/tools/stroke_data/types';
 import { GESTURE_GAP_DURATION } from '~/tools/stroke_data/types';
 import {
@@ -51,13 +59,13 @@ import {
   gesture_data_atom,
   text_atom
 } from './gesture_add_edit_state';
-import { canReverseGesture } from './gesture_order';
+import { canJoinGestures, canReverseGesture } from './gesture_order';
 import { useGestureOrderActions } from './use_gesture_order_actions';
 
 /**
  * The strokes of the gesture being edited in the agents' draft view: each in its own colour,
- * numbered at its start with arrows along it, over the glyph. Drag rows to reorder, reverse or
- * delete strokes. Every change goes straight into the editor's unsaved gesture (one undo step
+ * numbered at its start with arrows along it, over the glyph. Drag rows to reorder, reverse,
+ * split, join or delete strokes. Every change goes straight into the editor's unsaved gesture (one undo step
  * each); the page's Save button saves it.
  */
 
@@ -96,7 +104,8 @@ function toDraftStrokes(gestures: Gesture[]): DraftStroke[] {
       key,
       spec: strokeSpec(gesture.points),
       points: gesture.points,
-      origin: { from: [i + 1], reversed: false }
+      origin: { from: [i + 1], reversed: false },
+      pieces: [wholePiece(i + 1, gesture.points.length)]
     };
   });
 }
@@ -168,16 +177,20 @@ function OrderRow({
   index,
   highlighted,
   disabled,
+  canJoinNext,
   onHover,
   onReverse,
+  onJoinNext,
   onDelete
 }: {
   stroke: DraftStroke;
   index: number;
   highlighted: boolean;
   disabled: boolean;
+  canJoinNext: boolean;
   onHover: (index: number | null) => void;
   onReverse: () => void;
+  onJoinNext: () => void;
   onDelete: () => void;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
@@ -232,6 +245,20 @@ function OrderRow({
       <Button
         size="icon-xs"
         variant="ghost"
+        title={
+          canJoinNext
+            ? 'Join with the next stroke into one (reverses one of them if their ends only meet that way)'
+            : 'Join with the next stroke: their ends are too far apart'
+        }
+        aria-label={`Join stroke ${index + 1} with the next`}
+        disabled={disabled || !canJoinNext}
+        onClick={onJoinNext}
+      >
+        <Link2Icon />
+      </Button>
+      <Button
+        size="icon-xs"
+        variant="ghost"
         title="Delete this stroke"
         aria-label={`Delete stroke ${index + 1}`}
         disabled={disabled}
@@ -257,6 +284,7 @@ function EditOrderBody() {
 
   const strokes = useMemo(() => toDraftStrokes(gestures), [gestures]);
   const [highlight, setHighlight] = useState<number | null>(null);
+  const [tool, setTool] = useState<DraftTool>('look');
   const { playback, play, stop } = usePlayback(strokes);
   const playing = !!playback;
 
@@ -298,6 +326,16 @@ function EditOrderBody() {
     actions.remove(index);
   };
 
+  const onSplit = (index: number, point: number) => {
+    actions.split(index, point);
+    setTool('look');
+  };
+
+  const onJoin = (index: number) => {
+    setHighlight(null);
+    actions.join(index);
+  };
+
   // a highlight past the end (after an undo or delete) would dim every stroke
   const shown = highlight !== null && highlight < strokes.length ? highlight : null;
 
@@ -305,6 +343,25 @@ function EditOrderBody() {
     <div className="flex flex-col gap-3 sm:flex-row">
       <div className="mx-auto flex w-full max-w-xs shrink-0 flex-col gap-1.5 sm:mx-0 sm:w-80 sm:max-w-none">
         <div className="flex flex-wrap items-center gap-1">
+          <Button
+            size="xs"
+            variant={tool === 'look' ? 'secondary' : 'ghost'}
+            aria-pressed={tool === 'look'}
+            onClick={() => setTool('look')}
+          >
+            <MousePointer2Icon />
+            Look
+          </Button>
+          <Button
+            size="xs"
+            variant={tool === 'split' ? 'secondary' : 'ghost'}
+            aria-pressed={tool === 'split'}
+            disabled={playing || strokes.length === 0}
+            onClick={() => setTool('split')}
+          >
+            <ScissorsIcon />
+            Split
+          </Button>
           <Button
             size="xs"
             variant="ghost"
@@ -342,16 +399,17 @@ function EditOrderBody() {
           marks={[]}
           background={background}
           highlight={shown}
-          tool="look"
+          tool={playing ? 'look' : tool}
           playback={playback}
           onHover={setHighlight}
-          onSplit={() => {}}
+          onSplit={onSplit}
           onMark={() => {}}
           onMarkChange={() => {}}
         />
         <p className="text-xs text-muted-foreground">
-          Hover a stroke to find its row. Changes go straight into the editor; Save there to keep
-          them.
+          {tool === 'split'
+            ? 'Click a stroke where the pen should lift.'
+            : 'Hover a stroke to find its row. Changes go straight into the editor; Save there to keep them.'}
         </p>
       </div>
       <div className="flex min-w-0 flex-1 flex-col gap-2">
@@ -376,8 +434,10 @@ function EditOrderBody() {
                     index={index}
                     highlighted={shown === index}
                     disabled={playing}
+                    canJoinNext={canJoinGestures(gestures, index)}
                     onHover={setHighlight}
                     onReverse={() => onReverse(index)}
+                    onJoinNext={() => onJoin(index)}
                     onDelete={() => onDelete(index)}
                   />
                 ))}
@@ -386,7 +446,8 @@ function EditOrderBody() {
           </DndContext>
         )}
         <p className="text-xs text-muted-foreground">
-          Drag rows (or focus a handle, Space, arrows, Space) to reorder; ⇄ reverses a stroke.
+          Drag rows (or focus a handle, Space, arrows, Space) to reorder; ⇄ reverses a stroke, 🔗
+          joins it with the next one where their ends meet.
         </p>
       </div>
     </div>
@@ -406,8 +467,8 @@ export function EditOrderDialog({
         <DialogHeader>
           <DialogTitle>Edit stroke order</DialogTitle>
           <DialogDescription>
-            Reorder, reverse or delete strokes. Each change is one step of the editor&apos;s undo
-            history.
+            Reorder, reverse, split, join or delete strokes. Each change is one step of the
+            editor&apos;s undo history.
           </DialogDescription>
         </DialogHeader>
         {open ? <EditOrderBody /> : null}

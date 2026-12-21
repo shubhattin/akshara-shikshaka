@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   batchGroup,
+  batchHasScript,
+  batchScripts,
   matchBatch,
+  parseScriptFilter,
   searchWords,
   type SearchableBatch,
   type SearchableBatchItem
@@ -78,5 +81,48 @@ describe('matchBatch', () => {
         { raw: 'zz', keys: [] }
       ]).matches
     ).toBe(false);
+  });
+});
+
+describe('script filter', () => {
+  const item = (id: number, script_id: number) => ({
+    text_gesture_id: id,
+    status: 'proposed' as const,
+    text: 'क',
+    text_key: 'ka',
+    script_id
+  });
+  const batch = (items: ReturnType<typeof item>[]) => ({
+    title: 'b',
+    cancelled_at: null,
+    queued: 0,
+    running: 0,
+    proposed: 1,
+    failed: 0,
+    no_proposal: 0,
+    items
+  });
+  const devanagari = batch([item(1, 1), item(2, 1)]);
+  const mixed = batch([item(3, 1), item(4, 5)]);
+
+  it('keeps the batches with akṣaras of the script', () => {
+    expect(batchHasScript(mixed, 5)).toBe(true);
+    expect(batchHasScript(devanagari, 5)).toBe(false);
+    expect(batchHasScript(devanagari, 'all')).toBe(true);
+  });
+
+  it('counts batches per script, each batch once', () => {
+    expect(batchScripts([devanagari, mixed])).toEqual([
+      { id: 1, count: 2 },
+      { id: 5, count: 1 }
+    ]);
+  });
+
+  it('reads a stored filter, anything else as every script', () => {
+    expect(parseScriptFilter('5')).toBe(5);
+    expect(parseScriptFilter('all')).toBe('all');
+    expect(parseScriptFilter(null)).toBe('all');
+    expect(parseScriptFilter('x')).toBe('all');
+    expect(parseScriptFilter('0')).toBe('all');
   });
 });

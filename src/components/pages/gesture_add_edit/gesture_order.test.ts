@@ -2,16 +2,21 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_STROKE_COLOR } from '~/tools/stroke_data/stroke_colors';
 import type { Gesture } from '~/tools/stroke_data/types';
 import {
+  canJoinGestures,
   deleteGestureAt,
+  joinGestureWithNext,
   moveGesture,
   pinnedCanvasPaths,
   reindexGestures,
   remapAfterDelete,
+  remapAfterJoin,
   remapAfterMove,
+  remapAfterSplit,
   remapPositions,
   reverseGestureAt,
   reverseGesturePoints,
-  samePositions
+  samePositions,
+  splitGestureAt
 } from './gesture_order';
 
 const gesture = (index: number, points: Gesture['points'] = [[index, 0]]): Gesture => ({
@@ -181,5 +186,59 @@ describe('pinnedCanvasPaths', () => {
     const paths = pinnedCanvasPaths(strokes(3), new Set([2]));
     expect(paths.map((p) => p.index)).toEqual([2]);
     expect(paths[0]).not.toHaveProperty('reveal');
+  });
+});
+
+describe('splitGestureAt and joinGestureWithNext', () => {
+  const bar = gesture(
+    0,
+    Array.from({ length: 21 }, (_, i): [number, number] => [100 + i * 5, 100])
+  );
+  const stem = gesture(
+    1,
+    Array.from({ length: 11 }, (_, i): [number, number] => [200, 200 - i * 9])
+  );
+  const timedBar: Gesture = { ...bar, timings: bar.points.map((_, i) => i * 8) };
+
+  it('cuts a stroke in two halves sharing the cut point and joins them back', () => {
+    const split = splitGestureAt([timedBar, stem], 0, 8);
+    expect(split).toHaveLength(3);
+    expect(indices(split)).toEqual([0, 1, 2]);
+    expect(split[0]!.points.at(-1)).toEqual(split[1]!.points[0]);
+    expect(split[1]!.timings![0]).toBe(0);
+    const joined = joinGestureWithNext(split, 0);
+    expect(joined[0]!.points).toEqual(timedBar.points);
+    expect(joined).toHaveLength(2);
+  });
+
+  it('leaves the strokes alone when a half would be too short', () => {
+    const gestures = [bar];
+    expect(splitGestureAt(gestures, 0, 1)).toBe(gestures);
+  });
+
+  it('reverses one stroke when that is how their ends meet', () => {
+    // the stem ends at (200,110), near the bar's end (200,100): it is drawn backwards
+    expect(canJoinGestures([bar, stem], 0)).toBe(true);
+    const [joined] = joinGestureWithNext([bar, stem], 0);
+    expect(joined!.points[0]).toEqual([100, 100]);
+    expect(joined!.points.at(-1)).toEqual([200, 200]);
+    expect(joined!.points).toHaveLength(32);
+  });
+
+  it('refuses strokes whose ends are far apart', () => {
+    const far = gesture(1, [
+      [10, 10],
+      [10, 60]
+    ]);
+    expect(canJoinGestures([bar, far], 0)).toBe(false);
+    const gestures = [bar, far];
+    expect(joinGestureWithNext(gestures, 0)).toBe(gestures);
+  });
+
+  it('remaps positions after a split or a join', () => {
+    expect([0, 1, 2].map((p) => remapAfterSplit(p, 1))).toEqual([0, [1, 2], 3]);
+    // a pinned stroke split: both halves stay pinned
+    expect([...remapPositions(new Set([1, 2]), (p) => remapAfterSplit(p, 1))]).toEqual([1, 2, 3]);
+    expect([0, 1, 2, 3].map((p) => remapAfterJoin(p, 1))).toEqual([0, 1, 1, 2]);
   });
 });

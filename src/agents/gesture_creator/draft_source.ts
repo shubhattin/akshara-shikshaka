@@ -68,6 +68,9 @@ export function draftFromEdit(edit: DraftEditData): DraftSource {
  * batch proposal whose stroke order the admin already changed (`proposal:<batch item id>`). Such
  * an edit can open a new chat: there is no trace of it to find there.
  */
+/** Added to a batch proposal's summary once its stroke order was saved in review (no agent). */
+export const REORDERED_NOTE = '(Stroke order edited in review.)';
+
 export type StrokesBase =
   | { kind: 'saved'; revision: number }
   | { kind: 'transfer'; itemId: number }

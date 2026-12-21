@@ -26,7 +26,11 @@ import { z } from 'zod';
 import { useTRPC } from '~/api/client';
 import type { AppRouter } from '~/api/trpc_router';
 import type { DraftEditData, ProposedGesture } from '~/agents/gesture_creator/schemas';
-import { draftFromStrokes, type DraftSource } from '~/agents/gesture_creator/draft_source';
+import {
+  draftFromStrokes,
+  REORDERED_NOTE,
+  type DraftSource
+} from '~/agents/gesture_creator/draft_source';
 import { GesturePreview, type InspectOptions } from '~/components/gesture/GesturePreview';
 import {
   ReplayControls,
@@ -1027,7 +1031,11 @@ function useSavedOrderEdit(
   proposed: Gesture[]
 ) {
   const trpc = useTRPC();
-  const traced = latest?.kind === 'batch' && !latest.is_transfer;
+  // only a proposal whose order was saved in review can differ from its draft
+  const traced =
+    latest?.kind === 'batch' &&
+    !latest.is_transfer &&
+    latest.proposal.summary.includes(REORDERED_NOTE);
   const chatId = traced ? latest.chat_id : null;
   const toolCallId = traced ? latest.tool_call_id : null;
   const draft_q = useQuery(

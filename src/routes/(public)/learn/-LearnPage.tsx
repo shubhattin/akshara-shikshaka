@@ -390,13 +390,13 @@ const LessonsList = (props: Props & { scriptSelect: React.ReactNode }) => {
       <div className="mx-auto w-full max-w-4xl overflow-hidden rounded-2xl border border-border/70 bg-card/85 shadow-sm backdrop-blur-md">
         {/* Top bar: 1 balanced row on desktop; compact 2-row on mobile */}
         <div className="flex flex-col gap-2.5 px-3 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-4">
-          {/* Mobile row 1: Script selector + Index pill; Desktop: Script selector sits on the left */}
+          {/* Mobile row 1: Script selector + Lessons chart button; Desktop: Script selector sits on the left */}
           <div className="flex items-center justify-between gap-2 sm:contents">
             <div className="shrink-0 sm:order-1">{props.scriptSelect}</div>
             <div className="shrink-0 sm:order-3">{indexDialog}</div>
           </div>
-          {/* Wide Option C chapter field: full width on mobile row 2, fills middle on desktop */}
-          <div className="w-full min-w-0 sm:order-2 sm:flex-1">{chapterField}</div>
+          {/* Compact chapter field: full width on mobile row 2, centered fixed width on desktop */}
+          <div className="w-full min-w-0 sm:order-2 sm:w-72 md:w-82">{chapterField}</div>
         </div>
 
         {/* Hairline divider + Lessons strip */}

@@ -290,7 +290,10 @@ const LessonsList = (props: Props & { scriptSelect: React.ReactNode }) => {
                   <CommandItem
                     key={category.id}
                     value={category.name}
-                    keywords={[category.id.toString()]}
+                    keywords={[
+                      category.id.toString(),
+                      category.name.normalize('NFD').replace(/\p{Diacritic}/gu, '')
+                    ]}
                     data-checked={selectedCategoryId === category.id ? 'true' : undefined}
                     className="pr-8 hover:bg-accent hover:text-accent-foreground data-[checked=true]:font-semibold"
                     onSelect={() => {

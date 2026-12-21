@@ -4,29 +4,33 @@ import { lang_list_obj } from './lang_list';
 
 const SANSKRIT = lang_list_obj.Sanskrit;
 const chapter = (name: string) => SANSKRIT_CURRICULUM.find((c) => c.name === name)!;
-const series = () => chapter('Expansions').sections.flatMap((s) => s.rows);
+const series = () => chapter('Guṇitākṣara').sections.flatMap((s) => s.rows);
 const words = (letters: string) => letters.split(' ');
 
 describe('SANSKRIT_CURRICULUM', () => {
   it('has the four chapters in order', () => {
     expect(SANSKRIT_CURRICULUM.map((c) => c.name)).toEqual([
       'Svara',
-      'Vyanjana',
-      'Expansions',
-      'Sankhya'
+      'Vyañjana',
+      'Guṇitākṣara',
+      'Saṅkhyā'
     ]);
   });
 
-  it('teaches 16 svaras, 40 vyanjanas and 10 numbers', () => {
+  it('teaches 16 svaras, 40 vyañjanas and 10 numbers', () => {
     expect(curriculumLetters(chapter('Svara'))).toHaveLength(16);
-    expect(curriculumLetters(chapter('Vyanjana'))).toHaveLength(40);
-    expect(curriculumLetters(chapter('Sankhya'))).toHaveLength(10);
+    expect(curriculumLetters(chapter('Vyañjana'))).toHaveLength(40);
+    expect(curriculumLetters(chapter('Saṅkhyā'))).toHaveLength(10);
   });
 
-  it('keeps the vyanjana sections apart: vargas, antaḥstha, ūṣma, conjuncts, symbols', () => {
+  it('keeps the vyañjana sections apart: vargas, antaḥstha, ūṣma, saṃyukta, symbols', () => {
     expect(
-      chapter('Vyanjana').sections.map((s) => s.rows.flatMap((r) => r.letters).length)
+      chapter('Vyañjana').sections.map((s) => s.rows.flatMap((r) => r.letters).length)
     ).toEqual([25, 4, 4, 4, 3]);
+    expect(chapter('Vyañjana').sections[3]).toMatchObject({
+      title: 'Saṃyukta',
+      hint: 'conjuncts'
+    });
   });
 
   it('expands every consonant and conjunct but not the symbols', () => {
@@ -34,7 +38,9 @@ describe('SANSKRIT_CURRICULUM', () => {
     expect(rows).toHaveLength(37);
     expect(rows[0]).toMatchObject({
       base: 'क',
-      title: 'Ka-varga',
+      title: 'Kaṇṭhya',
+      subtitle: 'Ka-varga',
+      hint: 'velar',
       columns: 5,
       letters: words('का कि की कु कू कृ कॄ कॢ कॣ के कै को कौ कं कः')
     });
@@ -43,7 +49,7 @@ describe('SANSKRIT_CURRICULUM', () => {
       letters: words('खा खि खी खु खू खृ खे खै खो खौ खं खः')
     });
     expect(rows.at(-1)!.letters).toEqual(words('श्रा श्रि श्री श्रु श्रू श्रृ श्रे श्रै श्रो श्रौ श्रं श्रः'));
-    expect(curriculumLetters(chapter('Expansions'))).toHaveLength(37 * 12 + 3);
+    expect(curriculumLetters(chapter('Guṇitākṣara'))).toHaveLength(37 * 12 + 3);
   });
 
   it('has no lesson twice', () => {
@@ -64,11 +70,15 @@ describe('layoutLessons', () => {
       [words('X Y')],
       [words('ळ ॐ')]
     ]);
-    expect(sections[0]!.rows[0]).toMatchObject({ title: 'Ka-varga', hint: 'velar' });
+    expect(sections[0]!.rows[0]).toMatchObject({
+      title: 'Kaṇṭhya',
+      subtitle: 'Ka-varga',
+      hint: 'velar'
+    });
     expect(sections[1]).toMatchObject({ title: 'Antaḥstha', tone: 'rose' });
   });
 
-  it('lays Expansions out as series', () => {
+  it('lays Guṇitākṣara out as series', () => {
     const { layout, sections } = layoutLessons(words('का कि खा'), text, SANSKRIT);
     expect(layout).toBe('series');
     expect(sections[0]!.rows.map((r) => [r.base, r.lessons])).toEqual([

@@ -40,6 +40,13 @@ import { createAgentChat, liveStreaming, loadAgentMessages, requestChatStop } fr
 import { lastProposalIn } from './batch_settle';
 import { getGestureForAgent, saveProposal } from './gestures';
 import { startAgentTurn } from './run_turn';
+import { savedStrokeCount } from './stroke_count';
+import {
+  applyStrokeOrder,
+  drawnStrokes,
+  isIdentityOrder,
+  type StrokeOrderEntry
+} from '~/tools/stroke_data/stroke_order';
 import { canTrySignTransfer, trySignTransferForGesture } from './sign_transfer';
 
 type Batch = typeof agent_batches.$inferSelect;
@@ -679,6 +686,50 @@ export const rejectItem = Effect.fn('batches.reject')(function* (input: {
   return { rejected: true as const };
 });
 
+/**
+ * A proposal waiting for review with its strokes in another order, some reversed or left out
+ * (the review dialog's Fix tab, no agent). It stays to review: Accept still saves it.
+ */
+export const reorderItemProposal = Effect.fn('batches.reorder_proposal')(function* (input: {
+  itemId: number;
+  order: readonly StrokeOrderEntry[];
+}) {
+  const item = yield* findItem(input.itemId);
+  if (item.status !== 'proposed' || !item.proposal) {
+    return yield* Effect.fail(
+      ConflictError.make({ message: 'This proposal was already reviewed or replaced. Reload.' })
+    );
+  }
+  const gestures = applyStrokeOrder(item.proposal.gestures, input.order);
+  if (!gestures) {
+    return yield* Effect.fail(
+      BadRequestError.make({ message: 'That order does not match the proposal. Reload.' })
+    );
+  }
+  if (isIdentityOrder(drawnStrokes(item.proposal.gestures).length, input.order)) {
+    return yield* Effect.fail(BadRequestError.make({ message: 'The order is unchanged' }));
+  }
+  const summary = item.proposal.summary.includes(REORDERED_NOTE)
+    ? item.proposal.summary
+    : `${item.proposal.summary} ${REORDERED_NOTE}`.trim();
+  const [updated] = yield* dbRun('batches.reorder_proposal', (client) =>
+    client
+      .update(agent_batch_items)
+      .set({ proposal: { ...item.proposal!, gestures, summary } })
+      // a run or review that landed meanwhile wins
+      .where(and(eq(agent_batch_items.id, item.id), eq(agent_batch_items.status, 'proposed')))
+      .returning({ id: agent_batch_items.id })
+  );
+  if (!updated) {
+    return yield* Effect.fail(
+      ConflictError.make({ message: 'This proposal was already reviewed or replaced. Reload.' })
+    );
+  }
+  return { reordered: true as const };
+});
+
+const REORDERED_NOTE = '(Stroke order edited in review.)';
+
 // ---------------------------------------------------------------- monitoring
 
 const countsSelect = {
@@ -746,8 +797,38 @@ export const listBatches = Effect.fn('batches.list')(function* () {
       .orderBy(desc(agent_batches.created_at))
       .limit(100)
   );
+  const batchIds = rows.map((row) => row.id);
+  // the akṣaras of each batch (for searching inside batches and the card's preview)
+  const itemRows =
+    batchIds.length === 0
+      ? []
+      : yield* dbRun('batches.list_items', (client) =>
+          client
+            .select({
+              batch_id: agent_batch_items.batch_id,
+              text_gesture_id: agent_batch_items.text_gesture_id,
+              status: agent_batch_items.status,
+              text: text_gestures.text,
+              text_key: text_gestures.text_key,
+              script_id: text_gestures.script_id
+            })
+            .from(agent_batch_items)
+            .innerJoin(text_gestures, eq(text_gestures.id, agent_batch_items.text_gesture_id))
+            .where(inArray(agent_batch_items.batch_id, batchIds))
+            .orderBy(asc(agent_batch_items.id))
+        );
+  const itemsByBatch = new Map<number, Omit<(typeof itemRows)[number], 'batch_id'>[]>();
+  for (const { batch_id, ...item } of itemRows) {
+    const list = itemsByBatch.get(batch_id);
+    if (list) list.push(item);
+    else itemsByBatch.set(batch_id, [item]);
+  }
   const names = yield* userNames([...new Set(rows.map((row) => row.user_id))]);
-  return rows.map((row) => ({ ...row, user_name: names.get(row.user_id) ?? null }));
+  return rows.map((row) => ({
+    ...row,
+    user_name: names.get(row.user_id) ?? null,
+    items: itemsByBatch.get(row.id) ?? []
+  }));
 });
 
 /**
@@ -787,6 +868,8 @@ export const getBatch = Effect.fn('batches.get')(function* (batchId: number) {
           based_on_revision: agent_batch_items.based_on_revision,
           applied_revision: agent_batch_items.applied_revision,
           current_revision: text_gestures.revision,
+          strokes: savedStrokeCount,
+          gesture_updated_at: text_gestures.updated_at,
           started_at: agent_batch_items.started_at,
           finished_at: agent_batch_items.finished_at,
           reviewed_at: agent_batch_items.reviewed_at,

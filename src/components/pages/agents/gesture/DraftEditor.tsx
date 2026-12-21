@@ -26,8 +26,10 @@ import {
   MousePointer2Icon,
   PlayIcon,
   RotateCcwIcon,
+  SaveIcon,
   ScissorsIcon,
   SendIcon,
+  SparklesIcon,
   SquareIcon,
   Trash2Icon,
   TriangleAlertIcon,
@@ -42,9 +44,11 @@ import {
 } from '~/agents/gesture_creator/schemas';
 import { Button } from '~/components/ui/button';
 import { Input } from '~/components/ui/input';
+import { Spinner } from '~/components/ui/spinner';
 import { Textarea } from '~/components/ui/textarea';
 import { DictateButton, withDictation } from '~/components/voice/DictateButton';
 import { cn } from '~/lib/utils';
+import type { StrokeOrderEntry } from '~/tools/stroke_data/stroke_order';
 import { GESTURE_GAP_DURATION } from '~/tools/stroke_data/types';
 import { useOptionalAgentChatContext } from '../chat/agent_chat_context';
 import { DraftCanvas, type DraftPlayback, type DraftTool } from './DraftCanvas';
@@ -164,6 +168,7 @@ function StrokeRow({
   highlighted,
   disabled,
   canJoinNext,
+  showJoin,
   onHover,
   onReverse,
   onJoinNext,
@@ -174,6 +179,8 @@ function StrokeRow({
   highlighted: boolean;
   disabled: boolean;
   canJoinNext: boolean;
+  /** Joining needs the agent (it retraces the strokes): hidden while only reordering */
+  showJoin: boolean;
   onHover: (index: number | null) => void;
   onReverse: () => void;
   onJoinNext: () => void;
@@ -240,6 +247,7 @@ function StrokeRow({
       <Button
         size="icon-xs"
         variant="ghost"
+        className={cn(!showJoin && 'hidden')}
         title={
           canJoinNext
             ? 'Join with the next stroke into one (reverses one of them if their ends only meet that way)'
@@ -335,17 +343,20 @@ function CanvasToolbar({
   onTool,
   playing,
   onPlay,
-  disabled
+  disabled,
+  agentTools
 }: {
   tool: DraftTool;
   onTool: (tool: DraftTool) => void;
   playing: boolean;
   onPlay: () => void;
   disabled: boolean;
+  /** Split and Mark area (they need the agent) */
+  agentTools: boolean;
 }) {
   return (
     <div className="flex flex-wrap gap-1">
-      {TOOLS.map((t) => (
+      {TOOLS.filter((t) => agentTools || t.tool === 'look').map((t) => (
         <Button
           key={t.tool}
           size="xs"
@@ -400,11 +411,151 @@ function footerHint(state: {
     : 'The agent keeps your changes and fixes what you marked.';
 }
 
+/**
+ * Strokes with no agent trace behind them (saved, or transferred without an LLM): reordering,
+ * reversing and deleting save without the agent; the agent's tools (split, join, marks, notes)
+ * wait until the admin starts an agent chat.
+ */
+export type DraftLocalSave = {
+  /** What saving does, e.g. "Saves a new version" */
+  hint: string;
+  pending: boolean;
+  /** Null when this draft can't be saved without the agent */
+  onSave: ((order: StrokeOrderEntry[]) => void) | null;
+  agentStarted: boolean;
+  onStartAgent: () => void;
+  /** An agent chat for this gesture exists (the button continues it) */
+  hasChat: boolean;
+};
+
+/** The strokes are only reordered, reversed or deleted (nothing split or joined). */
+const isOrderOnly = (strokes: DraftStroke[]) =>
+  strokes.every((s) => s.origin.from.length === 1 && !s.origin.split_part);
+
+const strokeOrderOf = (strokes: DraftStroke[]): StrokeOrderEntry[] =>
+  strokes.map((s) => ({ from: s.origin.from[0]!, reversed: s.origin.reversed }));
+
+function localHint(state: {
+  replying: boolean;
+  unchanged: boolean;
+  canSave: boolean;
+  hint: string;
+}) {
+  if (state.replying) return 'An agent is working on it: available when it finishes.';
+  if (!state.canSave) return 'Start an agent chat to fix it: mark areas, split, join, add notes.';
+  if (state.unchanged) return 'Drag rows to reorder; ⇄ reverses a stroke. No agent needed.';
+  return `${state.hint} No agent, no cost.`;
+}
+
+/** Save the new order without the agent: only for strokes reordered, reversed or deleted. */
+function SaveOrderButton({
+  strokes,
+  onSave,
+  pending,
+  hint,
+  primary,
+  disabled,
+  onStop
+}: {
+  strokes: DraftStroke[];
+  onSave: (order: StrokeOrderEntry[]) => void;
+  pending: boolean;
+  hint: string;
+  primary: boolean;
+  /** Nothing to save yet, or an agent or playback is busy */
+  disabled: boolean;
+  onStop: () => void;
+}) {
+  const orderOnly = isOrderOnly(strokes);
+  const canSave = !disabled && !pending && orderOnly && strokes.length > 0;
+  return (
+    <Button
+      size="sm"
+      variant={primary ? 'default' : 'outline'}
+      disabled={!canSave}
+      title={orderOnly ? hint : 'Split or joined strokes need the agent: send them instead'}
+      onClick={() => {
+        if (!canSave) return;
+        onStop();
+        onSave(strokeOrderOf(strokes));
+      }}
+    >
+      {pending ? <Spinner className="size-3.5" /> : <SaveIcon />}
+      Save order
+    </Button>
+  );
+}
+
+/** Save order (no agent), Send to agent or Start agent chat, Reset, and what they will do. */
+function DraftFooter({
+  strokes,
+  unchanged,
+  dirty,
+  notes,
+  replying,
+  playing,
+  local,
+  onSend,
+  onReset,
+  onStop
+}: {
+  strokes: DraftStroke[];
+  unchanged: boolean;
+  dirty: boolean;
+  notes: boolean;
+  replying: boolean;
+  playing: boolean;
+  local: DraftLocalSave | undefined;
+  onSend: () => void;
+  onReset: () => void;
+  onStop: () => void;
+}) {
+  const agentTools = !local || local.agentStarted;
+  return (
+    <div className="mt-auto flex flex-wrap items-center gap-2">
+      {local?.onSave ? (
+        <SaveOrderButton
+          strokes={strokes}
+          onSave={local.onSave}
+          pending={local.pending}
+          hint={local.hint}
+          primary={!agentTools}
+          disabled={unchanged || replying || playing}
+          onStop={onStop}
+        />
+      ) : null}
+      {agentTools ? (
+        <Button size="sm" onClick={onSend} disabled={!dirty || replying || strokes.length === 0}>
+          <SendIcon />
+          Send to agent
+        </Button>
+      ) : (
+        <Button size="sm" variant="outline" onClick={local.onStartAgent} disabled={replying}>
+          <SparklesIcon />
+          {local.hasChat ? 'Continue with agent' : 'Start agent chat'}
+        </Button>
+      )}
+      {dirty ? (
+        <Button size="sm" variant="ghost" onClick={onReset}>
+          <RotateCcwIcon />
+          Reset
+        </Button>
+      ) : null}
+      <span className="text-xs text-muted-foreground">
+        {local && !agentTools
+          ? localHint({ replying, unchanged, canSave: !!local.onSave, hint: local.hint })
+          : footerHint({ replying, dirty, unchanged, notes })}
+      </span>
+    </div>
+  );
+}
+
 export function DraftEditor({
   source,
   title,
   onSend,
-  replying: replyingProp
+  replying: replyingProp,
+  local
 }: {
   source: DraftSource;
   title: string;
@@ -412,6 +563,8 @@ export function DraftEditor({
   onSend?: (edit: DraftEditData, note: string) => void;
   /** The agent is replying (outside a chat): sending waits */
   replying?: boolean;
+  /** Strokes with no trace: save the order without the agent (see `DraftLocalSave`) */
+  local?: DraftLocalSave;
 }) {
   const chat = useOptionalAgentChatContext();
   const replying = replyingProp ?? chat?.replying ?? false;
@@ -471,6 +624,8 @@ export function DraftEditor({
     sendDraftEdit(buildDraftEdit(source, strokes, marks), note.trim());
   };
 
+  const agentTools = !local || local.agentStarted;
+
   const hint = TOOLS.find((t) => t.tool === tool)!.hint;
 
   return (
@@ -493,6 +648,7 @@ export function DraftEditor({
             playing={!!playback}
             onPlay={() => (playback ? stop() : play())}
             disabled={playing}
+            agentTools={agentTools}
           />
           <DraftCanvas
             strokes={strokes}
@@ -525,6 +681,7 @@ export function DraftEditor({
                     highlighted={highlight === index}
                     disabled={playing}
                     canJoinNext={canJoinStrokes(stroke, strokes[index + 1])}
+                    showJoin={agentTools}
                     onHover={setHighlight}
                     onReverse={() => update(index, [reverseStroke(stroke)])}
                     onJoinNext={() => update(index, [joinStrokes(stroke, strokes[index + 1]!)], 2)}
@@ -557,7 +714,7 @@ export function DraftEditor({
               ))}
             </ul>
           ) : null}
-          <div className="relative">
+          <div className={cn('relative', !agentTools && 'hidden')}>
             <Textarea
               value={note}
               onChange={(event) => setNote(event.target.value)}
@@ -571,21 +728,18 @@ export function DraftEditor({
               className="absolute right-1.5 bottom-1.5"
             />
           </div>
-          <div className="mt-auto flex flex-wrap items-center gap-2">
-            <Button size="sm" onClick={send} disabled={!dirty || replying || strokes.length === 0}>
-              <SendIcon />
-              Send to agent
-            </Button>
-            {dirty ? (
-              <Button size="sm" variant="ghost" onClick={reset}>
-                <RotateCcwIcon />
-                Reset
-              </Button>
-            ) : null}
-            <span className="text-xs text-muted-foreground">
-              {footerHint({ replying, dirty, unchanged, notes: marks.length > 0 || !!note.trim() })}
-            </span>
-          </div>
+          <DraftFooter
+            strokes={strokes}
+            unchanged={unchanged}
+            dirty={dirty}
+            notes={marks.length > 0 || !!note.trim()}
+            replying={replying}
+            playing={playing}
+            local={local}
+            onSend={send}
+            onReset={reset}
+            onStop={stop}
+          />
         </div>
       </div>
     </section>

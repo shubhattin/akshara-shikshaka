@@ -1,5 +1,5 @@
 import { Effect } from 'effect';
-import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import {
   agent_batch_items,
   agent_batches,
@@ -27,6 +27,7 @@ import {
 import {
   draftFromEdit,
   draftFromTrace,
+  parseStrokesBaseId,
   type DraftSource
 } from '~/agents/gesture_creator/draft_source';
 import type { AgentUIMessage } from '~/agents/ui_message';
@@ -40,6 +41,12 @@ import {
   loadAgentMessages
 } from './chat_store';
 import { savedStrokeCount } from './stroke_count';
+import {
+  applyStrokeOrder,
+  drawnStrokes,
+  isIdentityOrder,
+  type StrokeOrderEntry
+} from '~/tools/stroke_data/stroke_order';
 
 /** Display names for admin ids; history still shows (without names) if the lookup fails. */
 const userNames = (ids: (string | null)[]) =>
@@ -168,6 +175,38 @@ export const revertGestureRevision = Effect.fn('gesture_review.revert')(function
     textCenterOffset: revision.text_center_offset,
     expectedRevision: input.expectedRevision,
     provenance: { source: 'revert', userId: input.userId, revertedFrom: revision.id }
+  });
+});
+
+/**
+ * The saved strokes in another order, some reversed or left out (the review dialog's Fix tab,
+ * no agent): saved as a new version, as a manual save.
+ */
+export const reorderSavedStrokes = Effect.fn('gesture_review.reorder_saved')(function* (input: {
+  gestureId: number;
+  order: readonly StrokeOrderEntry[];
+  expectedRevision: number;
+  userId: string;
+}) {
+  const current = yield* getGestureForAgent(input.gestureId);
+  const gestures = applyStrokeOrder(current.gestures, input.order);
+  if (!gestures) {
+    return yield* Effect.fail(
+      BadRequestError.make({ message: 'That order does not match the saved strokes. Reload.' })
+    );
+  }
+  if (isIdentityOrder(drawnStrokes(current.gestures).length, input.order)) {
+    return yield* Effect.fail(BadRequestError.make({ message: 'The order is unchanged' }));
+  }
+  return yield* editTextGestureData({
+    id: current.id,
+    uuid: current.uuid,
+    gestures,
+    fontFamily: current.font_family,
+    fontSize: current.font_size,
+    textCenterOffset: current.text_center_offset,
+    expectedRevision: input.expectedRevision,
+    provenance: { source: 'manual', userId: input.userId }
   });
 });
 
@@ -549,38 +588,65 @@ function steerParts(draftEdit: DraftEditData | undefined, text: string): AgentUI
   return parts;
 }
 
+/** Reviewed items: steering one again from its batch brings it back to that batch's board. */
+const REVIEWED_STATUSES = ['applied', 'rejected', 'superseded'] as const;
+
 /**
- * A zero-LLM transfer has no chat: when it is steered, its batch item follows the steering chat,
- * so the new proposal lands on the batch board in its place (see `followNewChatProposal`).
+ * The batch item a steering chat's next proposal should land on, so it comes back to the batch
+ * board for review (see `followNewChatProposal`): a zero-LLM transfer (it has no chat), or —
+ * when steered from that batch — an item already reviewed whose own chat is not this one (the
+ * admin is working on an approved gesture again, in a newer chat).
  */
 const linkChatlessBatchItem = Effect.fn('gesture_review.steer_link_item')(function* (input: {
   gestureId: number;
   chatId: string;
   batchId?: number;
 }) {
-  const [chatless] = yield* dbRun('gesture_review.steer_chatless_item', (client) =>
+  const relinkable = or(
+    isNull(agent_batch_items.chat_id),
+    input.batchId !== undefined
+      ? and(
+          inArray(agent_batch_items.status, [...REVIEWED_STATUSES]),
+          sql`${agent_batch_items.chat_id} is distinct from ${input.chatId}`
+        )
+      : undefined
+  );
+  const [item] = yield* dbRun('gesture_review.steer_chatless_item', (client) =>
     client
       .select({ id: agent_batch_items.id })
       .from(agent_batch_items)
       .where(
         and(
           eq(agent_batch_items.text_gesture_id, input.gestureId),
-          isNull(agent_batch_items.chat_id),
           inArray(agent_batch_items.status, [...SETTLED_WITH_PROPOSAL]),
+          relinkable,
           input.batchId !== undefined ? eq(agent_batch_items.batch_id, input.batchId) : undefined
         )
       )
       .orderBy(desc(agent_batch_items.id))
       .limit(1)
   );
-  if (!chatless) return;
+  if (!item) return;
   yield* dbRun('gesture_review.steer_link_item', (client) =>
     client
       .update(agent_batch_items)
       .set({ chat_id: input.chatId })
-      .where(and(eq(agent_batch_items.id, chatless.id), isNull(agent_batch_items.chat_id)))
+      .where(and(eq(agent_batch_items.id, item.id), relinkable))
   );
 });
+
+/**
+ * A draft edit of a trace must be sent to the chat holding that trace; an edit of saved or
+ * transferred strokes starts from no trace, so any focused chat (or a new one) takes it.
+ */
+function draftEditOutOfChat(
+  draftEdit: DraftEditData | undefined,
+  targetChatId: string | null,
+  requestedChatId: string | null | undefined
+) {
+  if (!draftEdit || parseStrokesBaseId(draftEdit.base_id) !== null) return false;
+  return !targetChatId || targetChatId !== requestedChatId;
+}
 
 /**
  * Validate and prepare a focused chat for steering a gesture from the Review Dialog: a note, an
@@ -659,7 +725,7 @@ export const prepareSteerGestureRun = Effect.fn('gesture_review.prepare_steer')(
     }
   }
 
-  if (input.draftEdit && (!targetChatId || targetChatId !== input.chatId)) {
+  if (draftEditOutOfChat(input.draftEdit, targetChatId, input.chatId)) {
     return yield* Effect.fail(
       BadRequestError.make({
         message: 'The draft you edited is no longer in its chat. Steer with a note instead.'

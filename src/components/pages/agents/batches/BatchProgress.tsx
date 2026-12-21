@@ -5,12 +5,19 @@ import { STATUS_BAR_FILL } from './BatchStatusBadge';
 export type BatchCounts = Record<BatchItemStatus, number> & { total: number };
 
 /** Stacked bar of every item state, with a per-state count row below it. */
-export function BatchProgress({ counts }: { counts: BatchCounts }) {
+export function BatchProgress({
+  counts,
+  compact = false
+}: {
+  counts: BatchCounts;
+  /** Only the bar (thinner), no count row */
+  compact?: boolean;
+}) {
   const total = Math.max(1, counts.total);
   return (
     <div className="flex flex-col gap-1.5">
       <div
-        className="flex h-2 overflow-hidden rounded-full bg-muted"
+        className={cn('flex overflow-hidden rounded-full bg-muted', compact ? 'h-1.5' : 'h-2')}
         role="img"
         aria-label={`${counts.total} items: ${BATCH_ITEM_STATUSES.map((status) => `${counts[status]} ${BATCH_ITEM_STATUS_META[status].label}`).join(', ')}`}
       >
@@ -25,7 +32,12 @@ export function BatchProgress({ counts }: { counts: BatchCounts }) {
           ) : null
         )}
       </div>
-      <p className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+      <p
+        className={cn(
+          'flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground',
+          compact && 'hidden'
+        )}
+      >
         {BATCH_ITEM_STATUSES.map((status) =>
           counts[status] > 0 ? (
             <span key={status} title={BATCH_ITEM_STATUS_META[status].hint}>

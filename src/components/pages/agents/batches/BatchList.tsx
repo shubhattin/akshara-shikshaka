@@ -1,15 +1,37 @@
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { SparklesIcon } from 'lucide-react';
 import { useTRPC } from '~/api/client';
+import type { AppRouter } from '~/api/trpc_router';
 import { agent_model_id_schema, AGENT_MODELS } from '~/agents/models';
+import { LipiSearchInput, useLipiTyping } from '~/components/LipiSearchInput';
 import { Button } from '~/components/ui/button';
 import { Skeleton } from '~/components/ui/skeleton';
+import { Tabs, TabsList, TabsTrigger } from '~/components/ui/tabs';
+import { useStoredValue } from '~/hooks/use_stored_value';
+import { cn } from '~/lib/utils';
+import { get_script_from_id } from '~/state/lang_list';
+import type { inferRouterOutputs } from '@trpc/server';
 import { MobileHistoryButton } from '../sidebar/AgentsSidebar';
 import { timeAgo } from '../gesture_hub/time';
 import { useReviewDialog } from '../review/ReviewDialogContext';
 import { BatchProgress } from './BatchProgress';
 import { formatUsd } from './batch_format';
+import { batchGroup, matchBatch, type BatchGroup } from './batch_search';
+import { InfoPopover } from './InfoPopover';
+import { useSearchTokens } from './use_batch_search';
+
+type RouterOutputs = inferRouterOutputs<AppRouter>;
+type BatchRow = RouterOutputs['agents']['list_batches'][number];
+type ListFilter = BatchGroup | 'all';
+
+const FILTER_KEY = 'agent_batch_list_filter';
+/** Akṣaras shown on a card before "+N" */
+const PREVIEW_ITEMS = 18;
+
+const isFilter = (value: string | null): value is ListFilter =>
+  value === 'open' || value === 'completed' || value === 'all';
 
 /** Label of a stored model, or the raw id when it no longer exists. */
 function modelLabel(model: string): string {
@@ -17,7 +39,138 @@ function modelLabel(model: string): string {
   return parsed.success ? AGENT_MODELS[parsed.data].label : model;
 }
 
-/** Every batch, newest first, with its progress. Polls while any batch still runs. */
+function BatchStatePill({ batch }: { batch: BatchRow }) {
+  const active = batch.queued + batch.running > 0;
+  const [label, style] = batch.cancelled_at
+    ? ['Cancelled', 'border-border text-muted-foreground']
+    : active
+      ? ['Running', 'border-blue-500/40 text-blue-700 dark:text-blue-400']
+      : batch.proposed > 0
+        ? ['Needs review', 'border-amber-500/40 text-amber-700 dark:text-amber-300']
+        : ['Done', 'border-emerald-500/40 text-emerald-700 dark:text-emerald-400'];
+  return (
+    <span
+      className={cn(
+        'shrink-0 rounded-md border px-1.5 py-px text-[11px] leading-4 font-medium',
+        style
+      )}
+    >
+      {label}
+    </span>
+  );
+}
+
+/** The batch's akṣaras; those waiting for review stand out, search hits are ringed. */
+function AksharaStrip({
+  items,
+  matched
+}: {
+  items: BatchRow['items'];
+  matched: ReadonlySet<number>;
+}) {
+  // search hits first, so a match is never hidden behind "+N"
+  const ordered =
+    matched.size > 0
+      ? [
+          ...items.filter((item) => matched.has(item.text_gesture_id)),
+          ...items.filter((item) => !matched.has(item.text_gesture_id))
+        ]
+      : items;
+  const shown = ordered.slice(0, PREVIEW_ITEMS);
+  const rest = ordered.length - shown.length;
+  return (
+    <ul className="flex flex-wrap gap-1" aria-label="Akṣaras in this batch">
+      {shown.map((item) => (
+        <li
+          key={`${item.text_gesture_id}`}
+          title={item.status === 'proposed' ? `${item.text} · to review` : item.text}
+          className={cn(
+            'grid h-7 min-w-7 place-items-center rounded-md border px-1 text-base leading-none',
+            item.status === 'proposed'
+              ? 'border-amber-500/50 bg-amber-500/10 text-foreground'
+              : item.status === 'failed' || item.status === 'no_proposal'
+                ? 'border-destructive/40 text-foreground/80'
+                : 'border-border/60 text-foreground/80',
+            matched.has(item.text_gesture_id) && 'ring-2 ring-primary/70'
+          )}
+        >
+          {item.text}
+        </li>
+      ))}
+      {rest > 0 ? (
+        <li className="grid h-7 place-items-center px-1 text-xs text-muted-foreground">+{rest}</li>
+      ) : null}
+    </ul>
+  );
+}
+
+function BatchCard({ batch, matched }: { batch: BatchRow; matched: ReadonlySet<number> }) {
+  const done = batch.applied + batch.rejected + batch.superseded;
+  const issues = batch.failed + batch.no_proposal;
+  const scripts = [...new Set(batch.items.map((item) => item.script_id))]
+    .map((id) => get_script_from_id(id) ?? String(id))
+    .join(', ');
+  const title = batch.title || `Batch #${batch.id}`;
+  return (
+    <li className="group relative flex flex-col gap-2.5 rounded-xl border border-border/60 bg-card/40 p-3 transition-colors focus-within:border-primary/60 hover:border-border hover:bg-card">
+      <div className="flex items-start gap-2">
+        <Link
+          to="/admin/agents/batches/$batchId"
+          params={{ batchId: String(batch.id) }}
+          className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground no-underline after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none"
+        >
+          {title}
+        </Link>
+        <BatchStatePill batch={batch} />
+        <InfoPopover
+          label={`Details of ${title}`}
+          rows={[
+            { label: 'Model', value: modelLabel(batch.model) },
+            { label: 'Spent', value: formatUsd(batch.cost) },
+            batch.budget_usd !== null && { label: 'Budget', value: formatUsd(batch.budget_usd) },
+            { label: 'Runs at once', value: batch.parallelism },
+            scripts && { label: 'Scripts', value: scripts },
+            { label: 'Started by', value: batch.user_name ?? 'Admin' },
+            { label: 'Created', value: new Date(batch.created_at).toLocaleString() },
+            { label: 'Done', value: `${done} / ${batch.total}` },
+            issues > 0 && { label: 'Failed / no proposal', value: issues },
+            batch.cancelled_at && {
+              label: 'Cancelled',
+              value: new Date(batch.cancelled_at).toLocaleString()
+            }
+          ]}
+        />
+      </div>
+      <AksharaStrip items={batch.items} matched={matched} />
+      <BatchProgress counts={batch} compact />
+      <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+        {batch.proposed > 0 ? (
+          <span className="rounded-md bg-amber-500/15 px-1.5 py-px font-medium text-amber-800 dark:text-amber-300">
+            {batch.proposed} to review
+          </span>
+        ) : null}
+        {batch.queued + batch.running > 0 ? (
+          <span className="text-blue-700 dark:text-blue-400">
+            {batch.queued + batch.running} running
+          </span>
+        ) : null}
+        {issues > 0 && !batch.cancelled_at ? (
+          <span className="text-destructive">{issues} need a re-run</span>
+        ) : null}
+        <span className="tabular-nums">
+          {done}/{batch.total} done
+        </span>
+        <span className="ml-auto">{timeAgo(batch.created_at)}</span>
+      </p>
+    </li>
+  );
+}
+
+/**
+ * Every batch as a card, open ones first by default (completed ones a tab away), searchable by
+ * title or by the akṣaras inside (natively, with Lipi Lekhika, or in plain Roman letters).
+ * Polls while any batch still runs.
+ */
 export function BatchList() {
   const trpc = useTRPC();
   const { openNewBatch } = useReviewDialog();
@@ -28,6 +181,23 @@ export function BatchList() {
     })
   );
   const batches = batches_q.data ?? [];
+
+  const [query, setQuery] = useState('');
+  const typing = useLipiTyping('agent_batch_search');
+  const tokens = useSearchTokens(query, typing.enabled ? typing.script : null);
+  const [storedFilter, storeFilter] = useStoredValue(FILTER_KEY);
+  const filter: ListFilter = isFilter(storedFilter) ? storedFilter : 'open';
+
+  const searched = batches
+    .map((batch) => ({ batch, match: matchBatch(batch, tokens), group: batchGroup(batch) }))
+    .filter((row) => row.match.matches);
+  const counts = {
+    open: searched.filter((row) => row.group === 'open').length,
+    completed: searched.filter((row) => row.group === 'completed').length,
+    all: searched.length
+  };
+  const shown = searched.filter((row) => filter === 'all' || row.group === filter);
+  const otherFilter: BatchGroup = filter === 'completed' ? 'open' : 'completed';
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -40,11 +210,43 @@ export function BatchList() {
         </Button>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex w-full max-w-4xl flex-col gap-3 px-4 py-4">
+        <div className="mx-auto flex w-full max-w-5xl flex-col gap-3 px-4 py-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <LipiSearchInput
+              value={query}
+              onChange={setQuery}
+              typing={typing}
+              placeholder="Search batches or akṣaras (gha, कू …)"
+              className="min-w-64 flex-1"
+            />
+            <Tabs value={filter} onValueChange={(value) => storeFilter(String(value))}>
+              <TabsList>
+                <TabsTrigger value="open">
+                  Open
+                  <span className="ml-1 text-xs text-muted-foreground tabular-nums">
+                    {counts.open}
+                  </span>
+                </TabsTrigger>
+                <TabsTrigger value="completed">
+                  Completed
+                  <span className="ml-1 text-xs text-muted-foreground tabular-nums">
+                    {counts.completed}
+                  </span>
+                </TabsTrigger>
+                <TabsTrigger value="all">
+                  All
+                  <span className="ml-1 text-xs text-muted-foreground tabular-nums">
+                    {counts.all}
+                  </span>
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
+          </div>
+
           {batches_q.isPending ? (
-            <div className="flex flex-col gap-1.5">
-              {Array.from({ length: 5 }, (_, i) => (
-                <Skeleton key={i} className="h-20 w-full" />
+            <div className="grid gap-2 md:grid-cols-2">
+              {Array.from({ length: 4 }, (_, i) => (
+                <Skeleton key={i} className="h-36 w-full rounded-xl" />
               ))}
             </div>
           ) : batches.length === 0 ? (
@@ -57,50 +259,26 @@ export function BatchList() {
                 Start a batch
               </Button>
             </div>
+          ) : shown.length === 0 ? (
+            <div className="flex flex-col items-center gap-2 py-12 text-center text-sm text-muted-foreground">
+              <p>
+                {query.trim()
+                  ? `No ${filter === 'all' ? '' : `${filter} `}batch matches “${query.trim()}”.`
+                  : filter === 'open'
+                    ? 'Nothing open: every batch is reviewed.'
+                    : 'No completed batches yet.'}
+              </p>
+              {filter !== 'all' && counts[otherFilter] > 0 ? (
+                <Button size="sm" variant="outline" onClick={() => storeFilter(otherFilter)}>
+                  Show {counts[otherFilter]} {otherFilter}
+                </Button>
+              ) : null}
+            </div>
           ) : (
-            <ul className="flex flex-col gap-2">
-              {batches.map((batch) => {
-                const active = batch.queued + batch.running > 0;
-                const done = batch.applied + batch.rejected + batch.superseded;
-                return (
-                  <li key={batch.id}>
-                    <Link
-                      to="/admin/agents/batches/$batchId"
-                      params={{ batchId: String(batch.id) }}
-                      className="flex flex-col gap-2 rounded-lg border border-border/60 px-3 py-2 no-underline hover:border-border"
-                    >
-                      <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                        <span className="text-sm font-medium text-foreground">
-                          {batch.title || `Batch #${batch.id}`}
-                        </span>
-                        <span
-                          className={
-                            batch.cancelled_at
-                              ? 'rounded-md border border-border px-1.5 py-px text-[11px] leading-4 font-medium text-muted-foreground'
-                              : active
-                                ? 'rounded-md border border-blue-500/40 px-1.5 py-px text-[11px] leading-4 font-medium text-blue-700 dark:text-blue-400'
-                                : 'rounded-md border border-emerald-500/40 px-1.5 py-px text-[11px] leading-4 font-medium text-emerald-700 dark:text-emerald-400'
-                          }
-                        >
-                          {batch.cancelled_at ? 'Cancelled' : active ? 'Running' : 'Done'}
-                        </span>
-                        <span className="text-xs text-muted-foreground">
-                          {batch.user_name ?? 'Admin'} · {timeAgo(batch.created_at)} ·{' '}
-                          {modelLabel(batch.model)}
-                        </span>
-                      </span>
-                      <BatchProgress counts={batch} />
-                      <span className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
-                        <span>
-                          {batch.proposed} to review · {batch.failed} failed · {done}/{batch.total}{' '}
-                          done
-                        </span>
-                        <span className="ml-auto">{formatUsd(batch.cost)} spent</span>
-                      </span>
-                    </Link>
-                  </li>
-                );
-              })}
+            <ul className="grid gap-2 md:grid-cols-2">
+              {shown.map(({ batch, match }) => (
+                <BatchCard key={batch.id} batch={batch} matched={match.matchedGestureIds} />
+              ))}
             </ul>
           )}
         </div>

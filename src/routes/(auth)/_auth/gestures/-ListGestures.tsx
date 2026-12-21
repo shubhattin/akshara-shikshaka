@@ -16,6 +16,7 @@ import {
   lang_list_obj,
   script_list_obj,
   type lang_list_type,
+  get_script_from_id,
   type script_list_type
 } from '~/state/lang_list';
 import Cookie from 'js-cookie';
@@ -25,7 +26,7 @@ import type { lesson_categories } from '~/db/schema';
 import type { InferSelectModel } from 'drizzle-orm';
 import { useHydrateAtoms } from 'jotai/react/utils';
 import { atom, useAtom } from 'jotai';
-import { ChevronsUpDown, SplineIcon, TypeIcon, type LucideIcon } from 'lucide-react';
+import { ChevronsUpDown, DownloadIcon, SplineIcon, TypeIcon, type LucideIcon } from 'lucide-react';
 import {
   Command,
   CommandEmpty,
@@ -39,6 +40,7 @@ import { TiEdit } from 'react-icons/ti';
 import { atomWithStorage } from 'jotai/utils';
 import { cn } from '~/lib/utils';
 import { buttonVariants } from '~/components/ui/button';
+import { GestureSheetDialog } from '~/components/pages/gesture_sheet/GestureSheetDialog';
 import { GestureCard, GestureCardSkeleton, type CardLayers } from './-GestureCard';
 
 type CategoryModel = Pick<InferSelectModel<typeof lesson_categories>, 'id' | 'name' | 'order'>;
@@ -256,7 +258,14 @@ function ListGestures({
               ))}
             </div>
           ) : category_gestures_q.data ? (
-            <DisplayGesturesSection data={category_gestures_q.data} />
+            <DisplayGesturesSection
+              data={category_gestures_q.data}
+              scriptName={get_script_from_id(scriptId) ?? 'Script'}
+              categoryName={
+                categories.find((c) => c.id === selectedCategoryID)?.name ??
+                (selectedCategoryID === 0 ? 'Uncategorized' : 'Gestures')
+              }
+            />
           ) : null}
         </div>
       )}
@@ -310,8 +319,18 @@ const CARD_LAYERS = [
   hint: string;
 }[];
 
-function DisplayGesturesSection({ data }: { data: { type: string; gestures: GestureItem[] } }) {
+function DisplayGesturesSection({
+  data,
+  scriptName,
+  categoryName
+}: {
+  data: { type: string; gestures: GestureItem[] };
+  /** For the stroke order sheet's title and file name */
+  scriptName: string;
+  categoryName: string;
+}) {
   const [filter, setFilter] = useState<StrokeFilter>('all');
+  const [sheetOpen, setSheetOpen] = useState(false);
   const [layers, setLayers] = useState<CardLayers>(DEFAULT_CARD_LAYERS);
   const total = data.gestures.length;
   const recorded = data.gestures.filter((g) => g.stroke_count > 0).length;
@@ -379,7 +398,25 @@ function DisplayGesturesSection({ data }: { data: { type: string; gestures: Gest
             </Button>
           ))}
         </div>
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-8"
+          disabled={recorded === 0}
+          title="Download a printable stroke order sheet of these gestures"
+          onClick={() => setSheetOpen(true)}
+        >
+          <DownloadIcon data-icon="inline-start" />
+          Download
+        </Button>
       </div>
+      <GestureSheetDialog
+        open={sheetOpen}
+        onOpenChange={setSheetOpen}
+        gestures={sections.flatMap((sec) => sec.items)}
+        scriptName={scriptName}
+        categoryName={categoryName}
+      />
 
       {sections.map((sec) => {
         const items = sec.items.filter(matches);

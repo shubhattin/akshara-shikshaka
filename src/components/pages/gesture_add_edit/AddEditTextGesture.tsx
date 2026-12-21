@@ -44,7 +44,8 @@ import {
   MdDragHandle,
   MdReplay,
   MdEdit,
-  MdSwapHoriz
+  MdSwapHoriz,
+  MdLowPriority
 } from 'react-icons/md';
 import { toast } from 'sonner';
 import { ArrowUpRight, Check } from 'lucide-react';
@@ -64,7 +65,6 @@ import {
   type DragEndEvent
 } from '@dnd-kit/core';
 import {
-  arrayMove,
   SortableContext,
   sortableKeyboardCoordinates,
   verticalListSortingStrategy
@@ -129,6 +129,9 @@ import {
 } from '~/hooks/useEditorHistory';
 import { EditorActionDock } from '~/components/editor/EditorActionDock';
 import { CanvasThemeToggle } from './canvas_theme';
+import { EditOrderDialog } from './EditOrderDialog';
+import { canReverseGesture, pinnedCanvasPaths } from './gesture_order';
+import { useGestureOrderActions } from './use_gesture_order_actions';
 
 // Lazy-load the heavy Konva bundle; SSR is blocked at the render site.
 const KonvaCanvas = lazy(() => import('./AddEditGestureCanvas'));
@@ -251,9 +254,7 @@ function AddEditTextData({
   const [isRecording] = useAtom(is_recording_atom);
   const [isPlaying, setIsPlaying] = useAtom(is_playing_atom);
   const setCanvasGesturesPath = useSetAtom(canvas_gestures_path_atom);
-  const [notToClearGesturesIndex, setNotToClearGesturesIndex] = useAtom(
-    not_to_clear_gestures_index_atom
-  );
+  const notToClearGesturesIndex = useAtomValue(not_to_clear_gestures_index_atom);
   const setCanvasTextCenterOffset = useSetAtom(canvas_text_center_offset_atoms);
 
   // Drag and Drop Sensors
@@ -264,61 +265,13 @@ function AddEditTextData({
     })
   );
 
-  // Handle gesture reordering
-  const handleDragEnd = (event: DragEndEvent) => {
-    const { active, over } = event;
+  const orderActions = useGestureOrderActions();
+  const [editOrderOpen, setEditOrderOpen] = useState(false);
 
-    if (over && active.id !== over.id) {
-      const activeIndex = parseInt(active.id.toString(), 10);
-      const overIndex = parseInt(over.id.toString(), 10);
-      const isSelectedBeingMoved = selectedGestureIndex === activeIndex;
-
-      // We need to capture the current state to calculate the new notToClearGesturesIndex
-      const oldGestureData = gestureData;
-      const oldIndex = oldGestureData.findIndex((g) => g.index === activeIndex);
-      const newIndex = oldGestureData.findIndex((g) => g.index === overIndex);
-
-      if (oldIndex === -1 || newIndex === -1) return;
-
-      setGestureData((prev: Gesture[]) => {
-        // Reorder the gestures array
-        const newGestures = arrayMove(prev, oldIndex, newIndex);
-
-        // Update the index property for each gesture to reflect new positions
-        const updatedGestures = newGestures.map((gesture, index) => ({
-          ...gesture,
-          index: index
-        }));
-
-        return updatedGestures;
-      });
-
-      // Update notToClearGesturesIndex to reflect the new index values after reordering
-      setNotToClearGesturesIndex((prev) => {
-        const newSet = new Set<number>();
-        // Create a mapping from old index to new index
-        const reorderedGestures = arrayMove(oldGestureData, oldIndex, newIndex);
-
-        for (const oldIndex of prev) {
-          // Find where this old index ended up in the new array
-          const gestureWithOldIndex = oldGestureData.find((g) => g.index === oldIndex);
-          if (gestureWithOldIndex) {
-            const newPosition = reorderedGestures.findIndex((g) => g === gestureWithOldIndex);
-            if (newPosition !== -1) {
-              newSet.add(newPosition);
-            }
-          }
-        }
-
-        return newSet;
-      });
-
-      // Update selectedGestureId if the selected gesture was moved
-      if (isSelectedBeingMoved) {
-        // The selected gesture will now be at position newIndex, so its new index is newIndex
-        setSelectedGestureIndex(newIndex);
-      }
-    }
+  // Handle gesture reordering (sortable ids are the gestures' indices, i.e. their positions)
+  const handleDragEnd = ({ active, over }: DragEndEvent) => {
+    if (!over || active.id === over.id) return;
+    orderActions.move(Number(active.id), Number(over.id));
   };
 
   const addNewGesture = () => {
@@ -341,17 +294,8 @@ function AddEditTextData({
       setCanvasGesturesPath([]);
       return;
     }
-    // Clear animated gesture paths from state
-    const allowed_gestures = gestureData.filter((g) => notToClearGesturesIndex.has(g.index));
-    setCanvasGesturesPath(
-      allowed_gestures.map((g) => ({
-        index: g.index,
-        color: g.color,
-        width: g.width,
-        points: g.points,
-        simulate_pressure: g.simulate_pressure
-      }))
-    );
+    // Clear animated gesture paths from state, keeping the pinned ones
+    setCanvasGesturesPath(pinnedCanvasPaths(gestureData, notToClearGesturesIndex));
   };
 
   // One playback at a time, cancelled when the editor unmounts
@@ -440,7 +384,9 @@ function AddEditTextData({
 
   useEffect(() => {
     if (selectedGestureIndex === null) return;
-    const currentGesture = gestureData.find((g) => g.index === selectedGestureIndex)!;
+    const currentGesture = gestureData.find((g) => g.index === selectedGestureIndex);
+    // an undo/redo can leave the selection past the last stroke
+    if (!currentGesture) return;
     // on gesture data change if there is a instance of it inside of animated gesture then update it
     setCanvasGesturesPath((prev) =>
       prev.map((g) =>
@@ -588,8 +534,22 @@ function AddEditTextData({
               <MdClear className="mr-1" />
               Clear Canvas
             </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              title="Reorder, reverse or delete strokes in a coloured, numbered view"
+              onClick={() => {
+                clearGestureVisualization();
+                setEditOrderOpen(true);
+              }}
+              disabled={isRecording || isPlaying || gestureData.length === 0}
+            >
+              <MdLowPriority className="mr-1" />
+              Edit order
+            </Button>
           </div>
         )}
+        <EditOrderDialog open={editOrderOpen} onOpenChange={setEditOrderOpen} />
 
         {/* Gesture List */}
         <ClientOnly>
@@ -977,7 +937,6 @@ function SortableGestureItem({ gesture, clearGestureVisualization }: SortableGes
   const [isRecording] = useAtom(is_recording_atom);
   const [isPlaying] = useAtom(is_playing_atom);
   const [selectedGestureIndex, setSelectedGestureIndex] = useAtom(selected_gesture_index_atom);
-  const setGestureData = useSetAtom(gesture_data_atom);
 
   const disabled = isRecording || isPlaying;
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
@@ -994,64 +953,9 @@ function SortableGestureItem({ gesture, clearGestureVisualization }: SortableGes
     not_to_clear_gestures_index_atom
   );
 
-  const deleteGesture = (gestureIndex: number) => {
-    setGestureData((prev: Gesture[]) => {
-      // Filter out the deleted gesture
-      const filteredGestures = prev.filter((g) => g.index !== gestureIndex);
-
-      // Reorder the remaining gestures to have sequential index values (0, 1, 2, etc.)
-      const reorderedGestures = filteredGestures.map((gesture, index) => ({
-        ...gesture,
-        index: index
-      }));
-
-      return reorderedGestures;
-    });
-
-    // Update notToClearGesturesIndex set to reflect the new index values
-    setNotToClearGesturesIndex((prev) => {
-      const newSet = new Set<number>();
-      // Convert old indices to new indices for gestures that weren't deleted
-      for (const oldIndex of prev) {
-        if (oldIndex < gestureIndex) {
-          // Indices before the deleted gesture stay the same
-          newSet.add(oldIndex);
-        } else if (oldIndex > gestureIndex) {
-          // Indices after the deleted gesture are decremented by 1
-          newSet.add(oldIndex - 1);
-        }
-        // The deleted gesture's index is not added to the new set
-      }
-      return newSet;
-    });
-
-    // Update selected gesture index logic
-    if (selectedGestureIndex === gestureIndex) {
-      setSelectedGestureIndex(null);
-    } else if (selectedGestureIndex !== null) {
-      // If selected gesture's index was after the deleted one, decrement it
-      if (selectedGestureIndex > gestureIndex) {
-        setSelectedGestureIndex(selectedGestureIndex - 1);
-      }
-    }
-  };
-
-  /** Same stroke, drawn from its other end (capture timings still count from its new start). */
-  const reverseGesture = (gestureIndex: number) => {
-    clearGestureVisualization();
-    setGestureData((prev: Gesture[]) =>
-      prev.map((g) => {
-        if (g.index !== gestureIndex) return g;
-        const reversed: Gesture = { ...g, points: [...g.points].reverse() };
-        if (g.timings) {
-          const end = g.timings.at(-1) ?? 0;
-          reversed.timings = [...g.timings].reverse().map((t) => end - t);
-        }
-        if (g.pressures) reversed.pressures = [...g.pressures].reverse();
-        return reversed;
-      })
-    );
-  };
+  const orderActions = useGestureOrderActions();
+  const deleteGesture = (gestureIndex: number) => orderActions.remove(gestureIndex);
+  const reverseGesture = (gestureIndex: number) => orderActions.reverse(gestureIndex);
 
   const onSelect = (gestureIndex: number | null) => {
     clearGestureVisualization();
@@ -1103,7 +1007,7 @@ function SortableGestureItem({ gesture, clearGestureVisualization }: SortableGes
           e.stopPropagation();
           reverseGesture(gesture.index);
         }}
-        disabled={disabled || gesture.points.length < 2}
+        disabled={disabled || !canReverseGesture(gesture)}
       >
         <MdSwapHoriz className="h-3 w-3" />
       </Button>

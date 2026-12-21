@@ -22,6 +22,7 @@ import {
   ZapIcon
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { z } from 'zod';
 import { useTRPC } from '~/api/client';
 import type { AppRouter } from '~/api/trpc_router';
 import type { DraftEditData, ProposedGesture } from '~/agents/gesture_creator/schemas';
@@ -98,6 +99,9 @@ function isInsideTabList(target: EventTarget | null) {
   return target instanceof HTMLElement && !!target.closest('[role="tablist"]');
 }
 
+const steer_error_schema = z.object({ error: z.string() });
+const steer_response_schema = z.object({ chat_id: z.string() });
+
 async function postSteerRequest(body: {
   gesture_id: number;
   chat_id: string | null;
@@ -112,23 +116,11 @@ async function postSteerRequest(body: {
   });
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
-    const message =
-      payload &&
-      typeof payload === 'object' &&
-      'error' in payload &&
-      typeof payload.error === 'string'
-        ? payload.error
-        : `Request failed (${response.status})`;
-    throw new Error(message);
+    const error = steer_error_schema.safeParse(payload);
+    throw new Error(error.success ? error.data.error : `Request failed (${response.status})`);
   }
-  if (
-    payload &&
-    typeof payload === 'object' &&
-    'chat_id' in payload &&
-    typeof payload.chat_id === 'string'
-  ) {
-    return { chat_id: payload.chat_id };
-  }
+  const parsed = steer_response_schema.safeParse(payload);
+  if (parsed.success) return { chat_id: parsed.data.chat_id };
   throw new Error('Unexpected response from /api/agents/steer');
 }
 
@@ -986,6 +978,43 @@ function useSaveOrder({
   return { save, pending: reorderProposal_mut.isPending || reorderSaved_mut.isPending };
 }
 
+/** What the review shows for one fetched gesture: strokes, flags and labels. */
+function deriveReviewView(data: ReviewData | undefined) {
+  const gesture = data?.gesture;
+  const latest = data?.latest_proposal ?? null;
+  const saved = gesture ? savedStrokesOf(gesture.gestures) : [];
+  const proposed = latest ? savedStrokesOf(latest.proposal.gestures) : [];
+  const chats = data?.chats ?? [];
+  return {
+    gesture,
+    latest,
+    saved,
+    proposed,
+    runActive: (data?.has_active_batch_run ?? false) || chats.some((c) => c.streaming),
+    ...proposalFlags(gesture, latest),
+    // Only reuse a focused chat for this gesture (never an unrelated free chat).
+    activeChatId: latest?.chat_id ?? chats.find((c) => c.focused)?.id ?? null,
+    hasPractice: (latest ? proposed : saved).length > 0,
+    reviewTabLabel: reviewTabLabelOf(latest !== null, saved.length > 0)
+  };
+}
+
+function proposalFlags(gesture: ReviewData['gesture'] | undefined, latest: LatestProposal | null) {
+  if (!gesture || !latest) return { glyphChanged: false, changedSinceRun: false };
+  return {
+    glyphChanged: didGlyphChange(gesture, latest.proposal),
+    changedSinceRun:
+      latest.kind === 'batch' &&
+      latest.based_on_revision !== null &&
+      gesture.revision !== latest.based_on_revision
+  };
+}
+
+function reviewTabLabelOf(hasProposal: boolean, hasSaved: boolean) {
+  if (!hasProposal) return 'Saved';
+  return hasSaved ? 'Compare' : 'Proposal';
+}
+
 /**
  * Stateful controller for `GestureReviewDialog`: fetches review data, executes per-gesture
  * mutations (capturing gesture id & label per call so rapid stepping never drifts), and wires
@@ -1027,12 +1056,8 @@ function useReviewDialogController(session: ReviewSession, onSessionChange: SetR
   );
 
   const data = review_q.data;
-  const gesture = data?.gesture;
-  const latest = data?.latest_proposal ?? null;
-  const saved = gesture ? savedStrokesOf(gesture.gestures) : [];
-  const proposed = latest ? savedStrokesOf(latest.proposal.gestures) : [];
-  const runActive =
-    (data?.has_active_batch_run ?? false) || (data?.chats.some((c) => c.streaming) ?? false);
+  const view = deriveReviewView(data);
+  const { gesture, latest, saved, proposed, runActive, glyphChanged, changedSinceRun } = view;
 
   const currentBg = useGlyphBackground(gesture ?? null);
   const proposalBg = useGlyphBackground(latest?.proposal ?? null);
@@ -1051,13 +1076,6 @@ function useReviewDialogController(session: ReviewSession, onSessionChange: SetR
   const rejectBatch_mut = useMutation(trpc.agents.reject_batch_item.mutationOptions());
   const applyChat_mut = useMutation(trpc.agents.apply_gesture.mutationOptions());
   const steer_mut = useMutation({ mutationFn: postSteerRequest });
-
-  const glyphChanged = !!gesture && !!latest && didGlyphChange(gesture, latest.proposal);
-  const changedSinceRun =
-    !!gesture &&
-    latest?.kind === 'batch' &&
-    latest.based_on_revision !== null &&
-    gesture.revision !== latest.based_on_revision;
 
   const acceptPending = acceptBatch_mut.isPending || applyChat_mut.isPending;
   const rejectPending = rejectBatch_mut.isPending;
@@ -1119,8 +1137,7 @@ function useReviewDialogController(session: ReviewSession, onSessionChange: SetR
     );
   };
 
-  // Only reuse a focused chat for this gesture (never an unrelated free chat).
-  const activeChatId = latest?.chat_id ?? data?.chats.find((c) => c.focused)?.id ?? null;
+  const activeChatId = view.activeChatId;
 
   const sendSteer = (input: { text: string; draftEdit?: DraftEditData }) => {
     if (steer_mut.isPending || runActive) return;
@@ -1211,8 +1228,8 @@ function useReviewDialogController(session: ReviewSession, onSessionChange: SetR
     canAccept,
     canReject,
     activeChatId,
-    hasPractice: (latest ? proposed : saved).length > 0,
-    reviewTabLabel: latest ? (saved.length > 0 ? 'Compare' : 'Proposal') : 'Saved',
+    hasPractice: view.hasPractice,
+    reviewTabLabel: view.reviewTabLabel,
     goPrev,
     goNext,
     handleAccept,

@@ -403,6 +403,88 @@ function BatchTitleEditor({ batchId, title }: { batchId: number; title: string }
   );
 }
 
+function autoTabOf(counts: BatchDetail['counts'], sawProposals: boolean): BoardTab {
+  if (counts.proposed > 0 || sawProposals) return 'review';
+  return counts.queued + counts.running + counts.failed > 0 ? 'runs' : 'done';
+}
+
+/** Script and category choices, each with how many batch items it covers. */
+function filterOptions(items: BatchDetail['items'], script: number | 'all') {
+  const scriptOptions: FilterOption[] = [
+    { value: 'all', label: 'All scripts', count: items.length },
+    ...[...new Set(items.map((item) => item.script_id))]
+      .sort((a, b) => a - b)
+      .map((id) => ({
+        value: String(id),
+        label: get_script_from_id(id) ?? String(id),
+        count: items.filter((item) => item.script_id === id).length
+      }))
+  ];
+  const inScript = items.filter((item) => script === 'all' || item.script_id === script);
+  const categories = [
+    ...new Map(
+      items.flatMap((item) =>
+        item.category_id === null ? [] : ([[item.category_id, item.category ?? '']] as const)
+      )
+    )
+  ];
+  const categoryOptions: FilterOption[] = [
+    { value: 'all', label: 'All categories', count: inScript.length },
+    ...categories.map(([id, name]) => ({
+      value: String(id),
+      label: name,
+      count: inScript.filter((item) => item.category_id === id).length
+    })),
+    {
+      value: 'none',
+      label: 'Uncategorized',
+      count: inScript.filter((item) => item.category_id === null).length
+    }
+  ];
+  return { scriptOptions, categoryOptions };
+}
+
+function BatchSummary({
+  batch,
+  counts,
+  etaSeconds
+}: {
+  batch: BatchDetail['batch'];
+  counts: BatchDetail['counts'];
+  etaSeconds: BatchDetail['eta_seconds'];
+}) {
+  const doneCount = counts.total - counts.queued - counts.running;
+  const avg = formatDuration(counts.avg_seconds);
+  const eta = formatEta(etaSeconds);
+  return (
+    <section className="flex flex-col gap-2 rounded-xl border border-border/70 p-3">
+      <p className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
+        <span>
+          {modelLabel(batch.model)} · {batch.parallelism} at once
+        </span>
+        <span>
+          {formatUsd(counts.cost)} spent
+          {batch.budget_usd === null ? '' : ` of ${formatUsd(batch.budget_usd)} budget`}
+        </span>
+        <span>
+          {batch.user_name ?? 'Admin'} · {timeAgo(batch.created_at)}
+        </span>
+      </p>
+      <BatchProgress counts={counts} />
+      <p className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
+        <span>
+          <span className="font-medium text-foreground">{doneCount}</span>/{counts.total} done
+        </span>
+        {avg ? <span>avg run {avg}</span> : null}
+        {eta ? <span>ETA {eta}</span> : null}
+        {counts.last_finished_at ? (
+          <span>last finished {timeAgo(counts.last_finished_at)}</span>
+        ) : null}
+      </p>
+    </section>
+  );
+}
+
 /**
  * The batch workspace: opens directly on the visual Series Review Board whenever proposals exist
  * (and automatically switches there as soon as proposals arrive unless the user picked another
@@ -511,11 +593,8 @@ export function BatchPage({ batchId }: { batchId: number }) {
 
   const { batch, counts, eta_seconds, items } = batch_q.data;
   const active = counts.queued + counts.running > 0;
-  const doneCount = counts.total - counts.queued - counts.running;
   const stuckCount = items.filter((item) => item.stuck).length;
   const rerunnable = counts.failed + counts.no_proposal + counts.cancelled + stuckCount;
-  const avg = formatDuration(counts.avg_seconds);
-  const eta = formatEta(eta_seconds);
 
   const scoped = items.filter(
     (item) =>
@@ -529,47 +608,11 @@ export function BatchPage({ batchId }: { batchId: number }) {
   if (counts.proposed > 0 && !sawProposals) {
     setSawProposals(true);
   }
-  const autoTab: BoardTab =
-    counts.proposed > 0 || sawProposals
-      ? 'review'
-      : counts.queued + counts.running + counts.failed > 0
-        ? 'runs'
-        : 'done';
-  const tab = userPickedTab ?? autoTab;
+  const tab = userPickedTab ?? autoTabOf(counts, sawProposals);
 
   const listRows = tab === 'runs' ? runItems : doneItems;
 
-  const scriptOptions: FilterOption[] = [
-    { value: 'all', label: 'All scripts', count: items.length },
-    ...[...new Set(items.map((item) => item.script_id))]
-      .sort((a, b) => a - b)
-      .map((id) => ({
-        value: String(id),
-        label: get_script_from_id(id) ?? String(id),
-        count: items.filter((item) => item.script_id === id).length
-      }))
-  ];
-  const inScript = items.filter((item) => script === 'all' || item.script_id === script);
-  const categories = [
-    ...new Map(
-      items.flatMap((item) =>
-        item.category_id === null ? [] : ([[item.category_id, item.category ?? '']] as const)
-      )
-    )
-  ];
-  const categoryOptions: FilterOption[] = [
-    { value: 'all', label: 'All categories', count: inScript.length },
-    ...categories.map(([id, name]) => ({
-      value: String(id),
-      label: name,
-      count: inScript.filter((item) => item.category_id === id).length
-    })),
-    {
-      value: 'none',
-      label: 'Uncategorized',
-      count: inScript.filter((item) => item.category_id === null).length
-    }
-  ];
+  const { scriptOptions, categoryOptions } = filterOptions(items, script);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -614,31 +657,7 @@ export function BatchPage({ batchId }: { batchId: number }) {
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 px-4 py-4">
-          <section className="flex flex-col gap-2 rounded-xl border border-border/70 p-3">
-            <p className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
-              <span>
-                {modelLabel(batch.model)} · {batch.parallelism} at once
-              </span>
-              <span>
-                {formatUsd(counts.cost)} spent
-                {batch.budget_usd === null ? '' : ` of ${formatUsd(batch.budget_usd)} budget`}
-              </span>
-              <span>
-                {batch.user_name ?? 'Admin'} · {timeAgo(batch.created_at)}
-              </span>
-            </p>
-            <BatchProgress counts={counts} />
-            <p className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
-              <span>
-                <span className="font-medium text-foreground">{doneCount}</span>/{counts.total} done
-              </span>
-              {avg ? <span>avg run {avg}</span> : null}
-              {eta ? <span>ETA {eta}</span> : null}
-              {counts.last_finished_at ? (
-                <span>last finished {timeAgo(counts.last_finished_at)}</span>
-              ) : null}
-            </p>
-          </section>
+          <BatchSummary batch={batch} counts={counts} etaSeconds={eta_seconds} />
 
           <div className="flex flex-wrap items-center gap-2">
             <Tabs

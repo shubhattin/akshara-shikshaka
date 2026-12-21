@@ -585,6 +585,111 @@ type PendingConfirm =
       run: () => void;
     };
 
+function confirmCopy(pending: PendingConfirm) {
+  if (pending.kind === 'single_reject') {
+    return {
+      title: `Reject proposal for ${pending.text}?`,
+      description:
+        'Your currently saved strokes stay untouched. The proposal stays in its chat if you want to apply it later.',
+      action: 'Reject',
+      destructive: true
+    };
+  }
+  if (pending.kind === 'single_accept') {
+    const replacing = pending.savedCount > 0;
+    return {
+      title: replacing
+        ? `Replace saved strokes of ${pending.text}?`
+        : `Accept proposal for ${pending.text}?`,
+      description: replacing
+        ? `The ${pending.savedCount} saved strokes are replaced by the ${pending.proposedCount} proposed ones and go live immediately. The previous version stays in history.`
+        : `Saves the ${pending.proposedCount} proposed strokes and makes them live immediately.`,
+      action: replacing ? 'Replace & save' : 'Accept & save',
+      destructive: replacing
+    };
+  }
+  const { ids, replacingCount } = pending;
+  const replacing = replacingCount > 0;
+  return {
+    title: replacing
+      ? `Replace saved strokes on ${replacingCount} ${replacingCount === 1 ? 'gesture' : 'gestures'}?`
+      : `Accept ${ids.length} proposals?`,
+    description: replacing
+      ? `${ids.length} proposals will be saved immediately; ${replacingCount} overwrite existing saved strokes (previous versions stay in history).`
+      : `${ids.length} proposals will be saved and go live immediately.`,
+    action: `Accept (${ids.length})`,
+    destructive: replacing
+  };
+}
+
+function ConfirmDialog({
+  pending,
+  onClose,
+  onConfirm
+}: {
+  pending: PendingConfirm | null;
+  onClose: () => void;
+  onConfirm: (action: PendingConfirm) => void;
+}) {
+  const copy = pending ? confirmCopy(pending) : null;
+  return (
+    <AlertDialog open={pending !== null} onOpenChange={(open) => !open && onClose()}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{copy?.title}</AlertDialogTitle>
+          <AlertDialogDescription>{copy?.description}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction
+            variant={copy?.destructive ? 'destructive' : 'default'}
+            onClick={() => {
+              if (pending) onConfirm(pending);
+            }}
+          >
+            {copy?.action}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+/** Accept the selection, or (with nothing selected) every clean proposal. */
+function BulkAcceptButton({
+  selectedIds,
+  cleanIds,
+  pendingKey,
+  onAccept
+}: {
+  selectedIds: number[];
+  cleanIds: number[];
+  pendingKey: string | null;
+  onAccept: (ids: number[], key: string) => void;
+}) {
+  const bulkPending = pendingKey !== null;
+  if (selectedIds.length > 0) {
+    return (
+      <Button size="sm" disabled={bulkPending} onClick={() => onAccept(selectedIds, 'selected')}>
+        {pendingKey === 'selected' ? <Spinner /> : <CheckIcon />}
+        Accept selected ({selectedIds.length})
+      </Button>
+    );
+  }
+  if (cleanIds.length === 0) return null;
+  return (
+    <Button
+      size="sm"
+      disabled={bulkPending}
+      onClick={() => onAccept(cleanIds, 'clean')}
+      title="Accept all proposals for empty gestures that haven't conflicted"
+    >
+      {pendingKey === 'clean' ? <Spinner /> : <CheckIcon />}
+      Accept all clean ({cleanIds.length})
+    </Button>
+  );
+}
+
 /**
  * The Series Review Board of a batch: grouped by base, by sign, or flat. Supports confirmed
  * Accept / Reject, Accept group, Accept all clean, and opening any tile or group inside the
@@ -774,36 +879,12 @@ export function BatchReviewGrid({
             ))}
           </TabsList>
         </Tabs>
-        {selectedRows.length > 0 ? (
-          <Button
-            size="sm"
-            disabled={bulkPending}
-            onClick={() =>
-              requestBulkAccept(
-                selectedRows.map((row) => row.id),
-                'selected'
-              )
-            }
-          >
-            {pendingKey === 'selected' ? <Spinner /> : <CheckIcon />}
-            Accept selected ({selectedRows.length})
-          </Button>
-        ) : cleanRows.length > 0 ? (
-          <Button
-            size="sm"
-            disabled={bulkPending}
-            onClick={() =>
-              requestBulkAccept(
-                cleanRows.map((row) => row.id),
-                'clean'
-              )
-            }
-            title="Accept all proposals for empty gestures that haven't conflicted"
-          >
-            {pendingKey === 'clean' ? <Spinner /> : <CheckIcon />}
-            Accept all clean ({cleanRows.length})
-          </Button>
-        ) : null}
+        <BulkAcceptButton
+          selectedIds={selectedRows.map((row) => row.id)}
+          cleanIds={cleanRows.map((row) => row.id)}
+          pendingKey={pendingKey}
+          onAccept={requestBulkAccept}
+        />
       </div>
 
       {view === 'flat' ? (
@@ -851,66 +932,15 @@ export function BatchReviewGrid({
         ))
       )}
 
-      <AlertDialog
-        open={pendingConfirm !== null}
-        onOpenChange={(open) => !open && setPendingConfirm(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {pendingConfirm?.kind === 'single_reject'
-                ? `Reject proposal for ${pendingConfirm.text}?`
-                : pendingConfirm?.kind === 'single_accept'
-                  ? pendingConfirm.savedCount > 0
-                    ? `Replace saved strokes of ${pendingConfirm.text}?`
-                    : `Accept proposal for ${pendingConfirm.text}?`
-                  : pendingConfirm && pendingConfirm.replacingCount > 0
-                    ? `Replace saved strokes on ${pendingConfirm.replacingCount} ${pendingConfirm.replacingCount === 1 ? 'gesture' : 'gestures'}?`
-                    : `Accept ${pendingConfirm?.ids.length ?? 0} proposals?`}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {pendingConfirm?.kind === 'single_reject'
-                ? 'Your currently saved strokes stay untouched. The proposal stays in its chat if you want to apply it later.'
-                : pendingConfirm?.kind === 'single_accept'
-                  ? pendingConfirm.savedCount > 0
-                    ? `The ${pendingConfirm.savedCount} saved strokes are replaced by the ${pendingConfirm.proposedCount} proposed ones and go live immediately. The previous version stays in history.`
-                    : `Saves the ${pendingConfirm.proposedCount} proposed strokes and makes them live immediately.`
-                  : pendingConfirm
-                    ? pendingConfirm.replacingCount > 0
-                      ? `${pendingConfirm.ids.length} proposals will be saved immediately; ${pendingConfirm.replacingCount} overwrite existing saved strokes (previous versions stay in history).`
-                      : `${pendingConfirm.ids.length} proposals will be saved and go live immediately.`
-                    : ''}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant={
-                pendingConfirm?.kind === 'single_reject' ||
-                (pendingConfirm?.kind === 'single_accept' && pendingConfirm.savedCount > 0) ||
-                (pendingConfirm?.kind === 'bulk_accept' && pendingConfirm.replacingCount > 0)
-                  ? 'destructive'
-                  : 'default'
-              }
-              onClick={() => {
-                if (!pendingConfirm) return;
-                const action = pendingConfirm;
-                setPendingConfirm(null);
-                if (action.kind === 'bulk_accept') void acceptIds(action.ids, action.key);
-                else action.run();
-              }}
-            >
-              {pendingConfirm?.kind === 'single_reject'
-                ? 'Reject'
-                : pendingConfirm?.kind === 'single_accept'
-                  ? pendingConfirm.savedCount > 0
-                    ? 'Replace & save'
-                    : 'Accept & save'
-                  : `Accept (${pendingConfirm?.ids.length ?? 0})`}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        pending={pendingConfirm}
+        onClose={() => setPendingConfirm(null)}
+        onConfirm={(action) => {
+          setPendingConfirm(null);
+          if (action.kind === 'bulk_accept') void acceptIds(action.ids, action.key);
+          else action.run();
+        }}
+      />
     </div>
   );
 }

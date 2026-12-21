@@ -17,3 +17,14 @@ export function isSameOriginRequest(request: Request, siteUrl?: string): boolean
     return false;
   }
 }
+
+/**
+ * `handler`, answered only for same-origin browser requests (and non-browser clients); a
+ * cross-site POST is refused with 403 before its body is read.
+ */
+export const sameOriginOnly =
+  (handler: (request: Request) => Response | Promise<Response>, siteUrl?: string) =>
+  (request: Request): Response | Promise<Response> =>
+    isSameOriginRequest(request, siteUrl)
+      ? handler(request)
+      : new Response('Cross-site request rejected', { status: 403 });

@@ -730,6 +730,41 @@ export const reorderItemProposal = Effect.fn('batches.reorder_proposal')(functio
 
 const REORDERED_NOTE = '(Stroke order edited in review.)';
 
+/**
+ * A rejected (or superseded) proposal back on the board, to review again: its strokes were kept
+ * in the item. It now builds on the version saved now, so Accept replaces that one. A rejected
+ * zero-LLM transfer no longer blocks transfers for its gesture.
+ */
+export const restoreItem = Effect.fn('batches.restore')(function* (input: { itemId: number }) {
+  const item = yield* findItem(input.itemId);
+  // reviewed without saving: the proposal is still in the item
+  const restorable = item.status === 'rejected' || item.status === 'superseded';
+  if (!restorable || !item.proposal) {
+    return yield* Effect.fail(
+      BadRequestError.make({ message: 'Only a rejected or superseded proposal can go back' })
+    );
+  }
+  const [restored] = yield* dbRun('batches.restore', (client) =>
+    client
+      .update(agent_batch_items)
+      .set({
+        status: 'proposed',
+        reviewed_by: null,
+        reviewed_at: null,
+        based_on_revision: sql`(select ${text_gestures.revision} from ${text_gestures} where ${text_gestures.id} = ${agent_batch_items.text_gesture_id})`
+      })
+      // someone else restored or re-ran it meanwhile: leave it
+      .where(and(eq(agent_batch_items.id, item.id), eq(agent_batch_items.status, item.status)))
+      .returning({ id: agent_batch_items.id })
+  );
+  if (!restored) {
+    return yield* Effect.fail(
+      ConflictError.make({ message: 'This item changed meanwhile. Reload the batch.' })
+    );
+  }
+  return { restored: true as const, batch_id: item.batch_id };
+});
+
 // ---------------------------------------------------------------- monitoring
 
 const countsSelect = {

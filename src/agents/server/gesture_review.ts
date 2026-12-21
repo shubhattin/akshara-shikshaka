@@ -18,7 +18,11 @@ import { resolveAuthUserNames } from '~/lib/auth_users.server';
 import { MAX_AGENT_NOTES_LENGTH, withNote } from '~/agents/gesture_review';
 import { AGENT_KIND_META } from '~/agents/agent_kinds';
 import { agent_model_id_schema, coerceAgentModelId, type AgentModelId } from '~/agents/models';
-import { ACTIVE_ITEM_STATUSES, isSignTransferToolCallId } from '~/agents/batch';
+import {
+  ACTIVE_ITEM_STATUSES,
+  isSignTransferToolCallId,
+  SIGN_TRANSFER_TOOL_CALL_PREFIX
+} from '~/agents/batch';
 import {
   proposed_gesture_schema,
   type DraftEditData,
@@ -438,61 +442,88 @@ export const getGestureReviewData = Effect.fn('gesture_review.dialog')(function*
   batchId?: number;
 }) {
   const gesture = yield* getGestureForAgent(input.gestureId);
-  const [siblings, chats, pendingBatchRows, latestRevRows, activeBatchRows] = yield* Effect.all(
-    [
-      listSiblingGestures(gesture),
-      listChatsForGesture(input.gestureId),
-      dbRun('gesture_review.pending_batch_item', (client) =>
-        client
-          .select({
-            id: agent_batch_items.id,
-            batch_id: agent_batch_items.batch_id,
-            batch_title: agent_batches.title,
-            chat_id: agent_batch_items.chat_id,
-            tool_call_id: agent_batch_items.tool_call_id,
-            proposal: agent_batch_items.proposal,
-            based_on_revision: agent_batch_items.based_on_revision,
-            cost: agent_batch_items.cost,
-            finished_at: agent_batch_items.finished_at,
-            created_at: agent_batch_items.created_at
-          })
-          .from(agent_batch_items)
-          .innerJoin(agent_batches, eq(agent_batches.id, agent_batch_items.batch_id))
-          .where(
-            and(
-              eq(agent_batch_items.text_gesture_id, input.gestureId),
-              eq(agent_batch_items.status, 'proposed'),
-              input.batchId !== undefined
-                ? eq(agent_batch_items.batch_id, input.batchId)
-                : undefined
+  const [siblings, chats, pendingBatchRows, latestRevRows, activeBatchRows, newestItemRows] =
+    yield* Effect.all(
+      [
+        listSiblingGestures(gesture),
+        listChatsForGesture(input.gestureId),
+        dbRun('gesture_review.pending_batch_item', (client) =>
+          client
+            .select({
+              id: agent_batch_items.id,
+              batch_id: agent_batch_items.batch_id,
+              batch_title: agent_batches.title,
+              chat_id: agent_batch_items.chat_id,
+              tool_call_id: agent_batch_items.tool_call_id,
+              proposal: agent_batch_items.proposal,
+              based_on_revision: agent_batch_items.based_on_revision,
+              cost: agent_batch_items.cost,
+              finished_at: agent_batch_items.finished_at,
+              created_at: agent_batch_items.created_at
+            })
+            .from(agent_batch_items)
+            .innerJoin(agent_batches, eq(agent_batches.id, agent_batch_items.batch_id))
+            .where(
+              and(
+                eq(agent_batch_items.text_gesture_id, input.gestureId),
+                eq(agent_batch_items.status, 'proposed'),
+                input.batchId !== undefined
+                  ? eq(agent_batch_items.batch_id, input.batchId)
+                  : undefined
+              )
             )
-          )
-          .orderBy(desc(agent_batch_items.id))
-          .limit(1)
-      ),
-      dbRun('gesture_review.last_saved_at', (client) =>
-        client
-          .select({
-            last_saved_at: sql<Date | null>`max(${text_gesture_revisions.created_at})`
-          })
-          .from(text_gesture_revisions)
-          .where(eq(text_gesture_revisions.text_gesture_id, input.gestureId))
-      ),
-      dbRun('gesture_review.active_batch_run', (client) =>
-        client
-          .select({ id: agent_batch_items.id })
-          .from(agent_batch_items)
-          .where(
-            and(
-              eq(agent_batch_items.text_gesture_id, input.gestureId),
-              inArray(agent_batch_items.status, [...ACTIVE_ITEM_STATUSES])
+            .orderBy(desc(agent_batch_items.id))
+            .limit(1)
+        ),
+        dbRun('gesture_review.last_saved_at', (client) =>
+          client
+            .select({
+              last_saved_at: sql<Date | null>`max(${text_gesture_revisions.created_at})`
+            })
+            .from(text_gesture_revisions)
+            .where(eq(text_gesture_revisions.text_gesture_id, input.gestureId))
+        ),
+        dbRun('gesture_review.active_batch_run', (client) =>
+          client
+            .select({ id: agent_batch_items.id })
+            .from(agent_batch_items)
+            .where(
+              and(
+                eq(agent_batch_items.text_gesture_id, input.gestureId),
+                inArray(agent_batch_items.status, [...ACTIVE_ITEM_STATUSES])
+              )
             )
-          )
-          .limit(1)
-      )
-    ],
-    { concurrency: 'unbounded' }
-  );
+            .limit(1)
+        ),
+        // the newest run of this gesture (in the batch reviewed): a rejected one can come back
+        dbRun('gesture_review.newest_batch_item', (client) =>
+          client
+            .select({
+              id: agent_batch_items.id,
+              status: agent_batch_items.status,
+              has_proposal: sql<boolean>`${agent_batch_items.proposal} is not null`.mapWith(
+                Boolean
+              ),
+              is_transfer:
+                sql<boolean>`${agent_batch_items.tool_call_id} like ${`${SIGN_TRANSFER_TOOL_CALL_PREFIX}%`}`.mapWith(
+                  Boolean
+                )
+            })
+            .from(agent_batch_items)
+            .where(
+              and(
+                eq(agent_batch_items.text_gesture_id, input.gestureId),
+                input.batchId !== undefined
+                  ? eq(agent_batch_items.batch_id, input.batchId)
+                  : undefined
+              )
+            )
+            .orderBy(desc(agent_batch_items.id))
+            .limit(1)
+        )
+      ],
+      { concurrency: 'unbounded' }
+    );
 
   const names = yield* userNames(chats.map((chat) => chat.user_id));
   const namedChats = chats.map((chat) => ({ ...chat, user_name: names.get(chat.user_id) ?? null }));
@@ -521,11 +552,21 @@ export const getGestureReviewData = Effect.fn('gesture_review.dialog')(function*
     chatProposal
   });
 
+  const newestItem = newestItemRows[0];
+  const restorable_item =
+    !latest_proposal &&
+    newestItem?.has_proposal &&
+    (newestItem.status === 'rejected' || newestItem.status === 'superseded')
+      ? { item_id: newestItem.id, status: newestItem.status, is_transfer: newestItem.is_transfer }
+      : null;
+
   return {
     gesture,
     siblings,
     chats: namedChats,
     latest_proposal,
+    /** A rejected or superseded proposal that can go back to review (when none is pending) */
+    restorable_item,
     has_active_batch_run: activeBatchRows.length > 0
   };
 });

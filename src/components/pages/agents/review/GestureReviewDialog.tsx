@@ -17,6 +17,7 @@ import {
   SendIcon,
   SparklesIcon,
   TriangleAlertIcon,
+  Undo2Icon,
   XIcon,
   ZapIcon
 } from 'lucide-react';
@@ -57,6 +58,7 @@ import type { Gesture } from '~/tools/stroke_data/types';
 import type { inferRouterOutputs } from '@trpc/server';
 import { invalidateBatch } from '../batches/batch_invalidate';
 import { formatUsd } from '../batches/batch_format';
+import { useRestoreItem } from '../batches/use_restore_item';
 import { DraftEditor } from '../gesture/DraftEditor';
 import { useGlyphBackground } from '../gesture/use_glyph_background';
 import { GestureChats } from '../gesture_hub/GestureChats';
@@ -748,6 +750,38 @@ function ReviewFooter({
   );
 }
 
+/** The gesture's newest batch proposal was rejected (or superseded): bring it back to review. */
+function RestoreNote({
+  item,
+  text
+}: {
+  item: NonNullable<ReviewData['restorable_item']>;
+  text: string;
+}) {
+  const { restore, pending } = useRestoreItem();
+  return (
+    <div
+      role="status"
+      className="flex flex-wrap items-center gap-2 rounded-lg border border-border/70 bg-muted/30 px-3 py-2 text-xs text-muted-foreground"
+    >
+      <span className="min-w-0 flex-1">
+        Its batch proposal{item.is_transfer ? ' (transferred, no LLM)' : ''} was{' '}
+        {item.status === 'rejected' ? 'rejected' : 'superseded'}. The strokes are kept: put it back
+        on the Review Board to look at it again.
+      </span>
+      <Button
+        size="xs"
+        variant="outline"
+        disabled={pending}
+        onClick={() => restore(item.item_id, text)}
+      >
+        {pending ? <Spinner className="size-3" /> : <Undo2Icon />}
+        Back to review
+      </Button>
+    </div>
+  );
+}
+
 function ReviewTabsBody({
   isError,
   errorMessage,
@@ -812,7 +846,10 @@ function ReviewTabsBody({
   const practiceStrokes = latest ? proposed : saved;
   return (
     <>
-      <TabsContent value="review" className="mt-0">
+      <TabsContent value="review" className="mt-0 flex flex-col gap-3">
+        {data.restorable_item ? (
+          <RestoreNote item={data.restorable_item} text={gesture.text} />
+        ) : null}
         <ReviewStage
           gesture={gesture}
           latest={latest}

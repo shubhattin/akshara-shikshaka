@@ -8,6 +8,7 @@ import {
   RefreshCwIcon,
   RotateCcwIcon,
   Trash2Icon,
+  Undo2Icon,
   XIcon
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -44,6 +45,7 @@ import { BatchStatusBadge } from './BatchStatusBadge';
 import { formatDuration, formatEta, formatUsd, runSeconds } from './batch_format';
 import { invalidateBatch } from './batch_invalidate';
 import { InfoPopover } from './InfoPopover';
+import { useRestoreItem } from './use_restore_item';
 
 type RouterOutputs = inferRouterOutputs<AppRouter>;
 type BatchDetail = RouterOutputs['agents']['get_batch'];
@@ -197,7 +199,18 @@ function BatchItemRow({
 }
 
 /** A settled item (applied, rejected, superseded) as a card with its saved strokes. */
-function DoneItemCard({ item, onOpenReview }: { item: BatchItem; onOpenReview: () => void }) {
+function DoneItemCard({
+  item,
+  onOpenReview,
+  restoring,
+  onRestore
+}: {
+  item: BatchItem;
+  onOpenReview: () => void;
+  restoring: boolean;
+  onRestore: () => void;
+}) {
+  const restorable = item.status === 'rejected' || item.status === 'superseded';
   return (
     <li className="group relative flex flex-col gap-2 rounded-xl border border-border/60 bg-card/40 p-2 transition-colors focus-within:border-primary/60 hover:border-border hover:bg-card">
       <LazyGestureThumb
@@ -232,6 +245,19 @@ function DoneItemCard({ item, onOpenReview }: { item: BatchItem; onOpenReview: (
             edited since
           </span>
         ) : null}
+        {restorable ? (
+          <Button
+            size="xs"
+            variant="outline"
+            className="relative z-10 ml-auto"
+            disabled={restoring}
+            title="Put this proposal back on the Review Board to review it again"
+            onClick={onRestore}
+          >
+            {restoring ? <Spinner className="size-3" /> : <Undo2Icon />}
+            Back to review
+          </Button>
+        ) : null}
       </div>
     </li>
   );
@@ -251,6 +277,7 @@ function ItemList({
   onRerun: (item: BatchItem) => void;
   onOpenReview: (index: number) => void;
 }) {
+  const restore = useRestoreItem();
   if (rows.length === 0) {
     return <p className="py-10 text-center text-sm text-muted-foreground">Nothing here.</p>;
   }
@@ -258,7 +285,13 @@ function ItemList({
     return (
       <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
         {rows.map((item, index) => (
-          <DoneItemCard key={item.id} item={item} onOpenReview={() => onOpenReview(index)} />
+          <DoneItemCard
+            key={item.id}
+            item={item}
+            onOpenReview={() => onOpenReview(index)}
+            restoring={restore.pending && restore.pendingId === item.id}
+            onRestore={() => restore.restore(item.id, item.text)}
+          />
         ))}
       </ul>
     );

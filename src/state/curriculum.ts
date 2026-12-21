@@ -39,7 +39,7 @@ export type CurriculumRow = {
 
 const split = (letters: string) => letters.trim().split(/\s+/);
 
-/** ā … aḥ as vowel signs, the same 12 for every consonant (no ॄ ॢ ॣ: ṝ ḷ ḹ). */
+/** ā … aḥ as vowel signs, the 12 of every consonant but क (no ॄ ॢ ॣ: ṝ ḷ ḹ). */
 const VOWEL_SIGNS = split('ा ि ी ु ू ृ े ै ो ौ ं ः');
 /** क alone also takes ॄ ॢ ॣ (ṝ ḷ ḹ), after ृ, to show the rare signs once. */
 const FULL_VOWEL_SIGNS = split('ा ि ी ु ू ृ ॄ ॢ ॣ े ै ो ौ ं ः');

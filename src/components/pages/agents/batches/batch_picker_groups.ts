@@ -63,7 +63,17 @@ const compareKeys = (a: OrderKey, b: OrderKey) =>
 const minKey = (keys: OrderKey[]): OrderKey =>
   keys.reduce((best, key) => (compareKeys(key, best) < 0 ? key : best));
 
-const isExpansionCategory = (name: string) => name.trim().toLowerCase() === 'expansions';
+const normalizeCategoryName = (name: string) =>
+  name
+    .trim()
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .toLowerCase();
+
+const isExpansionCategory = (name: string) => {
+  const normalized = normalizeCategoryName(name);
+  return normalized === 'gunitaksara' || normalized === 'expansions';
+};
 
 function buildSeriesSection<T extends PickerGesture>(
   cat: { id: number | null; name: string },
@@ -159,8 +169,8 @@ function limitSections<T>(
 /**
  * Organize visible picker gestures into curriculum-ordered sections.
  *
- * Non-expansion categories (Svara, Vyanjana, Sankhya, Uncategorized) stay as ordered grids;
- * Expansions are grouped by `(script_id, base)` in series order so each base can render a
+ * Non-expansion categories (Svara, Vyañjana, Saṅkhyā, Uncategorized) stay as ordered grids;
+ * Guṇitākṣara (expansions) is grouped by `(script_id, base)` in series order so each base can render a
  * select-all checkbox. When `limit` is set, whole base groups are kept together so a visible
  * base checkbox always controls every visible expansion of that base.
  */

@@ -118,7 +118,7 @@ export const SANSKRIT_CURRICULUM: CurriculumCategory[] = [
       }
     ]
   },
-  { name: 'Expansions', layout: 'series', sections: EXPANSION_SECTIONS },
+  { name: 'Guṇitākṣara', layout: 'series', sections: EXPANSION_SECTIONS },
   {
     name: 'Saṅkhyā',
     layout: 'grid',

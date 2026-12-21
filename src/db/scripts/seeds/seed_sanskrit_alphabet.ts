@@ -158,7 +158,7 @@ const indexState = (state: State) => ({
   gestureByScriptText: new Map(state.gestures.map((g) => [`${g.script_id}:${g.text}`, g]))
 });
 
-/** Long tables (the Expansions chapter has hundreds of rows) show their first rows only. */
+/** Long tables (the Guṇitākṣara chapter has hundreds of rows) show their first rows only. */
 const printTable = (title: string, rows: object[], limit = 30) => {
   console.log(chalk.bold(`\n${title} (${rows.length})`));
   if (rows.length > 0) console.table(rows.slice(0, limit));
@@ -284,13 +284,18 @@ const resetCategories = async (tx: Tx, state: State): Promise<OrphanKey[]> => {
   return orphans;
 };
 
-/** Case- and diacritic-insensitive comparison, so renaming plain ASCII to IAST updates in place. */
-const normalizeName = (name: string) =>
-  name
+/** Earlier category names that map to the current IAST names on re-seeding. */
+const CATEGORY_ALIASES = new Map<string, string>([['expansions', 'gunitaksara']]);
+
+/** Case- and diacritic-insensitive comparison, so renaming existing categories updates in place. */
+const normalizeName = (name: string) => {
+  const stripped = name
     .trim()
     .normalize('NFD')
     .replace(/\p{Diacritic}/gu, '')
     .toLowerCase();
+  return CATEGORY_ALIASES.get(stripped) ?? stripped;
+};
 
 /** After `--reset`: keys without a lesson go back into the new category of the same name. */
 const restoreOrphanKeys = async (

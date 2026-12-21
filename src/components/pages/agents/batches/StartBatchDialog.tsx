@@ -451,7 +451,7 @@ export function StartBatchDialog({
                 onChange={(event) => setTitle(event.currentTarget.value)}
                 maxLength={120}
                 required
-                placeholder="e.g. Devanagari Expansions क–च"
+                placeholder="e.g. Devanagari Guṇitākṣara क–च"
               />
             </div>
 

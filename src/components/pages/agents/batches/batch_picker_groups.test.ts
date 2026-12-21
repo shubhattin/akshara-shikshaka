@@ -3,9 +3,9 @@ import { buildPickerLayout, type PickerCategory, type PickerGesture } from './ba
 
 const CATEGORIES: PickerCategory[] = [
   { id: 1, name: 'Svara', order: 1 },
-  { id: 2, name: 'Vyanjana', order: 2 },
-  { id: 3, name: 'Expansions', order: 3 },
-  { id: 4, name: 'Sankhya', order: 4 }
+  { id: 2, name: 'Vyañjana', order: 2 },
+  { id: 3, name: 'Guṇitākṣara', order: 3 },
+  { id: 4, name: 'Saṅkhyā', order: 4 }
 ];
 
 let nextId = 1;
@@ -41,8 +41,8 @@ describe('buildPickerLayout', () => {
     const layout = buildPickerLayout(input, CATEGORIES);
     expect(layout.sections.map((s) => [s.title, s.kind])).toEqual([
       ['Svara', 'grid'],
-      ['Vyanjana', 'grid'],
-      ['Sankhya', 'grid']
+      ['Vyañjana', 'grid'],
+      ['Saṅkhyā', 'grid']
     ]);
     // Svara keeps अं/अः in the grid instead of splitting them as expansions
     expect(
@@ -56,7 +56,7 @@ describe('buildPickerLayout', () => {
     ).toEqual(['०', '१']);
   });
 
-  it('groups Expansions by base in natural series and sign order', () => {
+  it('groups Guṇitākṣara by base in natural series and sign order', () => {
     const input = [
       g('खि', 3, 14),
       g('कः', 3, 12),

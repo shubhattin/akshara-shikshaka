@@ -406,6 +406,13 @@ const useHeight = () => {
   return [setNode, height] as const;
 };
 
+/** `value`, or while it is null the last non-null value it had (state adjusted during render). */
+const useLastNonNull = <V,>(value: V | null) => {
+  const [last, setLast] = useState(value);
+  if (value !== null && value !== last) setLast(value);
+  return value ?? last;
+};
+
 type Chapter = { id: number; name: string };
 
 /** ‹ › and a pill per chapter, to change the chapter without leaving the index. */
@@ -490,7 +497,8 @@ const ChapterNav = ({
 
 /**
  * The scrolling body of the index. Its height follows its content with an animation, and new
- * content (another chapter) fades in; `stale` content is dimmed and can't be clicked.
+ * content (another chapter) eases in; `stale` content can't be clicked, and is dimmed if it
+ * stays stale for a moment.
  */
 const AnimatedBody = ({
   contentKey,
@@ -513,13 +521,14 @@ const AnimatedBody = ({
       <div ref={measureRef}>
         <motion.div
           key={contentKey}
-          initial={reduceMotion ? false : { opacity: 0, y: 6 }}
+          initial={reduceMotion ? false : { opacity: 0.6, y: 4 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.2, ease: 'easeOut' }}
+          transition={{ duration: 0.18, ease: 'easeOut' }}
           aria-busy={stale}
           className={cn(
             'mx-auto w-fit max-w-full transition-opacity duration-150',
-            stale && 'pointer-events-none opacity-40'
+            // dim only a slow load: a cached chapter swaps in well before the delay is up
+            stale && 'pointer-events-none opacity-40 delay-300'
           )}
         >
           {children}
@@ -533,9 +542,9 @@ const AnimatedBody = ({
  * Every akshara of the chapter, laid out as in the curriculum, to jump straight to one; the
  * chapter can be changed from here too.
  *
- * The dialog keeps one width (from `sm`), so changing chapters only changes its height, which is
- * animated. While the next chapter loads, the last one stays (dimmed) so the dialog never
- * collapses; the new one then fades in.
+ * The dialog keeps one width (from `sm`) and a fixed top, so changing chapters only changes its
+ * height, which is animated downwards. While the next chapter loads, the last one stays (dimmed
+ * if the load is slow) so the dialog never collapses; the new one then eases in.
  */
 export const AksharaIndexDialog = <T extends Lesson>({
   open,
@@ -565,9 +574,11 @@ export const AksharaIndexDialog = <T extends Lesson>({
   onSelect: (lesson_id: number) => void;
 }) => {
   const currentIndex = lessons?.findIndex((l) => l.id === selectedLessonId) ?? -1;
-  // the last chapter laid out, kept while the next one loads (state adjusted during render)
-  const [shown, setShown] = useState(layout);
-  if (layout && layout !== shown) setShown(layout);
+  // the last chapter laid out, kept while the next one loads
+  const shown = useLastNonNull(layout);
+  // a chapter change clears the selection until the new chapter loads: keep the series view
+  // (keyed by the selection) as it is meanwhile, instead of resetting it for a frame
+  const seriesKey = useLastNonNull(selectedLessonId);
   const stale = !layout;
   const shownLessons = shown?.sections.flatMap((s) => s.rows.flatMap((r) => r.lessons)) ?? [];
   const position = new Map(shownLessons.map((lesson, index) => [lesson.id, index + 1]));
@@ -593,13 +604,14 @@ export const AksharaIndexDialog = <T extends Lesson>({
           </span>
         ) : null}
       </DialogTrigger>
-      <DialogContent className="flex max-h-[88vh] flex-col gap-3 p-4 sm:max-w-[min(42.5rem,calc(100%-2rem))] sm:p-5">
+      {/* pinned near the top (not centred), so a height change never moves the header and pills */}
+      <DialogContent className="top-[6vh] flex max-h-[88vh] translate-y-0 flex-col gap-3 p-4 sm:top-[10vh] sm:max-h-[80vh] sm:max-w-[min(42.5rem,calc(100%-2rem))] sm:p-5">
         <DialogHeader className="gap-0.5 pr-8">
           <DialogTitle className="text-base">{chapterName}</DialogTitle>
           <DialogDescription className="text-xs">
-            {stale
-              ? 'Loading…'
-              : `${shownLessons.length} aksharas · pick one to jump straight to it`}
+            {shown
+              ? `${shownLessons.length} aksharas · pick one to jump straight to it`
+              : 'Loading…'}
           </DialogDescription>
         </DialogHeader>
         {chapters.length > 1 ? (
@@ -608,7 +620,7 @@ export const AksharaIndexDialog = <T extends Lesson>({
         <AnimatedBody contentKey={shownLessons[0]?.id ?? 'empty'} stale={stale}>
           {shown?.layout === 'series' ? (
             <SeriesIndex
-              key={selectedLessonId}
+              key={seriesKey}
               layout={shown}
               langName={langName}
               scriptName={scriptName}

@@ -21,7 +21,7 @@ import { z } from 'zod';
 import { make_dir } from '~/tools/kry.server';
 import { GESTURE_PASS_THRESHOLD, scoreGlyphStroke } from '~/tools/stroke_data/gesture_scoring';
 import { evaluateScorer, type EvalGlyph } from '~/tools/stroke_data/gesture_scoring_eval';
-import type { GesturePoints } from '~/tools/stroke_data/types';
+import { sessionGlyphStrokes, unflattenPoints } from './attempt_glyph';
 
 const args = process.argv.slice(2);
 const mode = args.includes('--prod') ? 'PROD' : args.includes('--preview') ? 'PREVIEW' : 'LOCAL';
@@ -84,12 +84,6 @@ const SavedRunSchema = z.object({
 });
 type SavedRun = z.infer<typeof SavedRunSchema>;
 
-const unflatten = (flat: number[]): GesturePoints[] => {
-  const points: GesturePoints[] = [];
-  for (let i = 0; i + 1 < flat.length; i += 2) points.push([flat[i], flat[i + 1]]);
-  return points;
-};
-
 const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
 
 /** Score every stored attempt against the glyph as it was when it was practised */
@@ -111,11 +105,12 @@ const rescoreAttempts = (dump: Dump) => {
   for (const [recordingId, vectors] of byRecording) {
     const recording = recordings.get(recordingId);
     if (!recording) continue;
-    const strokes = [...(currentGlyphs.get(`${recording.text}|${recording.script_id}`) ?? [])];
-    for (const v of vectors) strokes[v.index] = unflatten(v.recorded_vector);
-    const glyphStrokes = Array.from(strokes, (s) => s ?? []);
+    const glyphStrokes = sessionGlyphStrokes(
+      currentGlyphs.get(`${recording.text}|${recording.script_id}`),
+      vectors
+    );
     for (const v of vectors) {
-      const { score } = scoreGlyphStroke(unflatten(v.drawn_vector), glyphStrokes, v.index);
+      const { score } = scoreGlyphStroke(unflattenPoints(v.drawn_vector), glyphStrokes, v.index);
       out.set(v.id, { score, glyph: recording.text, stroke: v.index });
     }
   }

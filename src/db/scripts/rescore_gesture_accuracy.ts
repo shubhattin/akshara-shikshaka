@@ -34,7 +34,7 @@ import {
   scoreGlyphStroke,
   type GestureIssue
 } from '~/tools/stroke_data/gesture_scoring';
-import type { GesturePoints } from '~/tools/stroke_data/types';
+import { sessionGlyphStrokes, unflattenPoints } from './attempt_glyph';
 import { scoreGlyphStroke as scoreGlyphStroke2026_10 } from './scorers/gesture_scoring_2026_10';
 
 /** Scorers attempts can be re-scored with (both pass at `GESTURE_PASS_THRESHOLD`) */
@@ -131,12 +131,6 @@ const groupBy = <T, K>(items: T[], key: (item: T) => K) => {
   return groups;
 };
 
-const unflatten = (flat: number[]): GesturePoints[] => {
-  const points: GesturePoints[] = [];
-  for (let i = 0; i + 1 < flat.length; i += 2) points.push([flat[i], flat[i + 1]]);
-  return points;
-};
-
 /** Score every attempt in the dump against the glyph as it was when it was practised */
 const rescore = (dump: Dump): Row[] => {
   const recordings = new Map(dump.user_gesture_recordings.map((r) => [r.id, r]));
@@ -152,16 +146,13 @@ const rescore = (dump: Dump): Row[] => {
   for (const [recordingId, vectors] of vectorsByRecording) {
     const recording = recordings.get(recordingId);
     if (!recording) continue;
-    // Start from the glyph's current strokes, then put back the reference strokes that were
-    // actually shown (stored with each attempt) in case the glyph was re-recorded since
-    const strokes: GesturePoints[][] = [
-      ...(currentGlyphs.get(`${recording.text}|${recording.script_id}`) ?? [])
-    ];
-    for (const v of vectors) strokes[v.index] = unflatten(v.recorded_vector);
-    const glyphStrokes = Array.from(strokes, (s) => s ?? []);
+    const glyphStrokes = sessionGlyphStrokes(
+      currentGlyphs.get(`${recording.text}|${recording.script_id}`),
+      vectors
+    );
 
     for (const v of vectors) {
-      const result = afterScorer.score(unflatten(v.drawn_vector), glyphStrokes, v.index);
+      const result = afterScorer.score(unflattenPoints(v.drawn_vector), glyphStrokes, v.index);
       rows.push({
         id: v.id,
         glyph: recording.text,

@@ -45,12 +45,13 @@ const filters_schema = z.object({
     .transform((items) =>
       items.filter((s): s is (typeof SIDEBAR_STATUSES)[number] => statusSet.has(s))
     )
-    .catch([])
+    // focused on what waits for review until the admin picks otherwise
+    .catch(['to_review'])
 });
 const DEFAULT_FILTERS: z.infer<typeof filters_schema> = {
   mode: 'category',
   script: 'all',
-  statuses: []
+  statuses: ['to_review']
 };
 
 function parseStored<T>(stored: string | null, schema: z.ZodType<T>, fallback: T): T {

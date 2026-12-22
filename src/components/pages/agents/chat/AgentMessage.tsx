@@ -2,11 +2,13 @@ import { Fragment } from 'react';
 import { isToolUIPart } from 'ai';
 import { BotIcon } from 'lucide-react';
 import { mentionToken, messageGestureRefs } from '~/agents/gesture_refs';
+import { messageImageAttachments } from '~/agents/image_attachments';
 import { messageTextAttachments } from '~/agents/text_attachments';
 import type { AgentUIMessage } from '~/agents/ui_message';
 import { Bubble, BubbleContent } from '~/components/ui/bubble';
 import { Message, MessageContent } from '~/components/ui/message';
 import { Trace, TraceIcon, TraceLine, TraceTitle } from '~/components/ui/trace';
+import { ImageAttachmentChips, sentImageChips } from '../attachments/ImageAttachmentChips';
 import { TextAttachmentChips } from '../attachments/TextAttachmentChips';
 import { DraftEditor } from '../gesture/DraftEditor';
 import { draftFromTrace } from '../gesture/draft_state';
@@ -93,6 +95,7 @@ function UserDraftEdit({ part }: { part: DraftEditPart }) {
 export function UserMessage({ message }: { message: AgentUIMessage }) {
   const refs = messageGestureRefs(message);
   const attachments = messageTextAttachments(message);
+  const images = messageImageAttachments(message);
   const text = messageText(message);
   const edit = message.parts.find((part): part is DraftEditPart => part.type === 'data-draft_edit');
   const savedView = message.parts.find(
@@ -101,9 +104,10 @@ export function UserMessage({ message }: { message: AgentUIMessage }) {
   return (
     <Message align="end">
       <MessageContent className="w-full items-end gap-1.5">
-        {refs.length > 0 || attachments.length > 0 ? (
+        {refs.length > 0 || attachments.length > 0 || images.length > 0 ? (
           <div className="flex flex-wrap justify-end gap-1.5">
             <GestureRefChips refs={refs} className="justify-end" />
+            <ImageAttachmentChips images={sentImageChips(images)} className="justify-end" />
             <TextAttachmentChips attachments={attachments} className="justify-end" />
           </div>
         ) : null}

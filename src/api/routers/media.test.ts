@@ -41,6 +41,17 @@ const DatabaseUnused = Layer.succeed(Database)({
     Effect.fail(DatabaseError.make({ operation, cause: new Error('db unused') }))
 });
 
+/** The agent chat image methods, unused by these workflows. */
+const agentImagesUnused = {
+  putAgentImage: () => Effect.void,
+  headAgentImage: () => Effect.succeed(false),
+  getAgentImageBytes: () => Effect.succeed(null),
+  tagAgentImagesSent: () => Effect.void,
+  deleteAgentImages: () => Effect.void,
+  deletePendingAgentImage: () => Effect.succeed(false),
+  signAgentImageUrl: () => Effect.succeed('https://example.com/image')
+};
+
 describe('image upload workflow', () => {
   it.effect('returns image_upload_failed when S3 upload fails', () =>
     Effect.gen(function* () {
@@ -54,7 +65,8 @@ describe('image upload workflow', () => {
             })
           ),
         deleteAssetFile: () => Effect.succeed({}),
-        getAudioAssetUploadUrl: () => Effect.succeed('https://example.com/upload')
+        getAudioAssetUploadUrl: () => Effect.succeed('https://example.com/upload'),
+        ...agentImagesUnused
       });
 
       const result = yield* makeUploadImageAsset({
@@ -87,7 +99,8 @@ describe('image upload workflow', () => {
             deletedS3 = true;
             return {};
           }),
-        getAudioAssetUploadUrl: () => Effect.succeed('https://example.com/upload')
+        getAudioAssetUploadUrl: () => Effect.succeed('https://example.com/upload'),
+        ...agentImagesUnused
       });
 
       const DatabaseFailInsert = Layer.succeed(Database)({
@@ -143,7 +156,8 @@ describe('audio upload workflow', () => {
       const StorageTest = Layer.succeed(ObjectStorage)({
         uploadAssetFile: () => Effect.succeed({}),
         deleteAssetFile: () => Effect.succeed({}),
-        getAudioAssetUploadUrl: () => Effect.succeed('https://example.com/upload')
+        getAudioAssetUploadUrl: () => Effect.succeed('https://example.com/upload'),
+        ...agentImagesUnused
       });
 
       const exit = yield* Effect.exit(
@@ -169,7 +183,8 @@ describe('audio upload workflow', () => {
             deletedS3 = true;
             return {};
           }),
-        getAudioAssetUploadUrl: () => Effect.succeed('https://example.com/upload')
+        getAudioAssetUploadUrl: () => Effect.succeed('https://example.com/upload'),
+        ...agentImagesUnused
       });
 
       const DatabaseFailInsert = Layer.succeed(Database)({

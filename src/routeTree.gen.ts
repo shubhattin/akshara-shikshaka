@@ -20,6 +20,7 @@ import { Route as publicLearnIndexRouteImport } from './routes/(public)/learn/in
 import { Route as AdminAgentsIndexRouteImport } from './routes/admin/agents/index'
 import { Route as AdminAgentsChatIdRouteImport } from './routes/admin/agents/$chatId'
 import { Route as ApiAgentsChatRouteImport } from './routes/api.agents.chat'
+import { Route as ApiAgentsImagesRouteImport } from './routes/api.agents.images'
 import { Route as ApiAgentsSteerRouteImport } from './routes/api.agents.steer'
 import { Route as ApiAgentsTranscribeRouteImport } from './routes/api.agents.transcribe'
 import { Route as ApiTrpcSplatRouteImport } from './routes/api.trpc.$'
@@ -89,6 +90,11 @@ const AdminAgentsChatIdRoute = AdminAgentsChatIdRouteImport.update({
 const ApiAgentsChatRoute = ApiAgentsChatRouteImport.update({
   id: '/api/agents/chat',
   path: '/api/agents/chat',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiAgentsImagesRoute = ApiAgentsImagesRouteImport.update({
+  id: '/api/agents/images',
+  path: '/api/agents/images',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiAgentsSteerRoute = ApiAgentsSteerRouteImport.update({
@@ -186,6 +192,7 @@ export interface FileRoutesByFullPath {
   '/admin/': typeof AdminIndexRoute
   '/admin/agents/$chatId': typeof AdminAgentsChatIdRoute
   '/api/agents/chat': typeof ApiAgentsChatRoute
+  '/api/agents/images': typeof ApiAgentsImagesRoute
   '/api/agents/steer': typeof ApiAgentsSteerRoute
   '/api/agents/transcribe': typeof ApiAgentsTranscribeRoute
   '/api/trpc/$': typeof ApiTrpcSplatRoute
@@ -212,6 +219,7 @@ export interface FileRoutesByTo {
   '/admin': typeof AdminIndexRoute
   '/admin/agents/$chatId': typeof AdminAgentsChatIdRoute
   '/api/agents/chat': typeof ApiAgentsChatRoute
+  '/api/agents/images': typeof ApiAgentsImagesRoute
   '/api/agents/steer': typeof ApiAgentsSteerRoute
   '/api/agents/transcribe': typeof ApiAgentsTranscribeRoute
   '/api/trpc/$': typeof ApiTrpcSplatRoute
@@ -242,6 +250,7 @@ export interface FileRoutesById {
   '/admin/': typeof AdminIndexRoute
   '/admin/agents/$chatId': typeof AdminAgentsChatIdRoute
   '/api/agents/chat': typeof ApiAgentsChatRoute
+  '/api/agents/images': typeof ApiAgentsImagesRoute
   '/api/agents/steer': typeof ApiAgentsSteerRoute
   '/api/agents/transcribe': typeof ApiAgentsTranscribeRoute
   '/api/trpc/$': typeof ApiTrpcSplatRoute
@@ -272,6 +281,7 @@ export interface FileRouteTypes {
     | '/admin/'
     | '/admin/agents/$chatId'
     | '/api/agents/chat'
+    | '/api/agents/images'
     | '/api/agents/steer'
     | '/api/agents/transcribe'
     | '/api/trpc/$'
@@ -298,6 +308,7 @@ export interface FileRouteTypes {
     | '/admin'
     | '/admin/agents/$chatId'
     | '/api/agents/chat'
+    | '/api/agents/images'
     | '/api/agents/steer'
     | '/api/agents/transcribe'
     | '/api/trpc/$'
@@ -327,6 +338,7 @@ export interface FileRouteTypes {
     | '/admin/'
     | '/admin/agents/$chatId'
     | '/api/agents/chat'
+    | '/api/agents/images'
     | '/api/agents/steer'
     | '/api/agents/transcribe'
     | '/api/trpc/$'
@@ -354,6 +366,7 @@ export interface RootRouteChildren {
   AuthPopupDoneRoute: typeof AuthPopupDoneRoute
   publicIndexRoute: typeof publicIndexRoute
   ApiAgentsChatRoute: typeof ApiAgentsChatRoute
+  ApiAgentsImagesRoute: typeof ApiAgentsImagesRoute
   ApiAgentsSteerRoute: typeof ApiAgentsSteerRoute
   ApiAgentsTranscribeRoute: typeof ApiAgentsTranscribeRoute
   ApiTrpcSplatRoute: typeof ApiTrpcSplatRoute
@@ -439,6 +452,13 @@ declare module '@tanstack/react-router' {
       path: '/api/agents/chat'
       fullPath: '/api/agents/chat'
       preLoaderRoute: typeof ApiAgentsChatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/agents/images': {
+      id: '/api/agents/images'
+      path: '/api/agents/images'
+      fullPath: '/api/agents/images'
+      preLoaderRoute: typeof ApiAgentsImagesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/agents/steer': {
@@ -622,6 +642,7 @@ const rootRouteChildren: RootRouteChildren = {
   AuthPopupDoneRoute: AuthPopupDoneRoute,
   publicIndexRoute: publicIndexRoute,
   ApiAgentsChatRoute: ApiAgentsChatRoute,
+  ApiAgentsImagesRoute: ApiAgentsImagesRoute,
   ApiAgentsSteerRoute: ApiAgentsSteerRoute,
   ApiAgentsTranscribeRoute: ApiAgentsTranscribeRoute,
   ApiTrpcSplatRoute: ApiTrpcSplatRoute,

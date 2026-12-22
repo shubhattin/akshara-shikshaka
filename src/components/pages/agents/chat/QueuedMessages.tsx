@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { CornerDownLeftIcon, PaperclipIcon, PencilIcon, XIcon } from 'lucide-react';
+import { CornerDownLeftIcon, ImageIcon, PaperclipIcon, PencilIcon, XIcon } from 'lucide-react';
 import { Button } from '~/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '~/components/ui/tooltip';
 import type { QueuedMessage } from './use_message_queue';
@@ -63,6 +63,7 @@ export function QueuedMessages({
         {queue.map(({ id, message }) => {
           const mentions = message.refs.map((ref) => ref.text).join(' ');
           const files = message.attachments.map((file) => file.name).join(', ');
+          const images = message.images.map((image) => image.name).join(', ');
           return (
             <li
               key={id}
@@ -70,13 +71,21 @@ export function QueuedMessages({
             >
               <span
                 className="min-w-0 flex-1 truncate"
-                title={[message.text, files && `Attached: ${files}`].filter(Boolean).join('\n')}
+                title={[message.text, files && `Attached: ${files}`, images && `Images: ${images}`]
+                  .filter(Boolean)
+                  .join('\n')}
               >
                 {mentions ? <span className="mr-1.5 text-muted-foreground">{mentions}</span> : null}
                 {files ? (
                   <span className="mr-1.5 inline-flex items-center gap-0.5 align-bottom text-muted-foreground">
                     <PaperclipIcon className="size-3 shrink-0" />
                     {files}
+                  </span>
+                ) : null}
+                {images ? (
+                  <span className="mr-1.5 inline-flex items-center gap-0.5 align-bottom text-muted-foreground">
+                    <ImageIcon className="size-3 shrink-0" />
+                    {message.images.length === 1 ? images : `${message.images.length} images`}
                   </span>
                 ) : null}
                 {message.text}

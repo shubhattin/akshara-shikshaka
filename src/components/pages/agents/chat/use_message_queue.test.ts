@@ -2,8 +2,8 @@ import { describe, expect, test } from 'vitest';
 import { nextToDrain, type QueuedMessage } from './use_message_queue';
 
 const queue: QueuedMessage[] = [
-  { id: 'a', message: { text: 'first', refs: [], attachments: [] } },
-  { id: 'b', message: { text: 'second', refs: [], attachments: [] } }
+  { id: 'a', message: { text: 'first', refs: [], attachments: [], images: [] } },
+  { id: 'b', message: { text: 'second', refs: [], attachments: [], images: [] } }
 ];
 const base = { wasIdle: false, idle: true, status: 'ready', paused: false, queue };
 

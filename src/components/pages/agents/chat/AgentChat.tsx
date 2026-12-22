@@ -9,6 +9,7 @@ import type { AppRouter } from '~/api/trpc_router';
 import { AGENT_KIND_META, type AgentKind } from '~/agents/agent_kinds';
 import { coerceAgentModelId, type AgentModelId } from '~/agents/models';
 import type { DraftEditData, SavedViewData } from '~/agents/gesture_creator/schemas';
+import { countImageAttachments } from '~/agents/image_attachments';
 import { totalChatAttachmentChars } from '~/agents/text_attachments';
 import type { AgentUIMessage } from '~/agents/ui_message';
 import { Button } from '~/components/ui/button';
@@ -28,6 +29,7 @@ import { SavedViewButton } from '../gesture/SavedViewDialog';
 import { hasPendingMessage, takePendingMessage } from '../pending_message';
 import { MobileHistoryButton } from '../sidebar/AgentsSidebar';
 import { AgentChatProvider } from './agent_chat_context';
+import { discardImageUploads } from '../attachments/use_image_attachments';
 import { AssistantMessage, ThinkingLine, UserMessage } from './AgentMessage';
 import { ChatComposer, type ComposerHandle, type ComposerMessage } from './ChatComposer';
 import { ChatCost } from './ChatCost';
@@ -38,11 +40,17 @@ import { useMessageQueue } from './use_message_queue';
 export type AgentChatData = inferRouterOutputs<AppRouter>['agents']['get_chat'];
 
 /**
- * A composed message as UI parts: mentioned gestures first, then attached text files, then the
- * text (left out when the message is only attachments).
+ * A composed message as UI parts: mentioned gestures first, then attached images and text files,
+ * then the text (left out when the message is only attachments).
  */
-const toUserParts = ({ text, refs, attachments }: ComposerMessage): AgentUIMessage['parts'] => [
+const toUserParts = ({
+  text,
+  refs,
+  attachments,
+  images
+}: ComposerMessage): AgentUIMessage['parts'] => [
   ...refs.map((data) => ({ type: 'data-gesture_ref' as const, data })),
+  ...images.map((data) => ({ type: 'data-image_attachment' as const, data })),
   ...attachments.map((data) => ({ type: 'data-text_attachment' as const, data })),
   ...(text.trim().length > 0 ? [{ type: 'text' as const, text }] : [])
 ];
@@ -106,7 +114,7 @@ function EmptyChatPrompt({
             variant="outline"
             size="sm"
             className="h-auto rounded-full py-1.5 whitespace-normal"
-            onClick={() => onSend({ text: suggestion, refs: [], attachments: [] })}
+            onClick={() => onSend({ text: suggestion, refs: [], attachments: [], images: [] })}
           >
             {suggestion}
           </Button>
@@ -239,6 +247,7 @@ function ComposerBar({
   extraTools,
   autoFocus,
   priorAttachmentChars,
+  priorImageCount,
   onSend,
   onStop,
   onModelChange
@@ -252,6 +261,7 @@ function ComposerBar({
   extraTools?: ReactNode;
   autoFocus: boolean;
   priorAttachmentChars: number;
+  priorImageCount: number;
   onSend: (message: ComposerMessage) => void;
   onStop: () => void;
   onModelChange: (model: AgentModelId) => void;
@@ -266,6 +276,7 @@ function ComposerBar({
       onSend={onSend}
       mentions={!focused}
       priorAttachmentChars={priorAttachmentChars}
+      priorImageCount={priorImageCount}
       placeholder={composerPlaceholder(isCreator, focused)}
       toolbar={
         <>
@@ -443,6 +454,16 @@ export function AgentChat({
         sum + item.message.attachments.reduce((chars, file) => chars + file.content.length, 0),
       0
     );
+  // Images too (the server caps them per chat).
+  const sentImageCount = useMemo(() => countImageAttachments(messages), [messages]);
+  const priorImageCount =
+    sentImageCount + queue.queue.reduce((sum, item) => sum + item.message.images.length, 0);
+
+  /** A queued message thrown away: its uploaded images will never be sent. */
+  const removeQueued = (id: string) => {
+    const message = queue.take(id);
+    if (message) discardImageUploads(message.images);
+  };
 
   return (
     <AgentChatProvider
@@ -509,7 +530,7 @@ export function AgentChat({
             paused={queue.paused && !replying}
             onEdit={editQueued}
             onSendNow={(id) => void sendQueuedNow(id)}
-            onRemove={queue.remove}
+            onRemove={removeQueued}
           />
           <ComposerBar
             composerRef={composerRef}
@@ -523,6 +544,7 @@ export function AgentChat({
             }
             autoFocus={!panel}
             priorAttachmentChars={priorAttachmentChars}
+            priorImageCount={priorImageCount}
             model={model}
             onSend={send}
             onStop={() => void stopReply()}

@@ -11,8 +11,10 @@ import {
   nextPastedFileName,
   readTextAttachmentFiles
 } from '~/agents/text_attachments';
+import { isImageFile } from '~/agents/image_attachments';
 import type { TextAttachmentData } from '~/agents/ui_message';
 import { focusFieldAt, readSelection } from '~/lib/voice/insert_transcript';
+import type { ImageAttachments } from './use_image_attachments';
 
 const TOO_MANY_FILES = `You can attach up to ${MAX_TEXT_ATTACHMENTS} text files per message.`;
 
@@ -74,22 +76,38 @@ function pasteAttachment(
 const hasDraggedFiles = (event: DragEvent) =>
   Array.from(event.dataTransfer.types).includes('Files');
 
+/** The clipboard's files (some browsers list a pasted screenshot only under `items`). */
+function clipboardFiles(data: DataTransfer): File[] {
+  const files = Array.from(data.files);
+  if (files.length > 0) return files;
+  return Array.from(data.items).flatMap((item) => {
+    if (item.kind !== 'file' || !item.type.startsWith('image/')) return [];
+    const file = item.getAsFile();
+    return file ? [file] : [];
+  });
+}
+
 /**
  * A composer's text file attachments: picked, dropped or pasted files, and pastes longer than
  * `LARGE_PASTE_THRESHOLD` characters, which become a `pasted-text.txt` chip (unwrapped back into
  * the field on request). Caps are checked against the latest list, so files read at the same
  * time can't overshoot them together. With `enabled` false it attaches nothing.
+ *
+ * Images picked, dropped or pasted through the same controls go to `images` instead.
  */
 export function useTextAttachments({
   enabled,
   text,
   setText,
-  textareaRef
+  textareaRef,
+  images
 }: {
   enabled: boolean;
   text: string;
   setText: (text: string) => void;
   textareaRef: RefObject<HTMLTextAreaElement | null>;
+  /** Where image files go (none: they are refused like other non-text files) */
+  images?: ImageAttachments;
 }) {
   const [attachments, setAttachmentsState] = useState<TextAttachmentData[]>([]);
   // The latest list, also between renders (reads finishing together each merge into it).
@@ -110,8 +128,13 @@ export function useTextAttachments({
     return merged.errors.length > 0;
   };
 
-  const attachFiles = async (files: readonly File[]) => {
-    if (!enabled || files.length === 0) return;
+  const attachFiles = async (all: readonly File[], source: 'file' | 'paste' = 'file') => {
+    if (!enabled || all.length === 0) return;
+    const takesImages = images?.enabled ?? false;
+    const imageFiles = takesImages ? all.filter(isImageFile) : [];
+    const files = takesImages ? all.filter((file) => !isImageFile(file)) : all;
+    if (imageFiles.length > 0) void images?.attachImages(imageFiles, source);
+    if (files.length === 0) return;
     setReadingFiles((count) => count + 1);
     try {
       const { added, errors } = await readTextAttachmentFiles(files, latest.current, () =>
@@ -126,14 +149,16 @@ export function useTextAttachments({
 
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
     if (!enabled) return;
-    const pastedFiles = Array.from(event.clipboardData.files);
+    const pastedFiles = clipboardFiles(event.clipboardData);
     const pastedText = event.clipboardData.getData('text/plain');
-    // Files only when the clipboard holds a supported text file, or no text at all: spreadsheet
-    // and document apps put an image of the selection next to its text (that pastes as text).
+    // Files only when the clipboard holds a supported text file, or no text at all (a
+    // screenshot): spreadsheet and document apps put an image of the selection next to its text
+    // (that pastes as text).
     const textFiles = pastedFiles.filter(isAllowedTextFile);
     if (pastedFiles.length > 0 && (textFiles.length > 0 || pastedText.length === 0)) {
       event.preventDefault();
-      void attachFiles(textFiles.length > 0 ? textFiles : pastedFiles);
+      // Every pasted file: text files and images together (each kind goes to its own handler).
+      void attachFiles(pastedFiles, 'paste');
       return;
     }
     const pasted = pasteAttachment(pastedText, latest.current);
@@ -187,6 +212,8 @@ export function useTextAttachments({
 
   return {
     enabled,
+    /** The picker and drop zone take images too */
+    acceptsImages: enabled && (images?.enabled ?? false),
     attachments,
     /** Files are still being read: sending waits for them. */
     reading: readingFiles > 0,

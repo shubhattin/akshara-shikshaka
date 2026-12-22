@@ -290,6 +290,24 @@ export function withHistoryCacheBreakpoint(messages: ModelMessage[]): ModelMessa
       }
     };
     marked = { ...last, content };
+  } else if (
+    last.role === 'user' &&
+    Array.isArray(last.content) &&
+    last.content.length > 0 &&
+    !last.content.some((part) => part.type === 'text')
+  ) {
+    // OpenRouter copies a message-level mark only onto the last text part, so a message of
+    // images alone would lose the breakpoint: mark its last part directly.
+    const content = [...last.content];
+    const final = content.at(-1)!;
+    content[content.length - 1] = {
+      ...final,
+      providerOptions: {
+        ...final.providerOptions,
+        openrouter: { ...final.providerOptions?.openrouter, ...EPHEMERAL.openrouter }
+      }
+    };
+    marked = { ...last, content };
   } else {
     marked = {
       ...last,

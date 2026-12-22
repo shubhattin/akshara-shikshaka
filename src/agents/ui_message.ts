@@ -98,10 +98,31 @@ export type TextAttachmentData = {
   source?: 'file' | 'paste';
 };
 
+/**
+ * An image the admin attached to a user message. Only this metadata is stored (inside the
+ * message's parts); the bytes live in S3 under `key` and are read back for the model each turn.
+ */
+export type ImageAttachmentData = {
+  /** Client id for the chip */
+  id: string;
+  /** `<alias>/agent_chat_images/<id>.webp|jpg` (see `isAgentImageKey`) */
+  key: string;
+  /** Original file name, or `pasted-image-N.webp` */
+  name: string;
+  mediaType: 'image/webp' | 'image/jpeg';
+  /** Stored bytes (after resizing) */
+  size: number;
+  /** Post-resize pixel size */
+  width: number;
+  height: number;
+};
+
 export type AgentDataTypes = {
   gesture_ref: GestureRefData;
   /** A text file (or large paste) the admin attached to their message */
   text_attachment: TextAttachmentData;
+  /** An image the admin attached to their message (bytes in S3) */
+  image_attachment: ImageAttachmentData;
   /** The admin's edit of a Gesture Creator draft (see `draft_edit_schema`) */
   draft_edit: DraftEditData;
   /** The edited draft with its marked areas, drawn by the server for the model */

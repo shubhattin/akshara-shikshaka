@@ -9,8 +9,9 @@ import {
 } from 'react';
 import { ArrowUpIcon, AtSignIcon, ListPlusIcon, SquareIcon } from 'lucide-react';
 import { toast } from 'sonner';
+import { validateMessageImages } from '~/agents/image_attachments';
 import { validateMessageAttachments } from '~/agents/text_attachments';
-import type { GestureRefData, TextAttachmentData } from '~/agents/ui_message';
+import type { GestureRefData, ImageAttachmentData, TextAttachmentData } from '~/agents/ui_message';
 import {
   InputGroup,
   InputGroupAddon,
@@ -32,7 +33,13 @@ import {
   type TextSelection
 } from '~/lib/voice/insert_transcript';
 import { AttachFileButton, FileDropOverlay } from '../attachments/AttachFileControls';
+import { ImageAttachmentChips } from '../attachments/ImageAttachmentChips';
 import { TextAttachmentChips } from '../attachments/TextAttachmentChips';
+import {
+  composerImageSrc,
+  useImageAttachments,
+  type ImageAttachments
+} from '../attachments/use_image_attachments';
 import { useTextAttachments, type TextAttachments } from '../attachments/use_text_attachments';
 import { GestureMentionMenu } from '../mentions/GestureMentionMenu';
 import { GestureRefChips } from '../mentions/GestureRefChips';
@@ -43,6 +50,8 @@ export type ComposerMessage = {
   refs: GestureRefData[];
   /** Text files (or large pastes) attached to the message */
   attachments: TextAttachmentData[];
+  /** Uploaded images attached to the message (metadata only; the bytes are in S3) */
+  images: ImageAttachmentData[];
 };
 
 export type ComposerHandle = {
@@ -50,20 +59,29 @@ export type ComposerHandle = {
   restore: (message: ComposerMessage) => void;
 };
 
-/** What the message carries besides its text: mentioned gestures and attached files. */
+/** What the message carries besides its text: mentioned gestures, attached files and images. */
 function ComposerChips({
   refs,
   onRemoveRef,
-  attach
+  attach,
+  images
 }: {
   refs: GestureRefData[];
   onRemoveRef: (ref: GestureRefData) => void;
   attach: TextAttachments;
+  images: ImageAttachments;
 }) {
-  if (refs.length === 0 && attach.attachments.length === 0) return null;
+  if (refs.length === 0 && attach.attachments.length === 0 && images.images.length === 0) {
+    return null;
+  }
   return (
     <InputGroupAddon align="block-start" className="cursor-default flex-wrap gap-1.5 px-3 pt-2.5">
       <GestureRefChips refs={refs} onRemove={onRemoveRef} />
+      <ImageAttachmentChips
+        images={images.images.map((image) => ({ ...image, src: composerImageSrc(image) }))}
+        onRemove={images.remove}
+        onRetry={images.retry}
+      />
       <TextAttachmentChips
         attachments={attach.attachments}
         onRemove={attach.remove}
@@ -73,12 +91,47 @@ function ComposerChips({
   );
 }
 
+/** Text or attachments to send, with no file still being read and no image still uploading. */
+const hasSomethingToSend = (text: string, attach: TextAttachments, images: ImageAttachments) =>
+  !images.uploading && (attach.canSend(text) || (!attach.reading && images.images.length > 0));
+
+/**
+ * The message as it would go out right now, or why it can't (`error` null: nothing to say, e.g.
+ * an empty field or a file still being read). Attachments are read from the latest state, so a
+ * send from an earlier render's callback (voice) sees them too.
+ */
+function composeMessage(input: {
+  text: string;
+  refs: GestureRefData[];
+  attach: TextAttachments;
+  images: ImageAttachments;
+  priorAttachmentChars?: number;
+  priorImageCount?: number;
+}): { ok: true; message: ComposerMessage } | { ok: false; error: string | null } {
+  const { text, attach, images } = input;
+  if (attach.reading || images.pending()) return { ok: false, error: null };
+  if (images.failed().length > 0) {
+    return { ok: false, error: 'An image failed to upload: retry or remove it first.' };
+  }
+  const attachments = attach.current();
+  const uploaded = images.current();
+  if (text.length === 0 && attachments.length === 0 && uploaded.length === 0) {
+    return { ok: false, error: null };
+  }
+  const error =
+    validateMessageAttachments(attachments, input.priorAttachmentChars) ??
+    validateMessageImages(uploaded, input.priorImageCount);
+  if (error) return { ok: false, error };
+  return { ok: true, message: { text, refs: input.refs, attachments, images: uploaded } };
+}
+
 /**
  * Message field: Enter sends, Shift+Enter adds a line, Stop while the agent replies.
  * With `canQueue`, sending while busy still goes through `onSend` (the chat queues it).
  * `@` mentions a gesture (any script), attaching it as context.
- * Text files attach with the paperclip, by drag-and-drop or by pasting them; pasting more than
- * `LARGE_PASTE_THRESHOLD` characters of text attaches it as a file too (it can be put back).
+ * Text files and images attach with the paperclip, by drag-and-drop or by pasting them (a pasted
+ * screenshot too); pasting more than `LARGE_PASTE_THRESHOLD` characters of text attaches it as a
+ * file too (it can be put back). Images are resized and uploaded right away; sending waits.
  * The mic records speech and transcribes it into the field at the caret it had when recording
  * started; ending the take with the mic just inserts it, with send (or Enter) it is sent too.
  */
@@ -94,6 +147,7 @@ export function ChatComposer({
   mentions: mentionsEnabled = true,
   attachments: attachmentsEnabled = true,
   priorAttachmentChars,
+  priorImageCount,
   ref
 }: {
   onSend: (message: ComposerMessage) => void;
@@ -107,10 +161,12 @@ export function ChatComposer({
   canQueue?: boolean;
   /** `@` mentions of gestures (off in a focused chat, which has its one gesture) */
   mentions?: boolean;
-  /** Text file attachments (paperclip, drag-and-drop, file and large-text paste) */
+  /** Text file and image attachments (paperclip, drag-and-drop, file and large-text paste) */
   attachments?: boolean;
   /** Attached text the chat already carries (and its queue): counts towards the chat-wide cap */
   priorAttachmentChars?: number;
+  /** Images the chat already carries (and its queue): count towards the chat-wide cap */
+  priorImageCount?: number;
   ref?: Ref<ComposerHandle>;
 }) {
   const [text, setText] = useState('');
@@ -123,23 +179,36 @@ export function ChatComposer({
     textareaRef,
     enabled: mentionsEnabled
   });
-  const attach = useTextAttachments({ enabled: attachmentsEnabled, text, setText, textareaRef });
-  const canSend = attach.canSend(text) && (!busy || canQueue);
+  const images = useImageAttachments({ enabled: attachmentsEnabled, priorCount: priorImageCount });
+  const attach = useTextAttachments({
+    enabled: attachmentsEnabled,
+    text,
+    setText,
+    textareaRef,
+    images
+  });
+  const canSend = hasSomethingToSend(text, attach, images) && (!busy || canQueue);
   const queueing = busy && canQueue;
 
   /** Whether the message went out (the field is only cleared when it did). */
   const submitMessage = (messageText: string) => {
-    const currentAttachments = attach.current();
-    if (attach.reading || (busy && !canQueue)) return false;
-    if (messageText.length === 0 && currentAttachments.length === 0) return false;
-    const error = validateMessageAttachments(currentAttachments, priorAttachmentChars);
-    if (error) {
-      toast.error(error);
+    if (busy && !canQueue) return false;
+    const composed = composeMessage({
+      text: messageText,
+      refs: mentions.refs,
+      attach,
+      images,
+      priorAttachmentChars,
+      priorImageCount
+    });
+    if (!composed.ok) {
+      if (composed.error) toast.error(composed.error);
       return false;
     }
-    onSend({ text: messageText, refs: mentions.refs, attachments: currentAttachments });
+    onSend(composed.message);
     setText('');
     attach.clear();
+    images.clear();
     mentions.clear();
     return true;
   };
@@ -199,6 +268,7 @@ export function ChatComposer({
         ...message.refs.filter((item) => !prev.some((entry) => entry.id === item.id))
       ]);
       attach.add(message.attachments);
+      images.add(message.images);
       requestAnimationFrame(() => textareaRef.current?.focus());
     }
   }));
@@ -219,8 +289,13 @@ export function ChatComposer({
         style={{ backgroundColor: 'var(--color-card)' }}
         {...attach.dropZone}
       >
-        <FileDropOverlay show={attach.dragging} />
-        <ComposerChips refs={mentions.refs} onRemoveRef={mentions.removeRef} attach={attach} />
+        <FileDropOverlay show={attach.dragging} images={attach.acceptsImages} />
+        <ComposerChips
+          refs={mentions.refs}
+          onRemoveRef={mentions.removeRef}
+          attach={attach}
+          images={images}
+        />
         {voiceActive ? (
           <VoiceRecordingArea
             status={voice.status}

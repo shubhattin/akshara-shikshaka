@@ -151,6 +151,13 @@ describe('withHistoryCacheBreakpoint', () => {
     expect(marked[1]!.providerOptions).toEqual(mark);
   });
 
+  it('marks the last part of a user message of images alone', () => {
+    const image = { type: 'file' as const, mediaType: 'image/webp', data: new Uint8Array([1]) };
+    const [last] = withHistoryCacheBreakpoint([{ role: 'user', content: [image, image] }]);
+    expect(last!.providerOptions).toBeUndefined();
+    expect(last!.content).toEqual([image, { ...image, providerOptions: mark }]);
+  });
+
   it('marks only the last result of a tool message', () => {
     const result = (id: string) => ({
       type: 'tool-result' as const,

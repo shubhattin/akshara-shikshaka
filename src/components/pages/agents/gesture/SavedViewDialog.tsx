@@ -256,7 +256,7 @@ export function SavedViewButton({ gestureId, disabled }: { gestureId: number; di
               type="button"
               variant="ghost"
               size="icon-sm"
-              className="rounded-full text-muted-foreground"
+              className="rounded-full text-foreground/80 hover:text-foreground"
               aria-label="Show the agent saved strokes"
               disabled={disabled}
               onClick={() => setOpen(true)}

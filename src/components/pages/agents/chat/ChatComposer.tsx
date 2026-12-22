@@ -1,4 +1,12 @@
-import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type ReactNode,
+  type Ref
+} from 'react';
 import { ArrowUpIcon, AtSignIcon, ListPlusIcon, SquareIcon } from 'lucide-react';
 import type { GestureRefData } from '~/agents/ui_message';
 import {
@@ -10,11 +18,17 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from '~/components/ui/tooltip';
 import { useVoiceInput } from '~/components/voice/use_voice_input';
 import {
-  useVoiceAutoSend,
   VoiceMicButton,
   VoiceRecordingActions,
-  VoiceRecordingArea
+  VoiceRecordingArea,
+  type VoiceFinish
 } from '~/components/voice/VoiceControls';
+import {
+  focusFieldAt,
+  insertTranscript,
+  readSelection,
+  type TextSelection
+} from '~/lib/voice/insert_transcript';
 import { GestureMentionMenu } from '../mentions/GestureMentionMenu';
 import { GestureRefChips } from '../mentions/GestureRefChips';
 import { useGestureMentions } from '../mentions/use_gesture_mentions';
@@ -30,8 +44,8 @@ export type ComposerHandle = {
  * Message field: Enter sends, Shift+Enter adds a line, Stop while the agent replies.
  * With `canQueue`, sending while busy still goes through `onSend` (the chat queues it).
  * `@` mentions a gesture (any script), attaching it as context.
- * The mic records speech and transcribes it: auto-send sends it straight away (after any
- * draft), otherwise the text lands in the field for editing.
+ * The mic records speech and transcribes it into the field at the caret it had when recording
+ * started; ending the take with the mic just inserts it, with send (or Enter) it is sent too.
  */
 export function ChatComposer({
   onSend,
@@ -70,29 +84,47 @@ export function ChatComposer({
   });
   const canSend = text.trim().length > 0 && (!busy || canQueue);
   const queueing = busy && canQueue;
-  const [autoSend, setAutoSend] = useVoiceAutoSend();
+
+  /** Whether the message went out (the field is only cleared when it did). */
+  const submitMessage = (messageText: string) => {
+    if (messageText.length === 0 || (busy && !canQueue)) return false;
+    onSend({ text: messageText, refs: mentions.refs });
+    setText('');
+    mentions.clear();
+    return true;
+  };
+
+  // The caret when recording started: the take goes there, keeping whatever was typed around it.
+  const voiceSelectionRef = useRef<TextSelection | null>(null);
+  // Which button ended the take: the mic puts the text in the field, send sends it too.
+  const [voiceFinish, setVoiceFinish] = useState<VoiceFinish>('insert');
   const voice = useVoiceInput({
     onTranscript: (spoken) => {
-      const draft = text.trim();
-      const combined = draft ? `${draft} ${spoken}` : spoken;
-      if (autoSend && (!busy || canQueue)) {
-        onSend({ text: combined, refs: mentions.refs });
-        setText('');
-        mentions.clear();
-        return;
-      }
-      setText(combined);
-      requestAnimationFrame(() => {
-        const field = textareaRef.current;
-        field?.focus();
-        field?.setSelectionRange(combined.length, combined.length);
-      });
+      const inserted = insertTranscript(text, spoken, voiceSelectionRef.current);
+      if (voiceFinish === 'send' && submitMessage(inserted.text.trim())) return;
+      setText(inserted.text);
+      focusFieldAt(() => textareaRef.current, inserted.caret);
     }
   });
   const voiceActive = voice.status === 'recording' || voice.status === 'transcribing';
+  const startVoice = () => {
+    voiceSelectionRef.current = readSelection(textareaRef.current);
+    // A take cut off by the time limit only fills the field.
+    setVoiceFinish('insert');
+    void voice.start();
+  };
+  const { status: voiceStatus, stop: stopVoice, cancel: cancelVoice } = voice;
+  const finishVoice = useCallback(
+    (finish: VoiceFinish) => {
+      // Once transcribing, the take's ending is settled (like the disabled buttons).
+      if (voiceStatus !== 'recording') return;
+      setVoiceFinish(finish);
+      stopVoice();
+    },
+    [voiceStatus, stopVoice]
+  );
 
-  // While recording: Enter finishes the take, Escape throws it away.
-  const { stop: stopVoice, cancel: cancelVoice } = voice;
+  // While recording: Enter stops and sends, Escape throws the take away.
   useEffect(() => {
     if (!voiceActive) return;
     const onKey = (event: KeyboardEvent) => {
@@ -101,12 +133,12 @@ export function ChatComposer({
         cancelVoice();
       } else if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
         event.preventDefault();
-        stopVoice();
+        finishVoice('send');
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [voiceActive, stopVoice, cancelVoice]);
+  }, [voiceActive, finishVoice, cancelVoice]);
 
   useImperativeHandle(ref, () => ({
     restore: (message) => {
@@ -126,10 +158,7 @@ export function ChatComposer({
       className="w-full"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!canSend) return;
-        onSend({ text: text.trim(), refs: mentions.refs });
-        setText('');
-        mentions.clear();
+        submitMessage(text.trim());
       }}
     >
       <InputGroup
@@ -179,18 +208,12 @@ export function ChatComposer({
           {voiceActive ? (
             <VoiceRecordingActions
               status={voice.status}
-              autoSend={autoSend}
-              onAutoSendChange={setAutoSend}
+              finishing={voiceFinish}
               onCancel={voice.cancel}
-              onFinish={voice.stop}
+              onFinish={finishVoice}
             />
-          ) : null}
-          {voiceActive ? null : (
-            <VoiceMicButton
-              status={voice.status}
-              onStart={() => void voice.start()}
-              className="ml-auto"
-            />
+          ) : (
+            <VoiceMicButton status={voice.status} onStart={startVoice} className="ml-auto" />
           )}
           {voiceActive ? null : mentionsEnabled ? (
             <Tooltip>
@@ -200,7 +223,7 @@ export function ChatComposer({
                     type="button"
                     variant="ghost"
                     size="icon-sm"
-                    className="rounded-full text-muted-foreground"
+                    className="rounded-full text-foreground/80 hover:text-foreground"
                     aria-label="Mention a gesture"
                     onClick={mentions.startMention}
                   />
@@ -247,7 +270,7 @@ export function ChatComposer({
               type="submit"
               variant="default"
               size="icon-sm"
-              className="rounded-full transition-opacity duration-300 disabled:opacity-70"
+              className="rounded-full transition-opacity duration-200 disabled:opacity-45"
               disabled={!canSend}
               aria-label="Send"
             >

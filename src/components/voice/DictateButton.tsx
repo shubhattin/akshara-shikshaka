@@ -1,33 +1,47 @@
-import { useEffect } from 'react';
-import { CheckIcon, XIcon } from 'lucide-react';
+import { useEffect, useRef, type RefObject } from 'react';
+import { MicIcon, XIcon } from 'lucide-react';
 import { Button } from '~/components/ui/button';
 import { Spinner } from '~/components/ui/spinner';
 import { cn } from '~/lib/utils';
+import {
+  focusFieldAt,
+  insertTranscript,
+  readSelection,
+  type DictationField,
+  type TextSelection
+} from '~/lib/voice/insert_transcript';
 import { formatDuration } from '~/lib/voice/wav';
 import { useVoiceInput } from './use_voice_input';
-import { VoiceMicButton } from './VoiceControls';
-
-/** The field's text with a dictated take added after it. */
-export const withDictation = (text: string, spoken: string) => {
-  const draft = text.trimEnd();
-  return draft ? `${draft} ${spoken}` : spoken;
-};
+import { DICTATE_INSERT_CLASS, VoiceMicButton } from './VoiceControls';
 
 /**
- * A mic for a plain text field (the chat composer has its own): speech is transcribed and handed
- * to `onText` to put in the field, never sent on its own — sending stays the admin's click.
- * While recording, Enter finishes the take and Escape drops it (caught before a dialog closes).
+ * A mic for a plain text field (the chat composer has its own): speech is transcribed into the
+ * field at the caret it had when recording started (replacing any selection), never sent on its
+ * own — sending stays the admin's click. Press the mic again (or Enter) to stop and insert;
+ * Escape drops the take (caught before a dialog closes).
  */
 export function DictateButton({
-  onText,
+  fieldRef,
+  value,
+  onChange,
   disabled = false,
   className
 }: {
-  onText: (spoken: string) => void;
+  /** The field the text goes into: its caret is read at the start and restored after. */
+  fieldRef: RefObject<DictationField | null>;
+  value: string;
+  onChange: (next: string) => void;
   disabled?: boolean;
   className?: string;
 }) {
-  const voice = useVoiceInput({ onTranscript: onText });
+  const selectionRef = useRef<TextSelection | null>(null);
+  const voice = useVoiceInput({
+    onTranscript: (spoken) => {
+      const inserted = insertTranscript(value, spoken, selectionRef.current);
+      onChange(inserted.text);
+      focusFieldAt(() => fieldRef.current, inserted.caret);
+    }
+  });
   const recording = voice.status === 'recording';
   const transcribing = voice.status === 'transcribing';
   const active = recording || transcribing;
@@ -50,7 +64,10 @@ export function DictateButton({
     return (
       <VoiceMicButton
         status={voice.status}
-        onStart={() => void voice.start()}
+        onStart={() => {
+          selectionRef.current = readSelection(fieldRef.current);
+          void voice.start();
+        }}
         disabled={disabled}
         className={className}
       />
@@ -66,10 +83,7 @@ export function DictateButton({
       )}
     >
       {transcribing ? (
-        <>
-          <Spinner className="size-3" />
-          Transcribing…
-        </>
+        'Transcribing…'
       ) : (
         <>
           <span className="relative flex size-2">
@@ -83,26 +97,25 @@ export function DictateButton({
         type="button"
         size="icon-xs"
         variant="ghost"
-        className="rounded-full"
+        className="rounded-full text-foreground/80 hover:text-foreground"
         aria-label="Discard recording (Esc)"
         title="Discard (Esc)"
         onClick={cancel}
       >
         <XIcon />
       </Button>
-      {recording ? (
-        <Button
-          type="button"
-          size="icon-xs"
-          variant="default"
-          className="rounded-full"
-          aria-label="Stop and insert text (Enter)"
-          title="Stop and insert text (Enter)"
-          onClick={stop}
-        >
-          <CheckIcon />
-        </Button>
-      ) : null}
+      <Button
+        type="button"
+        size="icon-xs"
+        variant="secondary"
+        className={DICTATE_INSERT_CLASS}
+        aria-label="Stop and insert text (Enter)"
+        title="Stop and insert text (Enter)"
+        disabled={transcribing}
+        onClick={stop}
+      >
+        {transcribing ? <Spinner /> : <MicIcon />}
+      </Button>
     </span>
   );
 }

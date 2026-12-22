@@ -83,8 +83,25 @@ export type GestureRefData = {
   context?: string;
 };
 
+/**
+ * A plain-text file (or a large paste) attached to a user message. Stored as sent, inside the
+ * message's parts; the model reads it as an `<attached_file>` block built from these fields, so
+ * the same text goes out on every turn (prompt caching stays byte-stable).
+ */
+export type TextAttachmentData = {
+  id: string;
+  name: string;
+  media_type: string;
+  content: string;
+  /** Size in bytes (the file's, or the paste's UTF-8 length) */
+  size: number;
+  source?: 'file' | 'paste';
+};
+
 export type AgentDataTypes = {
   gesture_ref: GestureRefData;
+  /** A text file (or large paste) the admin attached to their message */
+  text_attachment: TextAttachmentData;
   /** The admin's edit of a Gesture Creator draft (see `draft_edit_schema`) */
   draft_edit: DraftEditData;
   /** The edited draft with its marked areas, drawn by the server for the model */

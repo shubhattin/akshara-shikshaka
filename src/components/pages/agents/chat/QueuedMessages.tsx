@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { CornerDownLeftIcon, PencilIcon, XIcon } from 'lucide-react';
+import { CornerDownLeftIcon, PaperclipIcon, PencilIcon, XIcon } from 'lucide-react';
 import { Button } from '~/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '~/components/ui/tooltip';
 import type { QueuedMessage } from './use_message_queue';
@@ -62,13 +62,23 @@ export function QueuedMessages({
       <ol className="flex flex-col gap-0.5">
         {queue.map(({ id, message }) => {
           const mentions = message.refs.map((ref) => ref.text).join(' ');
+          const files = message.attachments.map((file) => file.name).join(', ');
           return (
             <li
               key={id}
               className="group flex items-center gap-1 rounded-lg px-1.5 py-1 text-sm hover:bg-muted/60"
             >
-              <span className="min-w-0 flex-1 truncate" title={message.text}>
+              <span
+                className="min-w-0 flex-1 truncate"
+                title={[message.text, files && `Attached: ${files}`].filter(Boolean).join('\n')}
+              >
                 {mentions ? <span className="mr-1.5 text-muted-foreground">{mentions}</span> : null}
+                {files ? (
+                  <span className="mr-1.5 inline-flex items-center gap-0.5 align-bottom text-muted-foreground">
+                    <PaperclipIcon className="size-3 shrink-0" />
+                    {files}
+                  </span>
+                ) : null}
                 {message.text}
               </span>
               <QueueAction label="Edit" onClick={() => onEdit(id)}>

@@ -45,17 +45,27 @@ import { resolveSavedView } from '~/agents/server/saved_views';
 import { generateChatTitle } from '~/agents/server/chat_title';
 import { createReplyMeter } from '~/agents/server/cost';
 import { trackReplyProgress } from '~/agents/server/reply_progress';
+import {
+  messageTextAttachments,
+  totalChatAttachmentChars,
+  validateMessageAttachments
+} from '~/agents/text_attachments';
 import type { AgentUIMessage } from '~/agents/ui_message';
 import { BadRequestError } from '~/effect/errors';
 import { appRuntime } from '~/effect/runtime';
 
 const generateMessageId = createIdGenerator({ prefix: 'msg', size: 16 });
 
-const firstText = (message: AgentUIMessage) =>
-  message.parts
+/** What the chat title is generated from: the text, else the names of the attached files. */
+const firstText = (message: AgentUIMessage) => {
+  const text = message.parts
     .map((part) => (part.type === 'text' ? part.text : ''))
     .join(' ')
     .trim();
+  if (text) return text;
+  const files = messageTextAttachments(message);
+  return files.length > 0 ? `Attached ${files.map((file) => file.name).join(', ')}` : '';
+};
 
 /**
  * Wait until the chat's in-flight turn is saved (a stopped reply still landing). Otherwise its
@@ -172,6 +182,14 @@ export const startAgentTurn = Effect.fn('agents.start_turn')(function* (input: {
   // A retry resends a message that may already be stored: replay history up to it.
   const resent = previous.findIndex((message) => message.id === validatedIncoming.id);
   const history = resent === -1 ? previous : previous.slice(0, resent);
+  // Attached text files: supported types, plain text, within the per-message and per-chat caps.
+  const attachmentError = validateMessageAttachments(
+    messageTextAttachments(validatedIncoming),
+    totalChatAttachmentChars(history)
+  );
+  if (attachmentError) {
+    return yield* Effect.fail(BadRequestError.make({ message: attachmentError }));
+  }
   const conversation = [...history, validatedIncoming];
 
   const validated = yield* Effect.tryPromise({

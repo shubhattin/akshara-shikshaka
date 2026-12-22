@@ -14,8 +14,13 @@ function readStored(chatId: string): ComposerMessage | undefined {
   try {
     const raw = sessionStorage.getItem(storageKey(chatId));
     if (raw === null) return undefined;
-    // SAFETY: written by setPendingMessage below in this tab.
-    return JSON.parse(raw) as ComposerMessage;
+    // SAFETY: written by setPendingMessage below in this tab (older tabs stored no attachments).
+    const message = JSON.parse(raw) as Partial<ComposerMessage>;
+    return {
+      text: message.text ?? '',
+      refs: message.refs ?? [],
+      attachments: message.attachments ?? []
+    };
   } catch {
     return undefined;
   }

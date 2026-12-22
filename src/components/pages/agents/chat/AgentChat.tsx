@@ -9,6 +9,7 @@ import type { AppRouter } from '~/api/trpc_router';
 import { AGENT_KIND_META, type AgentKind } from '~/agents/agent_kinds';
 import { coerceAgentModelId, type AgentModelId } from '~/agents/models';
 import type { DraftEditData, SavedViewData } from '~/agents/gesture_creator/schemas';
+import { totalChatAttachmentChars } from '~/agents/text_attachments';
 import type { AgentUIMessage } from '~/agents/ui_message';
 import { Button } from '~/components/ui/button';
 import {
@@ -36,10 +37,14 @@ import { useMessageQueue } from './use_message_queue';
 
 export type AgentChatData = inferRouterOutputs<AppRouter>['agents']['get_chat'];
 
-/** A composed message as UI parts: mentioned gestures first, then the text. */
-const toUserParts = ({ text, refs }: ComposerMessage): AgentUIMessage['parts'] => [
+/**
+ * A composed message as UI parts: mentioned gestures first, then attached text files, then the
+ * text (left out when the message is only attachments).
+ */
+const toUserParts = ({ text, refs, attachments }: ComposerMessage): AgentUIMessage['parts'] => [
   ...refs.map((data) => ({ type: 'data-gesture_ref' as const, data })),
-  { type: 'text', text }
+  ...attachments.map((data) => ({ type: 'data-text_attachment' as const, data })),
+  ...(text.trim().length > 0 ? [{ type: 'text' as const, text }] : [])
 ];
 
 /** The newest draft of the chat: the last finished trace or admin edit. */
@@ -101,7 +106,7 @@ function EmptyChatPrompt({
             variant="outline"
             size="sm"
             className="h-auto rounded-full py-1.5 whitespace-normal"
-            onClick={() => onSend({ text: suggestion, refs: [] })}
+            onClick={() => onSend({ text: suggestion, refs: [], attachments: [] })}
           >
             {suggestion}
           </Button>
@@ -233,6 +238,7 @@ function ComposerBar({
   model,
   extraTools,
   autoFocus,
+  priorAttachmentChars,
   onSend,
   onStop,
   onModelChange
@@ -245,6 +251,7 @@ function ComposerBar({
   /** More toolbar buttons (a focused chat's "show saved strokes") */
   extraTools?: ReactNode;
   autoFocus: boolean;
+  priorAttachmentChars: number;
   onSend: (message: ComposerMessage) => void;
   onStop: () => void;
   onModelChange: (model: AgentModelId) => void;
@@ -258,6 +265,7 @@ function ComposerBar({
       stopLabel={isCreator ? 'Cancel attempt' : 'Stop'}
       onSend={onSend}
       mentions={!focused}
+      priorAttachmentChars={priorAttachmentChars}
       placeholder={composerPlaceholder(isCreator, focused)}
       toolbar={
         <>
@@ -426,6 +434,15 @@ export function AgentChat({
 
   const empty = messages.length === 0 && !busy;
   const latestDraft = useMemo(() => latestDraftId(messages), [messages]);
+  // Attached text already in the chat and its queue: the server caps it per chat.
+  const sentAttachmentChars = useMemo(() => totalChatAttachmentChars(messages), [messages]);
+  const priorAttachmentChars =
+    sentAttachmentChars +
+    queue.queue.reduce(
+      (sum, item) =>
+        sum + item.message.attachments.reduce((chars, file) => chars + file.content.length, 0),
+      0
+    );
 
   return (
     <AgentChatProvider
@@ -505,6 +522,7 @@ export function AgentChat({
               )
             }
             autoFocus={!panel}
+            priorAttachmentChars={priorAttachmentChars}
             model={model}
             onSend={send}
             onStop={() => void stopReply()}

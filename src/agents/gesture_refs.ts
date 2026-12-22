@@ -5,6 +5,7 @@ import {
   draft_image_schema,
   saved_view_schema
 } from './gesture_creator/schemas';
+import { text_attachment_schema, textAttachmentToModelText } from './text_attachments';
 import type { AgentDataTypes, AgentUIMessage, GestureRefData } from './ui_message';
 
 /** Gestures one message may mention with `@`; each adds its description to the prompt. */
@@ -20,6 +21,7 @@ export const gesture_ref_schema = z.object({
 /** `dataSchemas` for `validateUIMessages`. */
 export const AGENT_DATA_SCHEMAS = {
   gesture_ref: gesture_ref_schema,
+  text_attachment: text_attachment_schema,
   draft_edit: draft_edit_schema,
   draft_image: draft_image_schema,
   saved_view: saved_view_schema
@@ -34,13 +36,16 @@ export function messageGestureRefs(message: AgentUIMessage): GestureRefData[] {
 
 /**
  * `convertDataPart` for `convertToModelMessages`: a mention becomes its rendered gesture, a
- * draft edit its summary and image. Only what the server filled in reaches the model.
+ * draft edit its summary and image, an attached text file its `<attached_file>` block. Only what
+ * the server filled in (or validated, for attachments) reaches the model.
  */
 export function dataPartToModel(part: DataUIPart<AgentDataTypes>): TextPart | FilePart | undefined {
   switch (part.type) {
     case 'data-gesture_ref':
     case 'data-draft_edit':
       return part.data.context ? { type: 'text', text: part.data.context } : undefined;
+    case 'data-text_attachment':
+      return { type: 'text', text: textAttachmentToModelText(part.data) };
     case 'data-draft_image': {
       const match = /^data:(image\/[a-z]+);base64,(.+)$/.exec(part.data.url);
       if (!match) return { type: 'text', text: '(Image of this older draft edit omitted.)' };

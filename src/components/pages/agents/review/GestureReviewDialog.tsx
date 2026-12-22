@@ -8,7 +8,7 @@ import {
   type Ref,
   type RefObject
 } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { Provider as JotaiProvider } from 'jotai';
 import {
@@ -890,7 +890,7 @@ function ReviewTabsBody({
     <>
       <TabsContent value="review" className="mt-0 flex flex-col gap-3">
         {data.restorable_item ? (
-          <RestoreNote item={data.restorable_item} text={gesture.text} />
+          <RestoreNote key={gesture.id} item={data.restorable_item} text={gesture.text} />
         ) : null}
         <ReviewStage
           // a replay of the gesture before must not run on into this one
@@ -1082,6 +1082,7 @@ function useReviewDialogController(
   editorRef: RefObject<DraftEditorControls | null>
 ) {
   const trpc = useTRPC();
+  const queryClient = useQueryClient();
   const refreshGesture = useRefreshGesture();
 
   const gestureId = session.gestureIds[session.index]!;
@@ -1130,11 +1131,25 @@ function useReviewDialogController(
   const proposalBg = useGlyphBackground(latest?.proposal ?? null);
 
   const settle = useCallback(
-    (settledGestureId: number) => {
+    (settledGestureId: number, acceptedStrokes?: Gesture[]) => {
+      // the proposal is gone right away, not when the refetch lands: another A or R meanwhile
+      // (on the last gesture, or after stepping back) must not send it again
+      queryClient.setQueryData(
+        trpc.agents.gesture_review.queryKey({
+          gesture_id: settledGestureId,
+          batch_id: session.batchId
+        }),
+        (prev) =>
+          prev && {
+            ...prev,
+            latest_proposal: null,
+            gesture: { ...prev.gesture, gestures: acceptedStrokes ?? prev.gesture.gestures }
+          }
+      );
       refreshGesture(settledGestureId);
       onSessionChange((prev) => advanceSessionAfterSettle(prev, settledGestureId));
     },
-    [onSessionChange, refreshGesture]
+    [onSessionChange, queryClient, refreshGesture, session.batchId, trpc]
   );
 
   const acceptBatch_mut = useMutation(trpc.agents.accept_batch_item.mutationOptions());
@@ -1145,9 +1160,11 @@ function useReviewDialogController(
   const acceptPending = acceptBatch_mut.isPending || applyChat_mut.isPending;
   const rejectPending = rejectBatch_mut.isPending;
   const busy = acceptPending || rejectPending;
+  // a steer on its way will replace this proposal
+  const agentBusy = runActive || steer_mut.isPending;
   const canAccept =
-    !!gesture && !!latest && !glyphChanged && !changedSinceRun && !runActive && !busy;
-  const canReject = latest?.kind === 'batch' && !runActive && !busy;
+    !!gesture && !!latest && !glyphChanged && !changedSinceRun && !agentBusy && !busy;
+  const canReject = latest?.kind === 'batch' && !agentBusy && !busy;
   const canFix = !!latest || saved.length > 0;
 
   const goPrev = () => {
@@ -1164,7 +1181,7 @@ function useReviewDialogController(
     const callbacks = {
       onSuccess: () => {
         toast.success(`Saved ${capturedText}`);
-        settle(capturedId);
+        settle(capturedId, latest.proposal.gestures);
       },
       onError: (error: { message: string }) => {
         toast.error(error.message);
@@ -1197,20 +1214,11 @@ function useReviewDialogController(
   };
 
   const { token: playToken, playAll } = usePlayTogether();
-  const canPlay = tab === 'fix' || (tab === 'review' && (latest ? proposed : saved).length > 0);
+  const canPlay = tab === 'fix' || (tab === 'review' && proposed.length + saved.length > 0);
   const handlePlay = () => {
     if (tab === 'fix') editorRef.current?.togglePlay();
     else playAll();
   };
-
-  useEffect(() => {
-    // a button that disables (Accept while it saves, Next on the last gesture) drops the focus,
-    // and the shortcuts with it: keep it in the dialog
-    const popup = popupRef.current;
-    const focused = document.activeElement;
-    if (!popup || (focused !== document.body && !focused?.matches(':disabled'))) return;
-    if (focused === document.body || popup.contains(focused)) popup.focus({ preventScroll: true });
-  }, [tab, gestureId, busy, runActive, popupRef]);
 
   const requestReject = () => setConfirm({ action: 'reject', open: true });
   const handleReject = () => {
@@ -1263,6 +1271,15 @@ function useReviewDialogController(
     latest,
     onSaved: () => setTab('review')
   });
+
+  useEffect(() => {
+    // a control that disables (Accept while it saves, the steer field while it sends) drops the focus,
+    // and the shortcuts with it: keep it in the dialog
+    const popup = popupRef.current;
+    const focused = document.activeElement;
+    if (!popup || (focused !== document.body && !focused?.matches(':disabled'))) return;
+    if (focused === document.body || popup.contains(focused)) popup.focus({ preventScroll: true });
+  }, [tab, gestureId, busy, agentBusy, saveOrder.pending, popupRef]);
 
   const handleSteer = () => sendSteer({ text: steerText.trim() });
   const handleSendEdit = (edit: DraftEditData, note: string) =>

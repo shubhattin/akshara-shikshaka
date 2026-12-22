@@ -48,7 +48,7 @@ import { Button } from '~/components/ui/button';
 import { Input } from '~/components/ui/input';
 import { Spinner } from '~/components/ui/spinner';
 import { Textarea } from '~/components/ui/textarea';
-import { DictateButton, withDictation } from '~/components/voice/DictateButton';
+import { DictateButton } from '~/components/voice/DictateButton';
 import { cn } from '~/lib/utils';
 import type { StrokeOrderEntry } from '~/tools/stroke_data/stroke_order';
 import { GESTURE_GAP_DURATION } from '~/tools/stroke_data/types';
@@ -642,6 +642,7 @@ export function DraftEditor({
   const sendDraftEdit = onSend ?? chat?.sendDraftEdit;
   const history = useHistory(() => freshDraft(source));
   const sectionRef = useRef<HTMLElement>(null);
+  const noteRef = useRef<HTMLTextAreaElement>(null);
   const { strokes, marks, note } = history.present;
   const [tool, setTool] = useState<DraftTool>('look');
   const [highlight, setHighlight] = useState<number | null>(null);
@@ -854,6 +855,7 @@ export function DraftEditor({
           ) : null}
           <div className={cn('relative', !agentTools && 'hidden')}>
             <Textarea
+              ref={noteRef}
               value={note}
               onChange={(event) => setNote(event.target.value)}
               placeholder="Anything else for the agent? (optional)"
@@ -862,11 +864,10 @@ export function DraftEditor({
             />
             <DictateButton
               disabled={replying}
-              onText={(spoken) =>
-                history.update((prev) => ({
-                  ...prev,
-                  note: withDictation(prev.note, spoken).slice(0, 1000)
-                }))
+              fieldRef={noteRef}
+              value={note}
+              onChange={(next) =>
+                history.update((prev) => ({ ...prev, note: next.slice(0, 1000) }))
               }
               className="absolute right-1.5 bottom-1.5"
             />

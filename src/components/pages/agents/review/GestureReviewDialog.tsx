@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode
@@ -52,7 +53,7 @@ import {
 import { Button } from '~/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '~/components/ui/dialog';
 import { Input } from '~/components/ui/input';
-import { DictateButton, withDictation } from '~/components/voice/DictateButton';
+import { DictateButton } from '~/components/voice/DictateButton';
 import { Skeleton } from '~/components/ui/skeleton';
 import { Spinner } from '~/components/ui/spinner';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '~/components/ui/tabs';
@@ -292,6 +293,7 @@ function ReviewStage({
   onReplayChange: (patch: Partial<ReplayPrefs>) => void;
 }) {
   const { token: playToken, playAll } = usePlayTogether();
+  const steerInputRef = useRef<HTMLInputElement>(null);
   const previewProps = { speed: replay.speed, showStrokeOrder: replay.numbers, playToken };
   const compareInspect: InspectOptions | undefined = latest
     ? saved.length > 0
@@ -420,6 +422,7 @@ function ReviewStage({
         }}
       >
         <Input
+          ref={steerInputRef}
           value={steerText}
           onChange={(event) => onSteerTextChange(event.currentTarget.value)}
           placeholder={
@@ -434,7 +437,9 @@ function ReviewStage({
         />
         <DictateButton
           disabled={steerDisabled}
-          onText={(spoken) => onSteerTextChange(withDictation(steerText, spoken))}
+          fieldRef={steerInputRef}
+          value={steerText}
+          onChange={onSteerTextChange}
         />
         <Button
           size="xs"

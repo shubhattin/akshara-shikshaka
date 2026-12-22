@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   advanceSessionAfterSettle,
+  neighbourGestureIds,
   resolveReviewShortcut,
   type ReviewShortcutInput
 } from './review_shortcuts';
@@ -17,14 +18,20 @@ const base = (over: Partial<ReviewShortcutInput> = {}): ReviewShortcutInput => (
   hasPrev: true,
   canAccept: true,
   canReject: true,
+  canFix: true,
+  canPlay: true,
+  inFixTab: false,
+  hasUnsavedFix: false,
   ...over
 });
 
 describe('resolveReviewShortcut', () => {
-  it('maps A, R, J, K and arrow keys when active inside the dialog', () => {
+  it('maps A, R, F, P, J, K and arrow keys when active inside the dialog', () => {
     expect(resolveReviewShortcut(base({ key: 'a' }))).toBe('accept');
     expect(resolveReviewShortcut(base({ key: 'A' }))).toBe('accept');
     expect(resolveReviewShortcut(base({ key: 'r' }))).toBe('reject');
+    expect(resolveReviewShortcut(base({ key: 'f' }))).toBe('fix');
+    expect(resolveReviewShortcut(base({ key: 'p' }))).toBe('play');
     expect(resolveReviewShortcut(base({ key: 'j' }))).toBe('next');
     expect(resolveReviewShortcut(base({ key: 'ArrowRight' }))).toBe('next');
     expect(resolveReviewShortcut(base({ key: 'k' }))).toBe('prev');
@@ -51,6 +58,36 @@ describe('resolveReviewShortcut', () => {
     expect(resolveReviewShortcut(base({ key: 'r', canReject: false }))).toBeNull();
     expect(resolveReviewShortcut(base({ key: 'j', hasNext: false }))).toBeNull();
     expect(resolveReviewShortcut(base({ key: 'k', hasPrev: false }))).toBeNull();
+  });
+});
+
+describe('resolveReviewShortcut in the Fix tab', () => {
+  const inFix = (over: Partial<ReviewShortcutInput>) =>
+    resolveReviewShortcut(base({ inFixTab: true, canFix: false, ...over }));
+
+  it('leaves the arrow keys to the editor and keeps the letters', () => {
+    expect(inFix({ key: 'ArrowRight' })).toBeNull();
+    expect(inFix({ key: 'ArrowLeft' })).toBeNull();
+    expect(inFix({ key: 'j' })).toBe('next');
+    expect(inFix({ key: 'p' })).toBe('play');
+    expect(inFix({ key: 'f' })).toBeNull();
+  });
+
+  it('never steps away from unsaved fixes', () => {
+    expect(inFix({ key: 'j', hasUnsavedFix: true })).toBeNull();
+    expect(inFix({ key: 'k', hasUnsavedFix: true })).toBeNull();
+    expect(inFix({ key: 'p', hasUnsavedFix: true })).toBe('play');
+  });
+});
+
+describe('neighbourGestureIds', () => {
+  it('gives the next two and the previous, within the list and without repeats', () => {
+    const gestureIds = [10, 20, 30, 40];
+    expect(neighbourGestureIds({ gestureIds, index: 1 })).toEqual([30, 40, 10]);
+    expect(neighbourGestureIds({ gestureIds, index: 0 })).toEqual([20, 30]);
+    expect(neighbourGestureIds({ gestureIds, index: 3 })).toEqual([30]);
+    expect(neighbourGestureIds({ gestureIds: [10], index: 0 })).toEqual([]);
+    expect(neighbourGestureIds({ gestureIds: [10, 20, 10], index: 1 })).toEqual([10]);
   });
 });
 

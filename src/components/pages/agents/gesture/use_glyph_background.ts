@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { queryOptions, useQuery } from '@tanstack/react-query';
 import { browserCanvasEnv } from '~/agents/gesture_creator/browser_canvas';
 import { rasterizeGlyph, type GlyphSource } from '~/agents/gesture_creator/glyph_raster';
 import { renderGlyphBackground, type GlyphTone } from '~/agents/gesture_creator/render_images';
@@ -13,13 +13,17 @@ export function useGlyphBackground(glyph: GlyphSource | null, tone: GlyphTone = 
 
 /** `useGlyphBackground` as a query, for callers that show its loading and error states. */
 export function useGlyphBackgroundQuery(glyph: GlyphSource | null, tone: GlyphTone = 'guide') {
+  return useQuery(glyphBackgroundQueryOptions(glyph, tone));
+}
+
+export function glyphBackgroundQueryOptions(glyph: GlyphSource | null, tone: GlyphTone = 'guide') {
   const source: GlyphSource | null = glyph && {
     text: glyph.text,
     font_family: glyph.font_family,
     font_size: glyph.font_size,
     text_center_offset: glyph.text_center_offset
   };
-  return useQuery({
+  return queryOptions({
     queryKey: ['agent_glyph_background', source, tone],
     queryFn: async () =>
       renderGlyphBackground(

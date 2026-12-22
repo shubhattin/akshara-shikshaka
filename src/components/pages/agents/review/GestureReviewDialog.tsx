@@ -1,9 +1,12 @@
 import {
   useCallback,
+  useEffect,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
-  type ReactNode
+  type ReactNode,
+  type Ref,
+  type RefObject
 } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
@@ -62,10 +65,9 @@ import { get_script_from_id } from '~/state/lang_list';
 import type { StrokeOrderEntry } from '~/tools/stroke_data/stroke_order';
 import type { Gesture } from '~/tools/stroke_data/types';
 import type { inferRouterOutputs } from '@trpc/server';
-import { invalidateBatch } from '../batches/batch_invalidate';
 import { formatUsd } from '../batches/batch_format';
 import { useRestoreItem } from '../batches/use_restore_item';
-import { DraftEditor } from '../gesture/DraftEditor';
+import { DraftEditor, type DraftEditorControls } from '../gesture/DraftEditor';
 import { buildDraftEdit, initialStrokes } from '../gesture/draft_state';
 import { useGlyphBackground } from '../gesture/use_glyph_background';
 import { GestureChats } from '../gesture_hub/GestureChats';
@@ -73,7 +75,9 @@ import { GestureHistory } from '../gesture_hub/GestureHistory';
 import { AgentNotesEditor } from '../gesture_hub/GestureReview';
 import { useRefreshGesture } from '../gesture_hub/use_refresh_gesture';
 import type { ReviewSession, SetReviewSession } from './ReviewDialogContext';
+import { KeyHint } from './KeyHint';
 import { advanceSessionAfterSettle, resolveReviewShortcut } from './review_shortcuts';
+import { usePreloadNeighbours } from './use_preload_neighbours';
 
 type ReviewTab = 'review' | 'fix' | 'practice' | 'details';
 type RouterOutputs = inferRouterOutputs<AppRouter>;
@@ -274,7 +278,9 @@ function ReviewStage({
   steerPending,
   onSubmitSteer,
   replay,
-  onReplayChange
+  onReplayChange,
+  playToken,
+  onPlay
 }: {
   gesture: ReviewData['gesture'];
   latest: LatestProposal | null;
@@ -291,8 +297,9 @@ function ReviewStage({
   onSubmitSteer: () => void;
   replay: ReplayPrefs;
   onReplayChange: (patch: Partial<ReplayPrefs>) => void;
+  playToken: number;
+  onPlay: () => void;
 }) {
-  const { token: playToken, playAll } = usePlayTogether();
   const steerInputRef = useRef<HTMLInputElement>(null);
   const previewProps = { speed: replay.speed, showStrokeOrder: replay.numbers, playToken };
   const compareInspect: InspectOptions | undefined = latest
@@ -322,7 +329,8 @@ function ReviewStage({
         <ReplayControls
           prefs={replay}
           onChange={onReplayChange}
-          onPlayAll={playAll}
+          onPlayAll={onPlay}
+          playAllHint={<KeyHint>P</KeyHint>}
           playAllLabel={latest && saved.length > 0 ? 'Play both' : 'Play'}
           className="justify-end"
         />
@@ -515,6 +523,7 @@ type FixTabProps = {
   saveOrderPending: boolean;
   onSend: (edit: DraftEditData, note: string) => void;
   onSaveOrder: (target: 'proposal' | 'saved', order: StrokeOrderEntry[]) => void;
+  editorRef: Ref<DraftEditorControls>;
 };
 
 /**
@@ -542,6 +551,8 @@ function LocalFix(props: FixTabProps) {
       title={latest ? 'Fix the proposal' : `Fix the saved strokes (v${gesture.revision})`}
       replying={props.busy}
       onSend={props.onSend}
+      controlsRef={props.editorRef}
+      playHint={<KeyHint>P</KeyHint>}
       local={{
         hint:
           target === 'proposal'
@@ -594,6 +605,8 @@ function TracedFix(props: FixTabProps & { chatId: string; toolCallId: string }) 
       title="Fix the proposal"
       replying={props.busy}
       onSend={props.onSend}
+      controlsRef={props.editorRef}
+      playHint={<KeyHint>P</KeyHint>}
       local={
         latest?.kind === 'batch'
           ? {
@@ -731,15 +744,11 @@ function ReviewFooter({
           <Button size="sm" variant="ghost" disabled={!hasPrev} onClick={onPrev}>
             <ChevronLeftIcon />
             Prev
-            <kbd className="ml-1 rounded border border-border bg-muted px-1 font-mono text-[10px] text-muted-foreground">
-              K
-            </kbd>
+            <KeyHint>K</KeyHint>
           </Button>
           <Button size="sm" variant="ghost" disabled={!hasNext} onClick={onNext}>
             Next
-            <kbd className="ml-1 rounded border border-border bg-muted px-1 font-mono text-[10px] text-muted-foreground">
-              J
-            </kbd>
+            <KeyHint>J</KeyHint>
             <ChevronRightIcon />
           </Button>
         </div>
@@ -757,17 +766,15 @@ function ReviewFooter({
             >
               {rejectPending ? <Spinner className="size-3.5" /> : <XIcon />}
               Reject
-              <kbd className="ml-1 rounded border border-border bg-muted px-1 font-mono text-[10px] text-muted-foreground">
-                R
-              </kbd>
+              <KeyHint>R</KeyHint>
             </Button>
           ) : null}
           <Button size="sm" disabled={!canAccept} onClick={onAccept}>
             {acceptPending ? <Spinner className="size-3.5" /> : <CheckIcon />}
             {hasNext ? 'Accept & Next' : 'Accept & Save'}
-            <kbd className="ml-1 rounded border border-primary-foreground/30 bg-primary-foreground/15 px-1 font-mono text-[10px]">
+            <KeyHint className="border-primary-foreground/30 bg-primary-foreground/15 text-inherit">
               A
-            </kbd>
+            </KeyHint>
           </Button>
         </>
       ) : (
@@ -833,6 +840,9 @@ function ReviewTabsBody({
   onSaveOrder,
   replay,
   onReplayChange,
+  playToken,
+  onPlay,
+  editorRef,
   onClose,
   onSelectSibling
 }: {
@@ -857,6 +867,9 @@ function ReviewTabsBody({
   onSaveOrder: (target: 'proposal' | 'saved', order: StrokeOrderEntry[]) => void;
   replay: ReplayPrefs;
   onReplayChange: (patch: Partial<ReplayPrefs>) => void;
+  playToken: number;
+  onPlay: () => void;
+  editorRef: Ref<DraftEditorControls>;
   onClose: () => void;
   onSelectSibling: (gestureId: number) => void;
 }) {
@@ -877,9 +890,11 @@ function ReviewTabsBody({
     <>
       <TabsContent value="review" className="mt-0 flex flex-col gap-3">
         {data.restorable_item ? (
-          <RestoreNote item={data.restorable_item} text={gesture.text} />
+          <RestoreNote key={gesture.id} item={data.restorable_item} text={gesture.text} />
         ) : null}
         <ReviewStage
+          // a replay of the gesture before must not run on into this one
+          key={gesture.id}
           gesture={gesture}
           latest={latest}
           saved={saved}
@@ -895,6 +910,8 @@ function ReviewTabsBody({
           onSubmitSteer={onSubmitSteer}
           replay={replay}
           onReplayChange={onReplayChange}
+          playToken={playToken}
+          onPlay={onPlay}
         />
       </TabsContent>
 
@@ -911,6 +928,7 @@ function ReviewTabsBody({
           saveOrderPending={saveOrderPending}
           onSend={onSendEdit}
           onSaveOrder={onSaveOrder}
+          editorRef={editorRef}
         />
       </TabsContent>
 
@@ -943,17 +961,14 @@ function ReviewTabsBody({
 function useSaveOrder({
   gesture,
   latest,
-  batchId,
   onSaved
 }: {
   gesture: ReviewData['gesture'] | undefined;
   latest: LatestProposal | null;
-  batchId: number | undefined;
   /** After a save (the dialog shows the result on its first tab) */
   onSaved: () => void;
 }) {
   const trpc = useTRPC();
-  const queryClient = useQueryClient();
   const refreshGesture = useRefreshGesture();
   const reorderProposal_mut = useMutation(trpc.agents.reorder_batch_proposal.mutationOptions());
   const reorderSaved_mut = useMutation(trpc.agents.reorder_saved_strokes.mutationOptions());
@@ -962,7 +977,6 @@ function useSaveOrder({
     if (!gesture) return;
     const capturedId = gesture.id;
     const capturedText = gesture.text;
-    const batchTarget = latest?.batch_id ?? batchId;
     const onSuccess = () => {
       toast.success(
         target === 'proposal'
@@ -970,7 +984,6 @@ function useSaveOrder({
           : `Saved ${capturedText}`
       );
       refreshGesture(capturedId);
-      if (batchTarget) invalidateBatch(queryClient, trpc, batchTarget);
       onSaved();
     };
     const onError = (error: { message: string }) => toast.error(error.message);
@@ -1062,7 +1075,12 @@ function useSavedOrderEdit(
  * mutations (capturing gesture id & label per call so rapid stepping never drifts), and wires
  * keyboard actions.
  */
-function useReviewDialogController(session: ReviewSession, onSessionChange: SetReviewSession) {
+function useReviewDialogController(
+  session: ReviewSession,
+  onSessionChange: SetReviewSession,
+  popupRef: RefObject<HTMLDivElement | null>,
+  editorRef: RefObject<DraftEditorControls | null>
+) {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
   const refreshGesture = useRefreshGesture();
@@ -1074,13 +1092,18 @@ function useReviewDialogController(session: ReviewSession, onSessionChange: SetR
 
   const [tab, setTab] = useState<ReviewTab>('review');
   const [steerText, setSteerText] = useState('');
-  const [confirmAction, setConfirmAction] = useState<'accept' | 'reject' | null>(null);
+  // the action outlives `open`, so the dialog keeps its text while it closes
+  const [confirm, setConfirm] = useState<{ action: 'accept' | 'reject'; open: boolean }>({
+    action: 'reject',
+    open: false
+  });
+  const closeConfirm = () => setConfirm((prev) => ({ ...prev, open: false }));
   const [seenGestureId, setSeenGestureId] = useState(gestureId);
   if (seenGestureId !== gestureId) {
     setSeenGestureId(gestureId);
     setTab('review');
     setSteerText('');
-    setConfirmAction(null);
+    closeConfirm();
   }
 
   const review_q = useQuery(
@@ -1088,6 +1111,8 @@ function useReviewDialogController(session: ReviewSession, onSessionChange: SetR
       { gesture_id: gestureId, batch_id: session.batchId },
       {
         retry: false,
+        // show what was preloaded at once, but always check for a newer proposal
+        staleTime: 0,
         refetchInterval: (query) => {
           const d = query.state.data;
           if (!d) return false;
@@ -1098,6 +1123,7 @@ function useReviewDialogController(session: ReviewSession, onSessionChange: SetR
   );
 
   const data = review_q.data;
+  usePreloadNeighbours(session, data !== undefined);
   const view = deriveReviewView(data);
   const { gesture, latest, saved, proposed, runActive, glyphChanged, changedSinceRun } = view;
 
@@ -1105,10 +1131,22 @@ function useReviewDialogController(session: ReviewSession, onSessionChange: SetR
   const proposalBg = useGlyphBackground(latest?.proposal ?? null);
 
   const settle = useCallback(
-    (settledGestureId: number, batchTarget?: number | null) => {
+    (settledGestureId: number, acceptedStrokes?: Gesture[]) => {
+      // the proposal is gone right away, not when the refetch lands: another A or R meanwhile
+      // (on the last gesture, or after stepping back) must not send it again
+      queryClient.setQueryData(
+        trpc.agents.gesture_review.queryKey({
+          gesture_id: settledGestureId,
+          batch_id: session.batchId
+        }),
+        (prev) =>
+          prev && {
+            ...prev,
+            latest_proposal: null,
+            gesture: { ...prev.gesture, gestures: acceptedStrokes ?? prev.gesture.gestures }
+          }
+      );
       refreshGesture(settledGestureId);
-      const batchIdToInvalidate = batchTarget ?? session.batchId;
-      if (batchIdToInvalidate) invalidateBatch(queryClient, trpc, batchIdToInvalidate);
       onSessionChange((prev) => advanceSessionAfterSettle(prev, settledGestureId));
     },
     [onSessionChange, queryClient, refreshGesture, session.batchId, trpc]
@@ -1122,9 +1160,12 @@ function useReviewDialogController(session: ReviewSession, onSessionChange: SetR
   const acceptPending = acceptBatch_mut.isPending || applyChat_mut.isPending;
   const rejectPending = rejectBatch_mut.isPending;
   const busy = acceptPending || rejectPending;
+  // a steer on its way will replace this proposal
+  const agentBusy = runActive || steer_mut.isPending;
   const canAccept =
-    !!gesture && !!latest && !glyphChanged && !changedSinceRun && !runActive && !busy;
-  const canReject = latest?.kind === 'batch' && !runActive && !busy;
+    !!gesture && !!latest && !glyphChanged && !changedSinceRun && !agentBusy && !busy;
+  const canReject = latest?.kind === 'batch' && !agentBusy && !busy;
+  const canFix = !!latest || saved.length > 0;
 
   const goPrev = () => {
     if (hasPrev) onSessionChange((prev) => (prev ? { ...prev, index: prev.index - 1 } : null));
@@ -1137,18 +1178,22 @@ function useReviewDialogController(session: ReviewSession, onSessionChange: SetR
     if (!canAccept || !gesture || !latest) return;
     const capturedId = gesture.id;
     const capturedText = gesture.text;
-    const batchTarget = latest.batch_id;
     const callbacks = {
       onSuccess: () => {
         toast.success(`Saved ${capturedText}`);
-        settle(capturedId, batchTarget);
+        settle(capturedId, latest.proposal.gestures);
       },
       onError: (error: { message: string }) => {
         toast.error(error.message);
+        // it may have failed because what is shown here is out of date
+        refreshGesture(capturedId);
       }
     };
     if (latest.kind === 'batch') {
-      acceptBatch_mut.mutate({ item_id: latest.item_id }, callbacks);
+      acceptBatch_mut.mutate(
+        { item_id: latest.item_id, expected_tool_call_id: latest.tool_call_id },
+        callbacks
+      );
       return;
     }
     applyChat_mut.mutate(
@@ -1162,17 +1207,30 @@ function useReviewDialogController(session: ReviewSession, onSessionChange: SetR
     );
   };
 
+  /** Accepts right away; asks first only when fixes in the open editor would be lost. */
+  const requestAccept = () => {
+    if (editorRef.current?.isDirty()) setConfirm({ action: 'accept', open: true });
+    else handleAccept();
+  };
+
+  const { token: playToken, playAll } = usePlayTogether();
+  const canPlay = tab === 'fix' || (tab === 'review' && proposed.length + saved.length > 0);
+  const handlePlay = () => {
+    if (tab === 'fix') editorRef.current?.togglePlay();
+    else playAll();
+  };
+
+  const requestReject = () => setConfirm({ action: 'reject', open: true });
   const handleReject = () => {
     if (!canReject || !gesture || latest?.kind !== 'batch') return;
     const capturedId = gesture.id;
     const capturedText = gesture.text;
-    const batchTarget = latest.batch_id;
     rejectBatch_mut.mutate(
       { item_id: latest.item_id },
       {
         onSuccess: () => {
           toast.success(`Rejected ${capturedText}`);
-          settle(capturedId, batchTarget);
+          settle(capturedId);
         },
         onError: (error) => toast.error(error.message)
       }
@@ -1211,17 +1269,23 @@ function useReviewDialogController(session: ReviewSession, onSessionChange: SetR
   const saveOrder = useSaveOrder({
     gesture,
     latest,
-    batchId: session.batchId,
     onSaved: () => setTab('review')
   });
+
+  useEffect(() => {
+    // a control that disables (Accept while it saves, the steer field while it sends) drops the focus,
+    // and the shortcuts with it: keep it in the dialog
+    const popup = popupRef.current;
+    const focused = document.activeElement;
+    if (!popup || (focused !== document.body && !focused?.matches(':disabled'))) return;
+    if (focused === document.body || popup.contains(focused)) popup.focus({ preventScroll: true });
+  }, [tab, gestureId, busy, agentBusy, saveOrder.pending, popupRef]);
 
   const handleSteer = () => sendSteer({ text: steerText.trim() });
   const handleSendEdit = (edit: DraftEditData, note: string) =>
     sendSteer({ text: note, draftEdit: edit });
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    // the draft editor takes its own keys (and a stray J must not drop an edit in progress)
-    if (tab === 'fix') return;
     const insideDialog = event.target instanceof Node && event.currentTarget.contains(event.target);
     const action = resolveReviewShortcut({
       key: event.key,
@@ -1234,14 +1298,20 @@ function useReviewDialogController(session: ReviewSession, onSessionChange: SetR
       hasNext,
       hasPrev,
       canAccept,
-      canReject
+      canReject,
+      canFix: canFix && tab !== 'fix',
+      canPlay,
+      inFixTab: tab === 'fix',
+      hasUnsavedFix: editorRef.current?.isDirty() ?? false
     });
     if (!action) return;
     event.preventDefault();
     if (action === 'next') goNext();
     else if (action === 'prev') goPrev();
-    else if (action === 'accept') setConfirmAction('accept');
-    else if (action === 'reject') setConfirmAction('reject');
+    else if (action === 'accept') requestAccept();
+    else if (action === 'reject') requestReject();
+    else if (action === 'fix') setTab('fix');
+    else if (action === 'play') handlePlay();
   };
 
   return {
@@ -1253,8 +1323,8 @@ function useReviewDialogController(session: ReviewSession, onSessionChange: SetR
     setTab,
     steerText,
     setSteerText,
-    confirmAction,
-    setConfirmAction,
+    confirm,
+    closeConfirm,
     review_q,
     data,
     gesture,
@@ -1272,12 +1342,17 @@ function useReviewDialogController(session: ReviewSession, onSessionChange: SetR
     busy,
     canAccept,
     canReject,
+    canFix,
+    playToken,
+    playAll,
     activeChatId,
     hasPractice: view.hasPractice,
     reviewTabLabel: view.reviewTabLabel,
     goPrev,
     goNext,
     handleAccept,
+    requestAccept,
+    requestReject,
     handleReject,
     handleSteer,
     handleSendEdit,
@@ -1291,6 +1366,7 @@ function useReviewDialogController(session: ReviewSession, onSessionChange: SetR
 /**
  * Run-First Review Dialog: opens in place over the sidebar or batch board, puts the latest
  * generated proposal front and center, supports instant 1-click Accept & Next (A), Reject (R),
+ * Fix (F), replay (P), stepping (J/K) over preloaded neighbours,
  * inline background steering (`/api/agents/steer`), Practice sandbox, Notes, and revision Undo.
  */
 export function GestureReviewDialog({
@@ -1303,12 +1379,15 @@ export function GestureReviewDialog({
   onClose: () => void;
 }) {
   const navigate = useNavigate();
-  const c = useReviewDialogController(session, onSessionChange);
+  const popupRef = useRef<HTMLDivElement>(null);
+  const editorRef = useRef<DraftEditorControls>(null);
+  const c = useReviewDialogController(session, onSessionChange, popupRef, editorRef);
   const replay = useReplayPrefs();
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent
+        ref={popupRef}
         onKeyDown={c.handleKeyDown}
         className="flex max-h-[94dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-4xl"
       >
@@ -1339,9 +1418,10 @@ export function GestureReviewDialog({
           <div className="border-b border-border/60 bg-muted/20 px-4 py-1.5">
             <TabsList>
               <TabsTrigger value="review">{c.reviewTabLabel}</TabsTrigger>
-              <TabsTrigger value="fix" disabled={!c.latest && c.saved.length === 0}>
+              <TabsTrigger value="fix" disabled={!c.canFix}>
                 <PencilRulerIcon />
                 Fix
+                <KeyHint className="ml-0.5">F</KeyHint>
               </TabsTrigger>
               <TabsTrigger value="practice" disabled={!c.hasPractice}>
                 Practice
@@ -1354,7 +1434,8 @@ export function GestureReviewDialog({
 
           <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
             <ReviewTabsBody
-              isError={c.review_q.isError}
+              // a failed background check keeps what is already shown
+              isError={c.review_q.isError && !c.data}
               errorMessage={c.review_q.error?.message}
               data={c.data}
               tab={c.tab}
@@ -1375,6 +1456,9 @@ export function GestureReviewDialog({
               onSaveOrder={c.handleSaveOrder}
               replay={replay.prefs}
               onReplayChange={replay.update}
+              playToken={c.playToken}
+              onPlay={c.playAll}
+              editorRef={editorRef}
               onClose={onClose}
               onSelectSibling={(id) => onSessionChange({ gestureIds: [id], index: 0 })}
             />
@@ -1393,50 +1477,36 @@ export function GestureReviewDialog({
           busy={c.busy}
           onPrev={c.goPrev}
           onNext={c.goNext}
-          onAccept={() => c.setConfirmAction('accept')}
-          onReject={() => c.setConfirmAction('reject')}
+          onAccept={c.requestAccept}
+          onReject={c.requestReject}
           onClose={onClose}
         />
 
-        <AlertDialog
-          open={c.confirmAction !== null}
-          onOpenChange={(open) => !open && c.setConfirmAction(null)}
-        >
+        <AlertDialog open={c.confirm.open} onOpenChange={(open) => !open && c.closeConfirm()}>
           <AlertDialogContent>
             <AlertDialogHeader>
               <AlertDialogTitle>
-                {c.confirmAction === 'reject'
+                {c.confirm.action === 'reject'
                   ? `Reject proposal for ${c.gesture?.text ?? 'this gesture'}?`
-                  : c.saved.length > 0
-                    ? `Replace saved strokes of ${c.gesture?.text ?? 'this gesture'}?`
-                    : `Accept proposal for ${c.gesture?.text ?? 'this gesture'}?`}
+                  : 'Accept without your fixes?'}
               </AlertDialogTitle>
               <AlertDialogDescription>
-                {c.confirmAction === 'reject'
+                {c.confirm.action === 'reject'
                   ? 'Your currently saved strokes stay untouched. The proposal stays in its chat if you want to apply it later.'
-                  : c.saved.length > 0
-                    ? `Replaces the ${c.saved.length} saved strokes with the ${c.proposed.length} proposed ones and goes live immediately. The previous version stays in history.`
-                    : `Saves the ${c.proposed.length} proposed strokes and makes them live immediately.`}
+                  : 'The changes in the Fix tab are not saved. Accepting saves the proposal as it was before them.'}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogCancel>Cancel</AlertDialogCancel>
               <AlertDialogAction
-                variant={
-                  c.confirmAction === 'reject' || c.saved.length > 0 ? 'destructive' : 'default'
-                }
+                variant="destructive"
                 onClick={() => {
-                  const action = c.confirmAction;
-                  c.setConfirmAction(null);
-                  if (action === 'accept') c.handleAccept();
-                  else if (action === 'reject') c.handleReject();
+                  c.closeConfirm();
+                  if (c.confirm.action === 'accept') c.handleAccept();
+                  else c.handleReject();
                 }}
               >
-                {c.confirmAction === 'reject'
-                  ? 'Reject'
-                  : c.saved.length > 0
-                    ? 'Replace & save'
-                    : 'Accept & save'}
+                {c.confirm.action === 'reject' ? 'Reject' : 'Accept anyway'}
               </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>

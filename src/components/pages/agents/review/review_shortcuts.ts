@@ -1,6 +1,6 @@
 import type { ReviewSession } from './ReviewDialogContext';
 
-export type ReviewShortcutAction = 'next' | 'prev' | 'accept' | 'reject' | null;
+export type ReviewShortcutAction = 'next' | 'prev' | 'accept' | 'reject' | 'fix' | 'play';
 
 export type ReviewShortcutInput = {
   key: string;
@@ -14,13 +14,54 @@ export type ReviewShortcutInput = {
   hasPrev: boolean;
   canAccept: boolean;
   canReject: boolean;
+  /** The Fix tab can open (it is not open yet, and there are strokes to fix) */
+  canFix: boolean;
+  canPlay: boolean;
+  /** The Fix tab is open: arrow keys belong to its editor (dragging rows by keyboard) */
+  inFixTab: boolean;
+  /** Fixes not saved or sent yet: a stray step must not drop them */
+  hasUnsavedFix: boolean;
 };
+
+const LETTER_ACTIONS = new Map<string, ReviewShortcutAction>([
+  ['j', 'next'],
+  ['k', 'prev'],
+  ['a', 'accept'],
+  ['r', 'reject'],
+  ['f', 'fix'],
+  ['p', 'play']
+]);
+
+function actionOfKey(input: ReviewShortcutInput): ReviewShortcutAction | null {
+  if (!input.inTabList && !input.inFixTab) {
+    if (input.key === 'ArrowRight') return 'next';
+    if (input.key === 'ArrowLeft') return 'prev';
+  }
+  return LETTER_ACTIONS.get(input.key.toLowerCase()) ?? null;
+}
+
+function isAvailable(action: ReviewShortcutAction, input: ReviewShortcutInput): boolean {
+  switch (action) {
+    case 'next':
+      return input.hasNext && !input.hasUnsavedFix;
+    case 'prev':
+      return input.hasPrev && !input.hasUnsavedFix;
+    case 'accept':
+      return input.canAccept;
+    case 'reject':
+      return input.canReject;
+    case 'fix':
+      return input.canFix;
+    case 'play':
+      return input.canPlay;
+  }
+}
 
 /**
  * Resolve a keyboard event inside the Review Dialog to a review action, guarding against nested
  * portaled dialogs, editable inputs, tablist arrow navigation, modifier combos, and key repeats.
  */
-export function resolveReviewShortcut(input: ReviewShortcutInput): ReviewShortcutAction {
+export function resolveReviewShortcut(input: ReviewShortcutInput): ReviewShortcutAction | null {
   if (
     input.defaultPrevented ||
     input.repeat ||
@@ -30,20 +71,16 @@ export function resolveReviewShortcut(input: ReviewShortcutInput): ReviewShortcu
   ) {
     return null;
   }
-  const key = input.key.toLowerCase();
-  if (key === 'j' || (input.key === 'ArrowRight' && !input.inTabList)) {
-    return input.hasNext ? 'next' : null;
-  }
-  if (key === 'k' || (input.key === 'ArrowLeft' && !input.inTabList)) {
-    return input.hasPrev ? 'prev' : null;
-  }
-  if (key === 'a') {
-    return input.canAccept ? 'accept' : null;
-  }
-  if (key === 'r') {
-    return input.canReject ? 'reject' : null;
-  }
-  return null;
+  const action = actionOfKey(input);
+  return action && isAvailable(action, input) ? action : null;
+}
+
+/** The gestures to preload around the current one: the next two, then the previous. */
+export function neighbourGestureIds({ gestureIds, index }: ReviewSession): number[] {
+  const around = [gestureIds[index + 1], gestureIds[index + 2], gestureIds[index - 1]];
+  return [...new Set(around)].filter(
+    (id): id is number => id !== undefined && id !== gestureIds[index]
+  );
 }
 
 /**

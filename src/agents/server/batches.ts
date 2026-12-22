@@ -655,10 +655,17 @@ export const rerunItems = Effect.fn('batches.rerun')(function* (input: {
 export const acceptItem = Effect.fn('batches.accept')(function* (input: {
   itemId: number;
   userId: string;
+  /** Refused when the item holds another proposal by now (a steered run replaced it) */
+  expectedToolCallId?: string | null;
 }) {
   const item = yield* findItem(input.itemId);
   if (item.status !== 'proposed' || !item.proposal) {
     return yield* Effect.fail(BadRequestError.make({ message: 'Nothing to accept here' }));
+  }
+  if (input.expectedToolCallId !== undefined && item.tool_call_id !== input.expectedToolCallId) {
+    return yield* Effect.fail(
+      ConflictError.make({ message: 'A newer proposal just arrived. Look at it, then accept.' })
+    );
   }
   const current = yield* getGestureForAgent(item.text_gesture_id);
   if (item.based_on_revision !== null && current.revision !== item.based_on_revision) {

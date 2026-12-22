@@ -1,4 +1,12 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+  type Ref
+} from 'react';
 import {
   closestCenter,
   DndContext,
@@ -347,6 +355,7 @@ function CanvasToolbar({
   onTool,
   playing,
   onPlay,
+  playHint,
   disabled,
   canSplit,
   canMark,
@@ -356,6 +365,7 @@ function CanvasToolbar({
   onTool: (tool: DraftTool) => void;
   playing: boolean;
   onPlay: () => void;
+  playHint?: ReactNode;
   disabled: boolean;
   /** Split: saved without the agent, or sent to it */
   canSplit: boolean;
@@ -382,6 +392,7 @@ function CanvasToolbar({
       <Button size="xs" variant="ghost" onClick={onPlay}>
         {playing ? <SquareIcon /> : <PlayIcon />}
         {playing ? 'Stop' : 'Play'}
+        {playHint}
       </Button>
       <div className="ml-auto flex items-center">
         <Button
@@ -621,12 +632,21 @@ function historyShortcut(event: KeyboardEvent<HTMLElement>): 'undo' | 'redo' | n
   return null;
 }
 
+/** What the surface around the editor can do with it (the review dialog's shortcuts). */
+export type DraftEditorControls = {
+  togglePlay: () => void;
+  /** Edits, marks or a note not saved or sent yet */
+  isDirty: () => boolean;
+};
+
 export function DraftEditor({
   source,
   title,
   onSend,
   replying: replyingProp,
-  local
+  local,
+  controlsRef,
+  playHint
 }: {
   source: DraftSource;
   title: string;
@@ -636,6 +656,9 @@ export function DraftEditor({
   replying?: boolean;
   /** Strokes with no trace: save the order without the agent (see `DraftLocalSave`) */
   local?: DraftLocalSave;
+  controlsRef?: Ref<DraftEditorControls>;
+  /** Shown on Play (its shortcut key) */
+  playHint?: ReactNode;
 }) {
   const chat = useOptionalAgentChatContext();
   const replying = replyingProp ?? chat?.replying ?? false;
@@ -658,6 +681,8 @@ export function DraftEditor({
   const unchanged = isUnchanged(strokes, source);
   const dirty = !unchanged || marks.length > 0 || note.trim().length > 0;
   const playing = !!playback;
+  const togglePlay = () => (playing ? stop() : play());
+  useImperativeHandle(controlsRef, () => ({ togglePlay, isDirty: () => dirty }));
 
   // each keeps the same state when nothing changed, so no empty undo step is recorded
   const setStrokes = (change: (prev: DraftStroke[]) => DraftStroke[]) =>
@@ -773,7 +798,8 @@ export function DraftEditor({
             tool={tool}
             onTool={setTool}
             playing={!!playback}
-            onPlay={() => (playback ? stop() : play())}
+            onPlay={togglePlay}
+            playHint={playHint}
             disabled={playing}
             canSplit={canEditPieces}
             canMark={agentTools}

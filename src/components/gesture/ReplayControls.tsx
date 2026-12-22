@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { HashIcon, PlayIcon } from 'lucide-react';
 import { z } from 'zod';
 import { Button } from '~/components/ui/button';
@@ -67,12 +67,15 @@ export function ReplayControls({
   onChange,
   onPlayAll,
   playAllLabel = 'Play both',
+  playAllHint,
   className
 }: {
   prefs: ReplayPrefs;
   onChange: (patch: Partial<ReplayPrefs>) => void;
   onPlayAll?: () => void;
   playAllLabel?: string;
+  /** Shown after the label (its shortcut key) */
+  playAllHint?: ReactNode;
   className?: string;
 }) {
   return (
@@ -81,6 +84,7 @@ export function ReplayControls({
         <Button type="button" size="xs" variant="outline" onClick={onPlayAll}>
           <PlayIcon />
           {playAllLabel}
+          {playAllHint}
         </Button>
       ) : null}
       <div

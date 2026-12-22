@@ -290,9 +290,21 @@ const rerun_batch_items_route = protectedAdminProcedure
 
 /** Save an item's proposal to its gesture. */
 const accept_batch_item_route = protectedAdminProcedure
-  .input(z.object({ item_id: z.int().positive() }))
+  .input(
+    z.object({
+      item_id: z.int().positive(),
+      /** The proposal the admin looked at; a newer one on the item meanwhile is a conflict. */
+      expected_tool_call_id: z.string().min(1).max(200).nullable().optional()
+    })
+  )
   .mutation(({ input, ctx }) =>
-    runTrpcEffect(acceptItem({ itemId: input.item_id, userId: ctx.user.id }))
+    runTrpcEffect(
+      acceptItem({
+        itemId: input.item_id,
+        userId: ctx.user.id,
+        expectedToolCallId: input.expected_tool_call_id
+      })
+    )
   );
 
 const reject_batch_item_route = protectedAdminProcedure

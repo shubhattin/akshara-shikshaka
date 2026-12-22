@@ -1,15 +1,44 @@
 import { Effect } from 'effect';
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { agent_chat_gestures, agent_chats, agent_messages, text_gestures } from '~/db/schema';
 import { dbRun, dbTransaction, type DbTransaction } from '~/effect/database';
 import { BadRequestError, NotFoundError } from '~/effect/errors';
 import type { AgentKind } from '~/agents/agent_kinds';
 import type { AgentModelId } from '~/agents/models';
 import type { AgentUIMessage } from '~/agents/ui_message';
+import { isAgentImageKey, keysNoLongerUsed } from '~/agents/image_attachments';
 import { followNewChatProposal } from './batch_settle';
 import { chatGestureLinks, type ChatGestureLink } from './chat_gestures';
 import { savedStrokeCount } from './stroke_count';
 import { STALE_RUN_MS } from '~/agents/batch';
+import { deleteImagesQuietly } from './image_attachments';
+
+/** Messages carrying at least one attached image (jsonb containment on `parts`). */
+const hasImageParts = sql`${agent_messages.parts} @> '[{"type":"data-image_attachment"}]'::jsonb`;
+
+/** The S3 keys of a message's attached images, read in SQL so the rest of `parts` stays put. */
+const imageKeysOfParts = sql<
+  string[]
+>`array(select k #>> '{}' from jsonb_path_query(${agent_messages.parts}, '$[*] ? (@.type == "data-image_attachment").data.key') as k)`;
+
+/**
+ * Image keys used by the messages `where` selects. Read before those messages are deleted, so
+ * their images can be deleted from S3 once the rows are gone.
+ */
+export async function selectImageKeys(
+  tx: DbTransaction,
+  where: SQL | undefined
+): Promise<string[]> {
+  const rows = await tx
+    .select({ keys: imageKeysOfParts })
+    .from(agent_messages)
+    .where(and(where, hasImageParts));
+  const keys = new Set<string>();
+  for (const row of rows) {
+    for (const key of row.keys ?? []) if (isAgentImageKey(key)) keys.add(key);
+  }
+  return [...keys];
+}
 
 /**
  * Record the gestures a chat mentioned or proposed. Links only grow (a retried turn keeps its
@@ -200,7 +229,7 @@ export const saveAgentMessages = Effect.fn('agents.save_messages')(function* (in
    */
   replacedIds?: string[];
 }) {
-  yield* dbTransaction('agents.save_messages', async (tx) => {
+  const removedImages = yield* dbTransaction('agents.save_messages', async (tx) => {
     // Message ids come from the client: ignore any that belong to another chat instead of
     // overwriting that chat's rows via the id-keyed upsert below.
     const incomingIds = input.messages.map((message) => message.id);
@@ -215,7 +244,20 @@ export const saveAgentMessages = Effect.fn('agents.save_messages')(function* (in
       owned.filter((row) => row.chat_id !== input.chatId).map((row) => row.id)
     );
     const messages = input.messages.filter((message) => !foreignIds.has(message.id));
+    let removedImages: string[] = [];
     if (messages.length > 0) {
+      const replaced = (input.replacedIds ?? []).filter(
+        (id) => !messages.some((message) => message.id === id)
+      );
+      // Images of the rows rewritten or dropped here; those no saved message still uses go.
+      const rewritten = [...messages.map((message) => message.id), ...replaced];
+      removedImages = keysNoLongerUsed(
+        await selectImageKeys(
+          tx,
+          and(eq(agent_messages.chat_id, input.chatId), inArray(agent_messages.id, rewritten))
+        ),
+        messages
+      );
       await tx
         .insert(agent_messages)
         .values(
@@ -236,9 +278,6 @@ export const saveAgentMessages = Effect.fn('agents.save_messages')(function* (in
             position: sql`excluded.position`
           }
         });
-      const replaced = (input.replacedIds ?? []).filter(
-        (id) => !messages.some((message) => message.id === id)
-      );
       if (replaced.length > 0) {
         await tx
           .delete(agent_messages)
@@ -257,7 +296,9 @@ export const saveAgentMessages = Effect.fn('agents.save_messages')(function* (in
         title: input.title || undefined
       })
       .where(eq(agent_chats.id, input.chatId));
+    return removedImages;
   });
+  yield* deleteImagesQuietly(removedImages);
 });
 
 export const renameAgentChat = Effect.fn('agents.rename_chat')(function* (input: {
@@ -329,7 +370,11 @@ export const isChatStopRequested = Effect.fn('agents.is_stop_requested')(functio
 });
 
 export const deleteAgentChat = Effect.fn('agents.delete_chat')(function* (id: string) {
-  yield* dbRun('agents.delete_chat', (client) =>
-    client.delete(agent_chats).where(chatById(id)).returning()
-  );
+  const imageKeys = yield* dbTransaction('agents.delete_chat', async (tx) => {
+    const keys = await selectImageKeys(tx, eq(agent_messages.chat_id, id));
+    await tx.delete(agent_chats).where(chatById(id)).returning();
+    return keys;
+  });
+  // Only once the rows are gone: a failed delete keeps the chat and its images.
+  yield* deleteImagesQuietly(imageKeys);
 });

@@ -3,6 +3,8 @@ import { Effect } from 'effect';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import {
   agent_chat_gestures,
+  agent_chats,
+  agent_messages,
   lesson_gestures,
   text_gesture_revisions,
   text_gestures
@@ -20,6 +22,8 @@ import {
   gesture_categories_router
 } from './gesture_categories';
 import { settleBatchItemsOnSave } from '~/agents/server/batch_settle';
+import { selectImageKeys } from '~/agents/server/chat_store';
+import { deleteImagesQuietly } from '~/agents/server/image_attachments';
 
 type Gesture = z.infer<typeof GestureSchema>;
 
@@ -289,11 +293,23 @@ export const deleteTextGestureData = Effect.fn('deleteTextGestureData')(function
       return { ok: false as const };
     }
 
+    // Chats focused on the gesture cascade with it: their attached images go too (below).
+    const imageKeys = await selectImageKeys(
+      tx,
+      inArray(
+        agent_messages.chat_id,
+        tx
+          .select({ id: agent_chats.id })
+          .from(agent_chats)
+          .where(eq(agent_chats.focus_gesture_id, data.id))
+      )
+    );
+
     await tx
       .delete(text_gestures)
       .where(and(eq(text_gestures.uuid, input.uuid), eq(text_gestures.id, input.id)));
 
-    return { ok: true as const, lessons: data.lessons };
+    return { ok: true as const, lessons: data.lessons, imageKeys };
   });
 
   if (!outcome.ok) {
@@ -301,6 +317,8 @@ export const deleteTextGestureData = Effect.fn('deleteTextGestureData')(function
       NotFoundError.make({ resource: 'text_gesture', message: 'Text gesture not found' })
     );
   }
+
+  yield* deleteImagesQuietly(outcome.imageKeys);
 
   if (outcome.lessons.length > 0) {
     yield* Effect.forEach(

@@ -5,6 +5,7 @@ import {
   agent_batch_items,
   agent_batches,
   agent_chats,
+  agent_messages,
   gesture_text_key_lesson_category_join,
   lesson_categories,
   text_gestures,
@@ -36,7 +37,14 @@ import { agent_model_id_schema, coerceAgentModelId } from '~/agents/models';
 import type { ProposedGesture } from '~/agents/gesture_creator/schemas';
 import type { AgentUIMessage } from '~/agents/ui_message';
 import { appRuntime } from '~/effect/runtime';
-import { createAgentChat, liveStreaming, loadAgentMessages, requestChatStop } from './chat_store';
+import {
+  createAgentChat,
+  liveStreaming,
+  loadAgentMessages,
+  requestChatStop,
+  selectImageKeys
+} from './chat_store';
+import { deleteImagesQuietly } from './image_attachments';
 import { lastProposalIn } from './batch_settle';
 import { REORDERED_NOTE } from '~/agents/gesture_creator/draft_source';
 import { getGestureForAgent, saveProposal } from './gestures';
@@ -566,9 +574,14 @@ export const deleteBatch = Effect.fn('batches.delete')(function* (batchId: numbe
   );
   const chatIds = items.flatMap((row) => (row.chat_id ? [row.chat_id] : []));
   if (chatIds.length > 0) {
+    // Images attached in the batch's chats go with them, once the rows are gone.
+    const imageKeys = yield* dbRun('batches.delete_chat_image_keys', (client) =>
+      selectImageKeys(client, inArray(agent_messages.chat_id, chatIds))
+    );
     yield* dbRun('batches.delete_chats', (client) =>
       client.delete(agent_chats).where(inArray(agent_chats.id, chatIds)).returning()
     );
+    yield* deleteImagesQuietly(imageKeys);
   }
   const qstash = yield* QStashPublisher;
   // settled batches hold no live messages, but drop any leftovers to save the quota

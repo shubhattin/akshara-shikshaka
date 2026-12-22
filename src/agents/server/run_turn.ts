@@ -50,6 +50,12 @@ import {
   totalChatAttachmentChars,
   validateMessageAttachments
 } from '~/agents/text_attachments';
+import { messageImageAttachments } from '~/agents/image_attachments';
+import {
+  loadImageBytes,
+  markImagesSent,
+  validateIncomingImages
+} from '~/agents/server/image_attachments';
 import type { AgentUIMessage } from '~/agents/ui_message';
 import { BadRequestError } from '~/effect/errors';
 import { appRuntime } from '~/effect/runtime';
@@ -63,8 +69,10 @@ const firstText = (message: AgentUIMessage) => {
     .join(' ')
     .trim();
   if (text) return text;
-  const files = messageTextAttachments(message);
-  return files.length > 0 ? `Attached ${files.map((file) => file.name).join(', ')}` : '';
+  const names = [...messageTextAttachments(message), ...messageImageAttachments(message)].map(
+    (file) => file.name
+  );
+  return names.length > 0 ? `Attached ${names.join(', ')}` : '';
 };
 
 /**
@@ -190,6 +198,8 @@ export const startAgentTurn = Effect.fn('agents.start_turn')(function* (input: {
   if (attachmentError) {
     return yield* Effect.fail(BadRequestError.make({ message: attachmentError }));
   }
+  // Attached images: within the per-message and per-chat caps, and really uploaded.
+  yield* validateIncomingImages(validatedIncoming, history);
   const conversation = [...history, validatedIncoming];
 
   const validated = yield* Effect.tryPromise({
@@ -269,6 +279,11 @@ export const startAgentTurn = Effect.fn('agents.start_turn')(function* (input: {
     ? [...messages, { id: generateMessageId(), role: 'assistant', parts: [preInspection] }]
     : messages;
 
+  // The message is accepted: its images are kept (no longer expire as unsent uploads), and every
+  // image of the conversation is read for the model (same bytes each turn, so caching holds).
+  yield* markImagesSent(incoming);
+  const imageBytes = yield* loadImageBytes(replyStart);
+
   // Title the chat in parallel with the first reply.
   const titlePromise =
     !chat.title && messages.length === 1
@@ -290,7 +305,7 @@ export const startAgentTurn = Effect.fn('agents.start_turn')(function* (input: {
       prompt: withHistoryCacheBreakpoint(
         await convertToModelMessages<AgentUIMessage>(modelView(replyStart), {
           tools,
-          convertDataPart: dataPartToModel
+          convertDataPart: (part) => dataPartToModel(part, imageBytes)
         })
       ),
       abortSignal: stop.signal

@@ -216,7 +216,7 @@ export function NewChatPanel({ initialFocusId }: { initialFocusId?: number }) {
                 size="sm"
                 disabled={pending}
                 className="h-auto rounded-full py-1.5 whitespace-normal"
-                onClick={() => start({ text: suggestion, refs: [], attachments: [] })}
+                onClick={() => start({ text: suggestion, refs: [], attachments: [], images: [] })}
               >
                 {suggestion}
               </Button>

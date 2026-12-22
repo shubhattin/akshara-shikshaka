@@ -6,7 +6,7 @@ import { BadRequestError, NotFoundError } from '~/effect/errors';
 import type { AgentKind } from '~/agents/agent_kinds';
 import type { AgentModelId } from '~/agents/models';
 import type { AgentUIMessage } from '~/agents/ui_message';
-import { isAgentImageKey, keysNoLongerUsed } from '~/agents/image_attachments';
+import { collectImageKeys, isAgentImageKey, keysNoLongerUsed } from '~/agents/image_attachments';
 import { followNewChatProposal } from './batch_settle';
 import { chatGestureLinks, type ChatGestureLink } from './chat_gestures';
 import { savedStrokeCount } from './stroke_count';
@@ -378,3 +378,21 @@ export const deleteAgentChat = Effect.fn('agents.delete_chat')(function* (id: st
   // Only once the rows are gone: a failed delete keeps the chat and its images.
   yield* deleteImagesQuietly(imageKeys);
 });
+
+/**
+ * After a failed save: if the chat is gone (deleted mid-reply), delete the new message's images.
+ * The chat's stored images went with it, but these were already marked sent, so they'd never
+ * expire. When the chat can't be looked up, the images are kept.
+ */
+export const deleteImagesOfVanishedChat = Effect.fn('agents.delete_vanished_chat_images')(
+  function* (chatId: string, incoming: AgentUIMessage) {
+    const keys = collectImageKeys([incoming]);
+    if (keys.length === 0) return;
+    const gone = yield* findAgentChat(chatId).pipe(
+      Effect.as(false),
+      Effect.catchTag('NotFoundError', () => Effect.succeed(true)),
+      Effect.catch(() => Effect.succeed(false))
+    );
+    if (gone) yield* deleteImagesQuietly(keys);
+  }
+);

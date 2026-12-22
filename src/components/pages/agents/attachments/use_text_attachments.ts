@@ -157,7 +157,8 @@ export function useTextAttachments({
     const textFiles = pastedFiles.filter(isAllowedTextFile);
     if (pastedFiles.length > 0 && (textFiles.length > 0 || pastedText.length === 0)) {
       event.preventDefault();
-      void attachFiles(textFiles.length > 0 ? textFiles : pastedFiles, 'paste');
+      // Every pasted file: text files and images together (each kind goes to its own handler).
+      void attachFiles(pastedFiles, 'paste');
       return;
     }
     const pasted = pasteAttachment(pastedText, latest.current);

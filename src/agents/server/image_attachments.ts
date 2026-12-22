@@ -122,6 +122,8 @@ export const loadImageBytes = Effect.fn('agents.load_image_bytes')(function* (
     keys,
     (key) =>
       storage.getAgentImageBytes(key).pipe(
+        // One retry for a passing S3 hiccup before the model is told the image is gone.
+        Effect.retry({ times: 1 }),
         Effect.map((data) => {
           if (data) bytes.set(key, data);
         }),

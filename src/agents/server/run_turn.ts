@@ -11,6 +11,7 @@ import { AGENT_MODELS, type AgentModelId } from '~/agents/models';
 import { createAgent, type AgentTools } from '~/agents/server/create_agent';
 import type { InspectGlyphOutput } from '~/agents/gesture_creator/schemas';
 import {
+  deleteImagesOfVanishedChat,
   findAgentChat,
   isChatStopRequested,
   isChatStreaming,
@@ -283,6 +284,14 @@ export const startAgentTurn = Effect.fn('agents.start_turn')(function* (input: {
   // image of the conversation is read for the model (same bytes each turn, so caching holds).
   yield* markImagesSent(incoming);
   const imageBytes = yield* loadImageBytes(replyStart);
+  // An image just confirmed in S3 that still can't be read is a passing failure: refuse the turn
+  // (Retry works) rather than tell the model the image is gone.
+  const unread = messageImageAttachments(incoming).find((image) => !imageBytes.has(image.key));
+  if (unread) {
+    return yield* Effect.fail(
+      BadRequestError.make({ message: `Couldn't read “${unread.name}” — try again.` })
+    );
+  }
 
   // Title the chat in parallel with the first reply.
   const titlePromise =
@@ -332,6 +341,11 @@ export const startAgentTurn = Effect.fn('agents.start_turn')(function* (input: {
         await appRuntime.runPromise(
           saveAgentMessages({ chatId: id, messages: finished, model, title, replacedIds })
         );
+      } catch (cause) {
+        // The chat was deleted mid-reply: its stored images went with it, but this message's
+        // were already marked sent (so they never expire) and are referenced nowhere now.
+        await appRuntime.runPromise(deleteImagesOfVanishedChat(id, incoming));
+        throw cause;
       } finally {
         stopWatching();
         await appRuntime.runPromise(setChatStreaming(id, false));

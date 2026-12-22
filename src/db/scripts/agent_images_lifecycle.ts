@@ -14,6 +14,8 @@
 import {
   GetBucketLifecycleConfigurationCommand,
   PutBucketLifecycleConfigurationCommand,
+  type PutBucketLifecycleConfigurationCommandInput,
+  type TransitionDefaultMinimumObjectSize,
   S3Client,
   type LifecycleRule
 } from '@aws-sdk/client-s3';
@@ -61,9 +63,12 @@ async function main() {
   });
 
   let current: LifecycleRule[] = [];
+  // The bucket-wide transition size: written back unchanged, since leaving it out resets it.
+  let transitionMinSize: TransitionDefaultMinimumObjectSize | undefined;
   try {
     const result = await s3.send(new GetBucketLifecycleConfigurationCommand({ Bucket: bucket }));
     current = result.Rules ?? [];
+    transitionMinSize = result.TransitionDefaultMinimumObjectSize;
   } catch (error) {
     if (!no_lifecycle_schema.safeParse(error).success) throw error;
   }
@@ -71,6 +76,9 @@ async function main() {
   const next = [...current.filter((rule) => rule.ID !== RULE_ID), pendingImagesRule];
 
   console.log(chalk.bold(`Bucket ${bucket}`));
+  console.log(
+    chalk.dim(`Transition default minimum object size: ${transitionMinSize ?? '(not set)'}`)
+  );
   console.log(chalk.dim('Current lifecycle rules:'));
   console.log(JSON.stringify(current, null, 2));
   console.log(chalk.dim('New lifecycle rules:'));
@@ -80,12 +88,12 @@ async function main() {
     console.log(chalk.yellow('Dry run: nothing written. Pass --apply to write these rules.'));
     return;
   }
-  await s3.send(
-    new PutBucketLifecycleConfigurationCommand({
-      Bucket: bucket,
-      LifecycleConfiguration: { Rules: next }
-    })
-  );
+  const input: PutBucketLifecycleConfigurationCommandInput = {
+    Bucket: bucket,
+    LifecycleConfiguration: { Rules: next }
+  };
+  if (transitionMinSize) input.TransitionDefaultMinimumObjectSize = transitionMinSize;
+  await s3.send(new PutBucketLifecycleConfigurationCommand(input));
   console.log(chalk.green(`Wrote ${next.length} lifecycle rule(s), including ${RULE_ID}.`));
 }
 

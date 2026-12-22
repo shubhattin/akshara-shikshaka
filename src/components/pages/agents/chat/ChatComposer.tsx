@@ -8,7 +8,9 @@ import {
   type Ref
 } from 'react';
 import { ArrowUpIcon, AtSignIcon, ListPlusIcon, SquareIcon } from 'lucide-react';
-import type { GestureRefData } from '~/agents/ui_message';
+import { toast } from 'sonner';
+import { validateMessageAttachments } from '~/agents/text_attachments';
+import type { GestureRefData, TextAttachmentData } from '~/agents/ui_message';
 import {
   InputGroup,
   InputGroupAddon,
@@ -29,21 +31,54 @@ import {
   readSelection,
   type TextSelection
 } from '~/lib/voice/insert_transcript';
+import { AttachFileButton, FileDropOverlay } from '../attachments/AttachFileControls';
+import { TextAttachmentChips } from '../attachments/TextAttachmentChips';
+import { useTextAttachments, type TextAttachments } from '../attachments/use_text_attachments';
 import { GestureMentionMenu } from '../mentions/GestureMentionMenu';
 import { GestureRefChips } from '../mentions/GestureRefChips';
 import { useGestureMentions } from '../mentions/use_gesture_mentions';
 
-export type ComposerMessage = { text: string; refs: GestureRefData[] };
+export type ComposerMessage = {
+  text: string;
+  refs: GestureRefData[];
+  /** Text files (or large pastes) attached to the message */
+  attachments: TextAttachmentData[];
+};
 
 export type ComposerHandle = {
   /** Put a message back in the field (a queued message being edited), after any draft. */
   restore: (message: ComposerMessage) => void;
 };
 
+/** What the message carries besides its text: mentioned gestures and attached files. */
+function ComposerChips({
+  refs,
+  onRemoveRef,
+  attach
+}: {
+  refs: GestureRefData[];
+  onRemoveRef: (ref: GestureRefData) => void;
+  attach: TextAttachments;
+}) {
+  if (refs.length === 0 && attach.attachments.length === 0) return null;
+  return (
+    <InputGroupAddon align="block-start" className="cursor-default flex-wrap gap-1.5 px-3 pt-2.5">
+      <GestureRefChips refs={refs} onRemove={onRemoveRef} />
+      <TextAttachmentChips
+        attachments={attach.attachments}
+        onRemove={attach.remove}
+        onUnwrap={attach.unwrap}
+      />
+    </InputGroupAddon>
+  );
+}
+
 /**
  * Message field: Enter sends, Shift+Enter adds a line, Stop while the agent replies.
  * With `canQueue`, sending while busy still goes through `onSend` (the chat queues it).
  * `@` mentions a gesture (any script), attaching it as context.
+ * Text files attach with the paperclip, by drag-and-drop or by pasting them; pasting more than
+ * `LARGE_PASTE_THRESHOLD` characters of text attaches it as a file too (it can be put back).
  * The mic records speech and transcribes it into the field at the caret it had when recording
  * started; ending the take with the mic just inserts it, with send (or Enter) it is sent too.
  */
@@ -57,6 +92,8 @@ export function ChatComposer({
   stopLabel = 'Stop',
   canQueue = false,
   mentions: mentionsEnabled = true,
+  attachments: attachmentsEnabled = true,
+  priorAttachmentChars,
   ref
 }: {
   onSend: (message: ComposerMessage) => void;
@@ -70,6 +107,10 @@ export function ChatComposer({
   canQueue?: boolean;
   /** `@` mentions of gestures (off in a focused chat, which has its one gesture) */
   mentions?: boolean;
+  /** Text file attachments (paperclip, drag-and-drop, file and large-text paste) */
+  attachments?: boolean;
+  /** Attached text the chat already carries (and its queue): counts towards the chat-wide cap */
+  priorAttachmentChars?: number;
   ref?: Ref<ComposerHandle>;
 }) {
   const [text, setText] = useState('');
@@ -82,14 +123,23 @@ export function ChatComposer({
     textareaRef,
     enabled: mentionsEnabled
   });
-  const canSend = text.trim().length > 0 && (!busy || canQueue);
+  const attach = useTextAttachments({ enabled: attachmentsEnabled, text, setText, textareaRef });
+  const canSend = attach.canSend(text) && (!busy || canQueue);
   const queueing = busy && canQueue;
 
   /** Whether the message went out (the field is only cleared when it did). */
   const submitMessage = (messageText: string) => {
-    if (messageText.length === 0 || (busy && !canQueue)) return false;
-    onSend({ text: messageText, refs: mentions.refs });
+    const currentAttachments = attach.current();
+    if (attach.reading || (busy && !canQueue)) return false;
+    if (messageText.length === 0 && currentAttachments.length === 0) return false;
+    const error = validateMessageAttachments(currentAttachments, priorAttachmentChars);
+    if (error) {
+      toast.error(error);
+      return false;
+    }
+    onSend({ text: messageText, refs: mentions.refs, attachments: currentAttachments });
     setText('');
+    attach.clear();
     mentions.clear();
     return true;
   };
@@ -148,6 +198,7 @@ export function ChatComposer({
         ...prev,
         ...message.refs.filter((item) => !prev.some((entry) => entry.id === item.id))
       ]);
+      attach.add(message.attachments);
       requestAnimationFrame(() => textareaRef.current?.focus());
     }
   }));
@@ -163,14 +214,13 @@ export function ChatComposer({
     >
       <InputGroup
         ref={groupRef}
-        className="rounded-2xl shadow-sm"
+        data-dragging={attach.dragging}
+        className="rounded-2xl shadow-sm transition-colors data-[dragging=true]:border-primary data-[dragging=true]:ring-2 data-[dragging=true]:ring-primary/30"
         style={{ backgroundColor: 'var(--color-card)' }}
+        {...attach.dropZone}
       >
-        {mentions.refs.length > 0 ? (
-          <InputGroupAddon align="block-start" className="cursor-default px-3 pt-2.5">
-            <GestureRefChips refs={mentions.refs} onRemove={mentions.removeRef} />
-          </InputGroupAddon>
-        ) : null}
+        <FileDropOverlay show={attach.dragging} />
+        <ComposerChips refs={mentions.refs} onRemoveRef={mentions.removeRef} attach={attach} />
         {voiceActive ? (
           <VoiceRecordingArea
             status={voice.status}
@@ -188,6 +238,7 @@ export function ChatComposer({
             mentions.syncCaret(event.currentTarget);
           }}
           onSelect={(event) => mentions.syncCaret(event.currentTarget)}
+          onPaste={attach.onPaste}
           placeholder={placeholder}
           aria-label="Message"
           autoFocus={autoFocus}
@@ -215,6 +266,7 @@ export function ChatComposer({
           ) : (
             <VoiceMicButton status={voice.status} onStart={startVoice} className="ml-auto" />
           )}
+          {voiceActive ? null : <AttachFileButton attach={attach} />}
           {voiceActive ? null : mentionsEnabled ? (
             <Tooltip>
               <TooltipTrigger

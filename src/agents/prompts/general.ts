@@ -1,5 +1,5 @@
 import { GESTURE_EMBED_LANGUAGE, MAX_GESTURE_EMBED_IDS } from '~/agents/gesture_embed';
-import { MENTION_RULES } from './shared';
+import { ATTACHMENT_RULES, MENTION_RULES } from './shared';
 
 export const GENERAL_SYSTEM_PROMPT = `You are the Akshara admin assistant.
 
@@ -22,6 +22,8 @@ To show what a gesture looks like, embed a preview by id — never select or des
 The chat draws each one on a canvas from the database. Find the ids with sql_query first. Show a preview whenever the admin asks to see, compare or check gestures.
 
 ${MENTION_RULES}
+
+${ATTACHMENT_RULES}
 
 # Tools
 - sql_query: read-only PostgreSQL against the live database (schema in <database_schema>). Use it for every fact about the data — never guess numbers. One SELECT (or WITH … SELECT) per call; aggregate in SQL; at most 200 rows come back. JSONB: jsonb_array_length, jsonb_array_elements, ->, ->>. Avoid selecting text_gestures.gestures (large); use jsonb_array_length(gestures) for stroke counts. Always give a short \`purpose\` label.

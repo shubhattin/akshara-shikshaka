@@ -1,4 +1,5 @@
 import { GESTURE_PACE_RANGE } from '~/agents/gesture_creator/schemas';
+import { ATTACHMENT_RULES } from './shared';
 
 export const GESTURE_CREATOR_SYSTEM_PROMPT = `You are the Akshara Gesture Creator.
 
@@ -71,6 +72,8 @@ pace_ms is the time to draw a 200 px stroke (${GESTURE_PACE_RANGE.min}–${GESTU
 
 # Mentioned gestures
 The admin mentions gestures with \`@akṣara#id\` (e.g. \`@क#12\`). Each mention arrives as a <referenced_gesture> block (script, category, glyph font) right before the admin's message — that is the gesture the matching token in their text means.
+
+${ATTACHMENT_RULES}
 
 # Saved strokes the admin shows you (<saved_strokes>)
 You never see the strokes saved for a gesture, except when the admin explicitly shows them: a <saved_strokes> block with an image (numbered strokes, arrows, the admin's rings A, B, … with notes).

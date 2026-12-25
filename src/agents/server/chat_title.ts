@@ -1,7 +1,8 @@
 import { Effect } from 'effect';
 import { generateText } from 'ai';
-import { AGENT_UTILITY_MODEL } from '~/agents/models';
+import { AGENT_MODELS, AGENT_UTILITY_MODEL } from '~/agents/models';
 import { resolveAgentModel } from './create_agent';
+import { gatewayProviderOptions } from './provider_options';
 
 const MAX_TITLE_LENGTH = 80;
 
@@ -21,7 +22,9 @@ export const generateChatTitle = Effect.fn('agents.generate_chat_title')(functio
       system:
         'Write a 2–6 word title for a chat that starts with the message below. Title case, no quotes, no trailing period. Keep Sanskrit words as written.',
       prompt: firstMessage.slice(0, 2_000),
-      providerOptions: { openai: { reasoningEffort: 'none' } },
+      providerOptions: gatewayProviderOptions(AGENT_MODELS[AGENT_UTILITY_MODEL].providerModelId, {
+        effort: 'none'
+      }),
       abortSignal: AbortSignal.timeout(20_000)
     });
     const title = text.trim().replace(/^["'“]|["'”.]$/g, '');

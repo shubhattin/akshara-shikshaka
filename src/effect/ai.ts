@@ -1,10 +1,18 @@
 import { Context, Effect, Layer, Redacted } from 'effect';
 import OpenAI from 'openai';
 import { createOpenAI, type OpenAIImageModelGenerationOptions } from '@ai-sdk/openai';
-import { createOpenRouter } from '@openrouter/ai-sdk-provider';
-import { embed, generateImage, generateText, Output, type LanguageModel } from 'ai';
+import { createGateway, gateway as defaultGateway } from '@ai-sdk/gateway';
+import {
+  embed,
+  generateImage,
+  generateText,
+  Output,
+  type LanguageModel,
+  type TranscriptionModel
+} from 'ai';
 import { z } from 'zod';
 import { AppConfig } from './config';
+import { PROMPT_METADATA_MODEL } from './gateway_models';
 import { AiProviderError } from './errors';
 
 const VOICE_TYPE_LIST = [
@@ -77,9 +85,12 @@ const tryAi = <A>(operation: string, provider: string, run: () => Promise<A>) =>
 export class AiProvider extends Context.Service<
   AiProvider,
   {
-    /** Direct OpenAI (Responses API) model — used by the admin agent for GPT models. */
+    /** Direct OpenAI (Responses API) model. */
     readonly openaiModel: (modelId: string) => LanguageModel;
-    readonly openrouterModel: (modelId: string) => LanguageModel;
+    /** A model through Vercel AI Gateway, by its gateway ID (see `./gateway_models`). */
+    readonly gatewayModel: (modelId: string) => LanguageModel;
+    /** A speech-to-text model through Vercel AI Gateway, by its gateway ID. */
+    readonly transcriptionModel: (modelId: string) => TranscriptionModel;
     readonly generateSpeech: (input: {
       text: string;
       instructions: string;
@@ -105,14 +116,18 @@ export class AiProvider extends Context.Service<
     Effect.gen(function* () {
       const config = yield* AppConfig;
       const openaiKey = Redacted.value(config.openaiApiKey);
-      const openrouterKey = Redacted.value(config.openrouterApiKey);
       const openaiSdk = new OpenAI({ apiKey: openaiKey });
       const openai = createOpenAI({ apiKey: openaiKey });
-      const openrouter = createOpenRouter({ apiKey: openrouterKey });
+      // A key when one is set (local / non-Vercel); otherwise the default provider, which reads
+      // AI_GATEWAY_API_KEY or, deployed on Vercel, the OIDC token.
+      const gateway = config.aiGatewayApiKey
+        ? createGateway({ apiKey: Redacted.value(config.aiGatewayApiKey) })
+        : defaultGateway;
 
       return {
         openaiModel: (modelId) => openai(modelId),
-        openrouterModel: (modelId) => openrouter(modelId),
+        gatewayModel: (modelId) => gateway(modelId),
+        transcriptionModel: (modelId) => gateway.transcriptionModel(modelId),
         generateSpeech: (input) =>
           tryAi('generateSpeech', 'openai', async () => {
             const audio = await openaiSdk.audio.speech.create({
@@ -127,10 +142,10 @@ export class AiProvider extends Context.Service<
           }),
 
         generatePromptMetadata: (input) =>
-          tryAi('generatePromptMetadata', 'openrouter', async () => {
+          tryAi('generatePromptMetadata', 'gateway', async () => {
             if ('existingImagePrompt' in input) {
               const response = await generateText({
-                model: openrouter('openai/gpt-5.4-nano'),
+                model: gateway(PROMPT_METADATA_MODEL),
                 output: Output.object({ schema: promptFileMetaSchema }),
                 system: EXISTING_PROMPT_SYSTEM,
                 prompt: input.existingImagePrompt
@@ -146,7 +161,7 @@ export class AiProvider extends Context.Service<
             }
 
             const response = await generateText({
-              model: openrouter('openai/gpt-5.6-luna'),
+              model: gateway(PROMPT_METADATA_MODEL),
               output: Output.object({ schema: promptMetadataSchema }),
               system: IMAGE_PROMPT_SYSTEM,
               prompt: imagePromptUserMessage(input)

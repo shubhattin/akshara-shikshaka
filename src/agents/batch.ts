@@ -51,7 +51,7 @@ export const BATCH_REFERENCE_META = {
 } as const satisfies Record<BatchReference, { label: string; hint: string }>;
 
 /**
- * Agents running at once per batch. Each run is one long OpenRouter tool loop plus canvas
+ * Agents running at once per batch. Each run is one long AI Gateway tool loop plus canvas
  * tracing on the server; 4 keeps a few hundred gestures to a couple of hours without
  * provider rate limits or Fluid instances crowding up. QStash's free plan caps parallelism at 10
  * (shared with krida), so 8 is the most we allow.

@@ -385,7 +385,7 @@ export const agent_batch_items = pgTable(
     based_on_revision: integer(),
     /** The revision the proposal was saved as (applied). */
     applied_revision: integer(),
-    /** USD the run's replies cost (OpenRouter's charged amount). */
+    /** USD the run's replies cost (the provider's charged amount). */
     cost: real().notNull().default(0),
     /** Why the run failed or ended without a proposal (the agent's last words). */
     error: text(),

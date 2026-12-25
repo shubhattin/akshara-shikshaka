@@ -13,7 +13,10 @@ const AiTest = Layer.succeed(AiProvider)({
   openaiModel: () => {
     throw new Error('not used in this test');
   },
-  openrouterModel: () => {
+  gatewayModel: () => {
+    throw new Error('not used in this test');
+  },
+  transcriptionModel: () => {
     throw new Error('not used in this test');
   },
   generateSpeech: () =>
@@ -137,7 +140,10 @@ describe('audio upload workflow', () => {
         openaiModel: () => {
           throw new Error('not used in this test');
         },
-        openrouterModel: () => {
+        gatewayModel: () => {
+          throw new Error('not used in this test');
+        },
+        transcriptionModel: () => {
           throw new Error('not used in this test');
         },
         generateSpeech: () =>

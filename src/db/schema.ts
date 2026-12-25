@@ -41,7 +41,7 @@ export const text_gestures = pgTable(
       .notNull()
       .$onUpdate(() => new Date()),
     script_id: smallint().notNull(),
-    /** The script's gesture font (`fontForScript`); no default, as it depends on the script. */
+    /** One of the script's gesture fonts (`fontsForScript`); no default, as it depends on the script. */
     font_family: text().notNull().$type<FontFamily>(),
     font_size: smallint().notNull().default(DEFAULT_FONT_SIZE),
     text_center_offset: jsonb().$type<[number, number]>().notNull().default([0, 0]),

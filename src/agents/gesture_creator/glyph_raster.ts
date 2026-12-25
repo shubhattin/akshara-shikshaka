@@ -160,3 +160,39 @@ export async function fitGlyphFontSize(
   }
   return size;
 }
+
+const inkSize = ([x0, y0, x1, y1]: readonly number[]) =>
+  Math.sqrt(Math.max(0, x1! - x0!) * Math.max(0, y1! - y0!));
+const inkCentre = ([x0, y0, x1, y1]: readonly number[]): [number, number] => [
+  (x0! + x1!) / 2,
+  (y0! + y1!) / 2
+];
+
+/**
+ * The glyph moved to another font at about the size and place it had: fonts differ in size (Noto
+ * Sans Devanagari at 15 is larger than Adobe Devanagari at 15), so `font_size` is scaled by the
+ * ratio of the two ink boxes (√(w·h)) and `text_center_offset` moves the new ink box centre onto
+ * the old one. Then shrunk if needed to stay on the canvas (`fitGlyphFontSize`).
+ */
+export async function matchGlyphInFont<F extends string>(
+  source: GlyphSource,
+  font_family: F,
+  env: CanvasEnv
+): Promise<{ font_family: F; font_size: number; text_center_offset: [number, number] }> {
+  const offset: [number, number] = [source.text_center_offset[0], source.text_center_offset[1]];
+  const old = await glyphInkBox(source, env);
+  const same = await glyphInkBox({ ...source, font_family }, env);
+  const ratio = inkSize(old) / inkSize(same);
+  if (!Number.isFinite(ratio) || ratio <= 0)
+    return { font_family, font_size: source.font_size, text_center_offset: offset };
+  const font_size = Math.max(MIN_FONT_SIZE, Math.round(source.font_size * ratio));
+  const now = await glyphInkBox({ ...source, font_family, font_size }, env);
+  const [ox, oy] = inkCentre(old);
+  const [nx, ny] = inkCentre(now);
+  const text_center_offset: [number, number] = [
+    Math.round(offset[0] + ox - nx),
+    Math.round(offset[1] + oy - ny)
+  ];
+  const placed = { ...source, font_family, font_size, text_center_offset };
+  return { ...placed, font_size: await fitGlyphFontSize(placed, env) };
+}

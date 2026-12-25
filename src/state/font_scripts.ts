@@ -3,6 +3,7 @@ import {
   DISPLAYED_SCRIPTS,
   FONT_FAMILIES,
   SCRIPT_FONT_FAMILIES,
+  SCRIPT_FONT_LISTS,
   SCRIPT_FONT_SIZES,
   type FontFamily
 } from './font_families';
@@ -17,11 +18,17 @@ export const DISPLAYED_SCRIPT_IDS: readonly number[] = DISPLAYED_SCRIPTS.map(
 export const isScriptDisplayed = (scriptId: number, user?: { role?: string | null } | null) =>
   user?.role === 'admin' || DISPLAYED_SCRIPT_IDS.includes(scriptId);
 
-/** The gesture font of a script, or null for a script without one (e.g. Sinhala). */
+/** The default gesture font of a script, or null for a script without one (e.g. Sinhala). */
 export function fontForScript(scriptId: number): FontFamily | null {
   const script: string = get_script_from_id(scriptId);
   const entry = Object.entries(SCRIPT_FONT_FAMILIES).find(([name]) => name === script);
   return entry ? entry[1] : null;
+}
+
+/** The fonts a gesture of this script can use, its default first (none for a script without). */
+export function fontsForScript(scriptId: number): readonly FontFamily[] {
+  const script: string = get_script_from_id(scriptId);
+  return Object.entries(SCRIPT_FONT_LISTS).find(([name]) => name === script)?.[1] ?? [];
 }
 
 /** Glyph settings a new gesture of this script starts with, or null for a script without a font. */
@@ -33,9 +40,9 @@ export function newGlyphForScript(scriptId: number) {
   return { font_family, font_size: size ?? DEFAULT_FONT_SIZE };
 }
 
-/** Is this the gesture font of the script? */
+/** Is this one of the script's gesture fonts? */
 export const fontAllowedForScript = (font: string, scriptId: number) =>
-  fontForScript(scriptId) === font;
+  fontsForScript(scriptId).some((family) => family === font);
 
 /** A stored font name, if it is still a gesture font. */
 export const parseFontFamily = (value: string): FontFamily | undefined =>

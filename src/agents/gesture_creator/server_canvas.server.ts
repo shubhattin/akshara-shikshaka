@@ -13,20 +13,39 @@ type FontModule = { default: string };
 const GLYPH_FONTS = {
   Noto_Sans_Devanagari: () =>
     import('@fontsource-variable/noto-sans-devanagari/files/noto-sans-devanagari-devanagari-wght-normal.woff2?inline'),
+  Noto_Serif_Devanagari: () =>
+    import('@fontsource-variable/noto-serif-devanagari/files/noto-serif-devanagari-devanagari-wght-normal.woff2?inline'),
   Noto_Sans_Telugu: () =>
     import('@fontsource-variable/noto-sans-telugu/files/noto-sans-telugu-telugu-wght-normal.woff2?inline'),
+  Noto_Serif_Telugu: () =>
+    import('@fontsource-variable/noto-serif-telugu/files/noto-serif-telugu-telugu-wght-normal.woff2?inline'),
   Noto_Sans_Kannada: () =>
     import('@fontsource-variable/noto-sans-kannada/files/noto-sans-kannada-kannada-wght-normal.woff2?inline'),
+  Noto_Serif_Kannada: () =>
+    import('@fontsource-variable/noto-serif-kannada/files/noto-serif-kannada-kannada-wght-normal.woff2?inline'),
   Noto_Sans_Odia: () =>
     import('@fontsource-variable/noto-sans-oriya/files/noto-sans-oriya-oriya-wght-normal.woff2?inline'),
+  Noto_Serif_Odia: () =>
+    import('@fontsource-variable/noto-serif-oriya/files/noto-serif-oriya-oriya-wght-normal.woff2?inline'),
   Noto_Sans_Malayalam: () =>
     import('@fontsource-variable/noto-sans-malayalam/files/noto-sans-malayalam-malayalam-wght-normal.woff2?inline'),
+  Noto_Serif_Malayalam: () =>
+    import('@fontsource-variable/noto-serif-malayalam/files/noto-serif-malayalam-malayalam-wght-normal.woff2?inline'),
   Noto_Sans_Tamil: () =>
     import('@fontsource-variable/noto-sans-tamil/files/noto-sans-tamil-tamil-wght-normal.woff2?inline'),
+  Noto_Serif_Tamil: () =>
+    import('@fontsource-variable/noto-serif-tamil/files/noto-serif-tamil-tamil-wght-normal.woff2?inline'),
   Noto_Sans_Bengali: () =>
     import('@fontsource-variable/noto-sans-bengali/files/noto-sans-bengali-bengali-wght-normal.woff2?inline'),
+  Noto_Serif_Bengali: () =>
+    import('@fontsource-variable/noto-serif-bengali/files/noto-serif-bengali-bengali-wght-normal.woff2?inline'),
   Noto_Sans_Gujarati: () =>
-    import('@fontsource-variable/noto-sans-gujarati/files/noto-sans-gujarati-gujarati-wght-normal.woff2?inline')
+    import('@fontsource-variable/noto-sans-gujarati/files/noto-sans-gujarati-gujarati-wght-normal.woff2?inline'),
+  Noto_Serif_Gujarati: () =>
+    import('@fontsource-variable/noto-serif-gujarati/files/noto-serif-gujarati-gujarati-wght-normal.woff2?inline'),
+  Nirmala_UI: () => import('~/fonts/regular/woff2/Nirmala_UI.woff2?inline'),
+  Adobe_Devanagari: () => import('~/fonts/regular/woff2/Adobe_Devanagari.woff2?inline'),
+  Adobe_Telugu: () => import('~/fonts/regular/woff2/Adobe_Telugu.woff2?inline')
 } satisfies Record<FontFamily, () => Promise<FontModule>>;
 
 const LABEL_FAMILY = 'HarnessLabel';

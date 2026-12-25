@@ -1,0 +1,1 @@
+DROP INDEX IF EXISTS "user_gesture_recordings_created_at_idx";

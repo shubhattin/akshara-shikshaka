@@ -89,6 +89,8 @@ export type SignTemplate = {
   donorText: string;
   donorBaseText: string;
   sign: string;
+  /** The donor pair's font: a template is only applied to gestures in the same font */
+  donorFontFamily: string;
   donorFontSize: number;
   donorBaseCenter: Pt;
   /** Donor extended a full-width top horizontal headline stroke */
@@ -553,6 +555,8 @@ export function extractSignTemplate(input: {
   const { donorBase, donorBaseMask, donorTarget, donorTargetMask, donorTargetGraph } = input;
   const split = splitSignText(donorTarget.text);
   if (!split || split.base !== donorBase.text.normalize('NFC')) return null;
+  // sizes compare by font_size, which only holds within one font
+  if (donorBase.font_family !== donorTarget.font_family) return null;
 
   const baseSaved = sortedStrokes(donorBase.gestures);
   const targetSaved = sortedStrokes(donorTarget.gestures);
@@ -610,6 +614,7 @@ export function extractSignTemplate(input: {
     donorText: donorTarget.text,
     donorBaseText: donorBase.text,
     sign: split.sign,
+    donorFontFamily: donorTarget.font_family,
     donorFontSize: donorTarget.font_size,
     donorBaseCenter: [
       (movedBaseBox[0] + movedBaseBox[2]) / 2,
@@ -945,6 +950,13 @@ export function applySignTemplate(input: {
   const split = splitSignText(target.text);
   if (!split || split.base !== targetBase.text.normalize('NFC') || split.sign !== template.sign) {
     return { ok: false, reason: 'sign_mismatch' };
+  }
+  // base and sign strokes scale by font_size ratios, which only hold within one font
+  if (
+    targetBase.font_family !== target.font_family ||
+    template.donorFontFamily !== target.font_family
+  ) {
+    return { ok: false, reason: 'font_mismatch' };
   }
   const baseSaved = sortedStrokes(targetBase.gestures);
   if (baseSaved.length === 0) return { ok: false, reason: 'base_empty' };

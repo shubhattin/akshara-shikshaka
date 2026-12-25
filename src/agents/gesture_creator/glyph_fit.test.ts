@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  baseGlyphScale,
   fitGlyphFontSize,
   glyphInkBox,
   inkBox,
@@ -82,5 +83,22 @@ describe('glyph fonts', () => {
       const [nx, ny] = centre(now);
       expect(Math.hypot(nx! - ox!, ny! - oy!), font).toBeLessThanOrEqual(1.5);
     }
+  });
+
+  it('scales a base in another font by how large it looks, not by font_size', async () => {
+    const target = glyph('का', 'Noto_Sans_Devanagari', 12);
+    // क as large as Noto Sans 12 makes it, but in Adobe Devanagari (a larger font_size)
+    const base = await matchGlyphInFont(
+      glyph('क', 'Noto_Sans_Devanagari', 12),
+      'Adobe_Devanagari',
+      serverCanvasEnv
+    );
+    expect(base.font_size).toBeGreaterThan(12);
+    const scale = await baseGlyphScale({ ...base, text: 'क' }, target, serverCanvasEnv);
+    expect(Math.abs(scale - 1)).toBeLessThan(0.06);
+    // within one font it stays the font_size ratio
+    expect(
+      await baseGlyphScale(glyph('क', 'Noto_Sans_Devanagari', 10), target, serverCanvasEnv)
+    ).toBe(1.2);
   });
 });

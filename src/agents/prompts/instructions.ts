@@ -85,12 +85,20 @@ export function systemStyleGuideScripts(
   return kind === 'gesture_creator' && focus ? new Set([focus.gesture.script_id]) : new Set();
 }
 
+const ANTHROPIC_BREAKPOINT = { anthropic: { cacheControl: { type: 'ephemeral' } } } as const;
+
 /**
- * One system message per section, in order. Vercel AI Gateway caches the prompt prefix itself
- * (`caching: 'auto'`, Anthropic included), so the sections carry no cache breakpoints; keeping
- * the shared sections first (a focused chat's style guide before its own focus) is what lets
- * chats share a cached prefix.
+ * One system message per section, in order. Vercel AI Gateway's `caching: 'auto'` caches up to
+ * the end of each request (OpenAI and Google cache prefixes implicitly anyway), but Anthropic only
+ * reuses a prefix that ends at a breakpoint. So in a focused chat the section before the focus
+ * (its script's style guide) carries one Anthropic breakpoint: every chat focused on that script
+ * (each batch run is a new focused chat) then reads the shared instructions and guide from the
+ * cache instead of writing them again.
  */
 export function toSystemMessages(sections: InstructionSection[]): SystemModelMessage[] {
-  return sections.map((section) => ({ role: 'system', content: section.content }));
+  return sections.map((section, index) =>
+    sections[index + 1]?.id === 'focus'
+      ? { role: 'system', content: section.content, providerOptions: ANTHROPIC_BREAKPOINT }
+      : { role: 'system', content: section.content }
+  );
 }

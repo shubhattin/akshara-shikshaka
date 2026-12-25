@@ -54,11 +54,25 @@ describe('system messages', () => {
     ]);
   });
 
-  it('gives each section a plain system message (the gateway caches without breakpoints)', () => {
+  const marked = (messages: ReturnType<typeof toSystemMessages>) =>
+    messages.map((message) => message.providerOptions !== undefined);
+
+  it('leaves a free chat’s sections unmarked (the gateway caches up to the end itself)', () => {
     const sections = agentInstructionSections('general');
     expect(toSystemMessages(sections)).toEqual(
       sections.map((section) => ({ role: 'system', content: section.content }))
     );
+    expect(marked(toSystemMessages(agentInstructionSections('gesture_creator')))).toEqual([false]);
+  });
+
+  it('marks the shared prefix before a focused chat’s own section for Anthropic', () => {
+    const messages = toSystemMessages(
+      agentInstructionSections('gesture_creator', focusOn('Devanagari', 1))
+    );
+    expect(marked(messages)).toEqual([false, true, false]);
+    expect(messages[1]!.providerOptions).toEqual({
+      anthropic: { cacheControl: { type: 'ephemeral' } }
+    });
   });
 
   it('puts a focused chat’s style guide in the shared prefix, before its own section', () => {

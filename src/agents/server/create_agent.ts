@@ -86,7 +86,8 @@ export const createAgent = Effect.fn('agents.create_agent')(function* (
       searchModel,
       AGENT_MODELS[AGENT_UTILITY_MODEL].providerModelId,
       // Stroke-order pages are rare and a search can cost more than a whole traced reply: the
-      // Gesture Creator gets one small lookup per reply.
+      // Gesture Creator gets one lookup per reply (3 results, and the search model is told to
+      // call parallel_search at most once).
       kind === 'gesture_creator' ? { maxResults: 3, maxCalls: 1 } : {}
     )
   };

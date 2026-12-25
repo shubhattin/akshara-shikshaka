@@ -70,12 +70,16 @@ describe('extractStepCost', () => {
     expect(extractStepCost(undefined, 'gpt-6-luna', usage)).toBeCloseTo(expected);
   });
 
-  it('prices Anthropic cache writes at their own rate', () => {
+  it('prices Anthropic and OpenAI cache writes at their own rates', () => {
     const usage: LanguageModelUsage = {
       ...usageOf(1_000_000, 0, 0),
       inputTokenDetails: { noCacheTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 1_000_000 }
     };
     expect(estimateTokenCost('anthropic/claude-sonnet-5.5', usage)).toBeCloseTo(2.5);
+    expect(estimateTokenCost('openai/gpt-6-luna', usage)).toBeCloseTo(0.125);
+    expect(estimateTokenCost('openai/gpt-6.3-astra', usage)).toBeCloseTo(10);
+    // no write rate in the catalog: writes bill as input
+    expect(estimateTokenCost('google/gemini-helium', usage)).toBeCloseTo(1.5);
   });
 
   it('is 0 when nothing is known', () => {

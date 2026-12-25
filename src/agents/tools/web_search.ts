@@ -15,6 +15,9 @@ export type WebSearchOptions = {
 /** Model calls of one search: search, read the results, answer. */
 const SEARCH_STEPS = 3;
 
+const SEARCH_SYSTEM =
+  'Search the web and report what you find: key facts, names and dates, concisely, in Markdown. Note disagreements between sources. Do not speculate beyond the sources.';
+
 /** What `parallel_search` returns per call (its errors have no `results`). */
 const parallel_search_output = z.object({
   results: z.array(z.object({ url: z.string(), title: z.string().nullish() }))
@@ -22,11 +25,30 @@ const parallel_search_output = z.object({
 
 type Source = WebSearchOutput['sources'][number];
 
-/** The search call's sources: AI SDK `url` sources and every `parallel_search` result, once each. */
-export function searchSources(result: {
-  sources: readonly { sourceType: string; url?: string; title?: string }[];
+type SearchSteps = {
   steps: readonly { toolResults: readonly { toolName: string; output: unknown }[] }[];
-}): Source[] {
+};
+
+/** Whether any step got results back from `parallel_search` (not skipped, not an error). */
+export function searchedWeb(result: SearchSteps): boolean {
+  return result.steps.some((step) =>
+    step.toolResults.some(
+      (toolResult) =>
+        toolResult.toolName === 'parallel_search' &&
+        parallel_search_output.safeParse(toolResult.output).success
+    )
+  );
+}
+
+export const NOT_SEARCHED_SUMMARY =
+  'No web search was performed or it failed; do not treat this as sourced.';
+
+/** The search call's sources: AI SDK `url` sources and every `parallel_search` result, once each. */
+export function searchSources(
+  result: SearchSteps & {
+    sources: readonly { sourceType: string; url?: string; title?: string }[];
+  }
+): Source[] {
   const seen = new Set<string>();
   const sources: Source[] = [];
   const add = (url: string, title: string | null | undefined) => {
@@ -76,8 +98,11 @@ export function createWebSearchTool(
       calls++;
       const result = await generateText({
         model: searchModel,
+        // A capped tool also keeps each lookup to one search (each one is billed).
         system:
-          'Search the web and report what you find: key facts, names and dates, concisely, in Markdown. Note disagreements between sources. Do not speculate beyond the sources.',
+          maxCalls === undefined
+            ? SEARCH_SYSTEM
+            : `${SEARCH_SYSTEM} Call parallel_search at most once.`,
         prompt: query,
         tools: { parallel_search: gateway.tools.parallelSearch({ mode: 'fast', maxResults }) },
         stopWhen: stepCountIs(SEARCH_STEPS),
@@ -88,6 +113,8 @@ export function createWebSearchTool(
         (sum, step) => sum + extractStepCost(step.providerMetadata, searchModelId, step.usage),
         0
       );
+      // An answer without any search behind it is the model's memory: don't pass it off as found.
+      if (!searchedWeb(result)) return { summary: NOT_SEARCHED_SUMMARY, sources: [], cost };
       return { summary: result.text, sources: searchSources(result), cost };
     }
   });

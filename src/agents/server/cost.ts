@@ -25,12 +25,15 @@ const openrouter_cost_schema = z.object({
 /** List prices in USD per million tokens, for providers that report no cost of their own. */
 type TokenRates = { input: number; output: number; cacheRead: number; cacheWrite?: number };
 
-/** Vercel AI Gateway's list prices (2026-12), keyed by gateway model ID. */
+/**
+ * Vercel AI Gateway's list prices (2026-12), keyed by gateway model ID. `cacheWrite` where the
+ * catalog prices cache writes apart from input (Anthropic and OpenAI); else they bill as input.
+ */
 const TOKEN_RATES = {
   [GEMINI_4_NEON]: { input: 3, output: 15, cacheRead: 0.15 },
   [GEMINI_4_HELIUM]: { input: 1.5, output: 7.5, cacheRead: 0.075 },
-  [GPT_6_LUNA]: { input: 0.1, output: 0.5, cacheRead: 0.01 },
-  [GPT_6_3_ASTRA]: { input: 8, output: 40, cacheRead: 0.4 },
+  [GPT_6_LUNA]: { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
+  [GPT_6_3_ASTRA]: { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 },
   [CLAUDE_SONNET_5_5]: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
   [CLAUDE_OPUS_5_5]: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 }
 } satisfies Record<string, TokenRates>;
@@ -39,7 +42,7 @@ const TOKEN_RATES = {
 const ratesOf = (modelId: string): TokenRates | undefined =>
   Object.entries(TOKEN_RATES).find(([id]) => id === modelId || id.split('/')[1] === modelId)?.[1];
 
-/** Tokens × list price; cache reads (and Anthropic's cache writes) at their own rates. */
+/** Tokens × list price; cache reads and writes at their own rates. */
 export function estimateTokenCost(modelId: string, usage: LanguageModelUsage): number {
   const rates = ratesOf(modelId);
   if (!rates) return 0;

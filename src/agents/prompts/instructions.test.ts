@@ -41,10 +41,7 @@ describe('context dialog', () => {
   });
 });
 
-describe('system cache breakpoints', () => {
-  const marked = (messages: ReturnType<typeof toSystemMessages>) =>
-    messages.map((message) => message.providerOptions !== undefined);
-
+describe('system messages', () => {
   it('omits database, languages, and site sections for the Gesture Creator', () => {
     expect(agentInstructionSections('gesture_creator').map((section) => section.id)).toEqual([
       'system_prompt'
@@ -57,22 +54,11 @@ describe('system cache breakpoints', () => {
     ]);
   });
 
-  it('marks the last section of a free chat', () => {
-    expect(marked(toSystemMessages(agentInstructionSections('gesture_creator')))).toEqual([true]);
-    expect(marked(toSystemMessages(agentInstructionSections('general')))).toEqual([
-      false,
-      false,
-      false,
-      true
-    ]);
-  });
-
-  it('also marks the shared prefix before a focused chat’s own section', () => {
-    const sections = [
-      ...agentInstructionSections('gesture_creator'),
-      { id: 'focus' as const, title: 'Focused gesture', content: '<focus/>' }
-    ];
-    expect(marked(toSystemMessages(sections))).toEqual([true, true]);
+  it('gives each section a plain system message (the gateway caches without breakpoints)', () => {
+    const sections = agentInstructionSections('general');
+    expect(toSystemMessages(sections)).toEqual(
+      sections.map((section) => ({ role: 'system', content: section.content }))
+    );
   });
 
   it('puts a focused chat’s style guide in the shared prefix, before its own section', () => {
@@ -84,9 +70,6 @@ describe('system cache breakpoints', () => {
     ]);
     expect(sections[1]!.content).toBe(styleGuideBlock('Devanagari'));
     expect(sections[1]!.content).toContain('<stroke_style_guide script="Devanagari">');
-    // marks: the guide (shared by every chat on the script) and the focus; with the history's
-    // two marks that is Anthropic's limit of four
-    expect(marked(toSystemMessages(sections))).toEqual([false, true, true]);
   });
 
   it('gives chats on the same script the same prefix up to the focus', () => {

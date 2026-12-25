@@ -17,7 +17,7 @@ Through real-time stroke/gesture recognition, audio feedback, and structured les
 - **🗂️ Lesson Management & Content Administration**: Admin dashboard to create, view, edit, and order scripts, categories, lessons, letters, and associated assets (images and audios).
 - **🔒 Secure Authentication**: Robust user authentication and session management powered by **Better Auth**.
 - **🎨 Rich Modern UI/UX**: Crafted with **Tailwind CSS v4**, **Framer Motion** for animations, and **Shadcn UI** components. Fully supports dark and light modes.
-- **⚡ AI-Powered Enhancements**: Utilizes the **Vercel AI SDK** with OpenAI/OpenRouter to generate assets and provide contextual support.
+- **⚡ AI-Powered Enhancements**: Utilizes the **Vercel AI SDK** with OpenAI and Vercel AI Gateway to generate assets and provide contextual support.
 
 ---
 
@@ -92,7 +92,7 @@ Fill in your environmental variables:
 | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`         | Credentials for S3 bucket asset storage.                  |
 | `AWS_S3_FILES_BUCKET_NAME` / `AWS_REGION`             | Target S3 bucket name and its AWS region.                 |
 | `VITE_AWS_CLOUDFRONT_URL`                             | CloudFront Distribution URL linked to your S3 bucket.     |
-| `OPENAI_API_KEY` / `OPENROUTER_API_KEY`               | API keys for Vercel AI SDK integrations.                  |
+| `OPENAI_API_KEY` / `AI_GATEWAY_API_KEY`               | OpenAI key; AI Gateway key (local only, OIDC on Vercel).  |
 | `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` | Upstash Redis credentials for caching.                    |
 | `VITE_BASE_URL` / `VITE_BETTER_AUTH_URL`              | Host addresses for application and Better Auth endpoints. |
 

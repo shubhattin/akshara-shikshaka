@@ -60,7 +60,7 @@ export type AgentMessageMetadata = {
   model?: AgentModelId;
   /**
    * USD actually charged for this reply (every model step plus web searches), as reported by
-   * OpenRouter.
+   * the provider (Vercel AI Gateway), or estimated from tokens when it reports none.
    */
   cost?: number;
   usage?: {

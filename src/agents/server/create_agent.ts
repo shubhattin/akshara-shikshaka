@@ -15,7 +15,7 @@ import { createWebSearchTool } from '~/agents/tools/web_search';
 import { createGestureCreatorTools } from '~/agents/tools/gesture_creator_tools';
 import type { ProposeGestureOutput } from '~/agents/gesture_creator/schemas';
 import type { AgentUIMessage, AgentUITools } from '~/agents/ui_message';
-import { withHistoryCacheBreakpoint } from './chat_messages';
+import { gatewayProviderOptions } from './provider_options';
 
 /** The tools as the UI message type knows them; the Gesture Creator's only in its chats. */
 export type AgentTools = {
@@ -62,7 +62,7 @@ export const resolveAgentModel = Effect.fn('agents.resolve_model')(function* (
   modelId: AgentModelId
 ) {
   const ai = yield* AiProvider;
-  return ai.openrouterModel(AGENT_MODELS[modelId].providerModelId);
+  return ai.gatewayModel(AGENT_MODELS[modelId].providerModelId);
 });
 
 export const createAgent = Effect.fn('agents.create_agent')(function* (
@@ -84,9 +84,10 @@ export const createAgent = Effect.fn('agents.create_agent')(function* (
     sql_query: sqlQueryTool,
     web_search: createWebSearchTool(
       searchModel,
-      // Stroke-order pages are rare and a native search costs more than a whole traced reply:
-      // the Gesture Creator gets one fixed-price lookup per reply.
-      kind === 'gesture_creator' ? { engine: 'exa', maxResults: 3, maxCalls: 1 } : {}
+      AGENT_MODELS[AGENT_UTILITY_MODEL].providerModelId,
+      // Stroke-order pages are rare and a search can cost more than a whole traced reply: the
+      // Gesture Creator gets one small lookup per reply.
+      kind === 'gesture_creator' ? { maxResults: 3, maxCalls: 1 } : {}
     )
   };
   if (kind === 'gesture_creator') {
@@ -100,19 +101,17 @@ export const createAgent = Effect.fn('agents.create_agent')(function* (
   // with less, and their reasoning tokens are most of the reply's output).
   const config: AgentModelConfig = AGENT_MODELS[modelId];
   const effort = kind === 'gesture_creator' ? config.gestureEffort : 'medium';
-  const openrouter = config.mediaResolution
-    ? { reasoning: { effort }, media_resolution: config.mediaResolution }
-    : { reasoning: { effort } };
   const agent = new ToolLoopAgent({
     model,
     instructions: toSystemMessages(agentInstructionSections(kind, focus)),
     tools,
     activeTools,
     stopWhen: endAtProposal ? [stepCountIs(MAX_STEPS), proposedGesture] : stepCountIs(MAX_STEPS),
-    // Move the cache breakpoint onto each step's newest message (the route marks the first step).
-    prepareStep: ({ stepNumber, messages }) =>
-      stepNumber === 0 ? {} : { messages: withHistoryCacheBreakpoint(messages) },
-    providerOptions: { openrouter }
+    // The gateway caches each step's prompt prefix itself (no breakpoints to move per step).
+    providerOptions: gatewayProviderOptions(config.providerModelId, {
+      effort,
+      mediaResolution: config.mediaResolution
+    })
   });
   return { agent, tools };
 });

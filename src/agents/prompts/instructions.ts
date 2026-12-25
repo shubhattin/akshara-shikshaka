@@ -85,21 +85,12 @@ export function systemStyleGuideScripts(
   return kind === 'gesture_creator' && focus ? new Set([focus.gesture.script_id]) : new Set();
 }
 
-const EPHEMERAL = { openrouter: { cacheControl: { type: 'ephemeral' } } } as const;
-
 /**
- * OpenAI caches prefixes automatically; Anthropic (via OpenRouter) needs breakpoints, and only
- * reuses a prefix that ends at one. So the last section is marked, and in a focused chat also the
- * section before the focus (its script's style guide): every chat focused on that script (each
- * batch run is a new focused chat) then reads the shared instructions and guide from the cache
- * instead of writing them again. With the history's two marks that is Anthropic's limit of four.
+ * One system message per section, in order. Vercel AI Gateway caches the prompt prefix itself
+ * (`caching: 'auto'`, Anthropic included), so the sections carry no cache breakpoints; keeping
+ * the shared sections first (a focused chat's style guide before its own focus) is what lets
+ * chats share a cached prefix.
  */
 export function toSystemMessages(sections: InstructionSection[]): SystemModelMessage[] {
-  return sections.map((section, index) => {
-    const next = sections[index + 1];
-    const marked = !next || next.id === 'focus';
-    return marked
-      ? { role: 'system', content: section.content, providerOptions: EPHEMERAL }
-      : { role: 'system', content: section.content };
-  });
+  return sections.map((section) => ({ role: 'system', content: section.content }));
 }

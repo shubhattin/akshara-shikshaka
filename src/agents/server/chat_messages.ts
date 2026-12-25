@@ -1,4 +1,4 @@
-import { isToolUIPart, type ModelMessage, type UIMessageChunk } from 'ai';
+import { isToolUIPart, type UIMessageChunk } from 'ai';
 import { MAX_GESTURE_REFS, messageGestureRefs } from '~/agents/gesture_refs';
 import { inspectGlyphContent } from '~/agents/gesture_creator/model_output';
 import type { InspectGlyphOutput } from '~/agents/gesture_creator/schemas';
@@ -260,62 +260,3 @@ export const withResolvedRefs = (
     ...message.parts.filter((part) => part.type !== 'data-gesture_ref')
   ]
 });
-
-const EPHEMERAL = { openrouter: { cacheControl: { type: 'ephemeral' } } } as const;
-
-/**
- * Mark the end of the conversation as a cache breakpoint (the system prompt has the other one).
- * The route marks the history; `prepareStep` marks each later step of the reply, so the tool
- * results it adds are cached too instead of being paid in full on every step. Providers that
- * cache automatically ignore it.
- *
- * A tool message's own mark is copied onto every result in it, and Anthropic takes at most 4
- * marks per request: so only its last result is marked.
- */
-export function withHistoryCacheBreakpoint(messages: ModelMessage[]): ModelMessage[] {
-  const last = messages.at(-1);
-  if (!last) return messages;
-  let marked: ModelMessage;
-  if (last.role === 'tool') {
-    let at = last.content.length - 1;
-    while (at >= 0 && last.content[at]!.type !== 'tool-result') at--;
-    const final = last.content[at];
-    if (!final || final.type !== 'tool-result') return messages;
-    const content = [...last.content];
-    content[at] = {
-      ...final,
-      providerOptions: {
-        ...final.providerOptions,
-        openrouter: { ...final.providerOptions?.openrouter, ...EPHEMERAL.openrouter }
-      }
-    };
-    marked = { ...last, content };
-  } else if (
-    last.role === 'user' &&
-    Array.isArray(last.content) &&
-    last.content.length > 0 &&
-    !last.content.some((part) => part.type === 'text')
-  ) {
-    // OpenRouter copies a message-level mark only onto the last text part, so a message of
-    // images alone would lose the breakpoint: mark its last part directly.
-    const content = [...last.content];
-    const final = content.at(-1)!;
-    content[content.length - 1] = {
-      ...final,
-      providerOptions: {
-        ...final.providerOptions,
-        openrouter: { ...final.providerOptions?.openrouter, ...EPHEMERAL.openrouter }
-      }
-    };
-    marked = { ...last, content };
-  } else {
-    marked = {
-      ...last,
-      providerOptions: {
-        ...last.providerOptions,
-        openrouter: { ...last.providerOptions?.openrouter, ...EPHEMERAL.openrouter }
-      }
-    };
-  }
-  return [...messages.slice(0, -1), marked];
-}

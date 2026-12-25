@@ -10,7 +10,7 @@ const AppConfigSchema = Schema.Struct({
   awsSecretAccessKey: Schema.String,
   awsS3BucketName: Schema.String,
   openaiApiKey: Schema.String,
-  openrouterApiKey: Schema.String,
+  aiGatewayApiKey: Schema.optional(Schema.String),
   turnstileSecretKey: Schema.optional(Schema.String),
   betterAuthUrl: Schema.String,
   qstashUrl: Schema.optional(Schema.String),
@@ -32,7 +32,11 @@ export type AppConfigValues = {
   readonly awsSecretAccessKey: Redacted.Redacted<string>;
   readonly awsS3BucketName: string;
   readonly openaiApiKey: Redacted.Redacted<string>;
-  readonly openrouterApiKey: Redacted.Redacted<string>;
+  /**
+   * Vercel AI Gateway key, for local and non-Vercel runs only. Unset on Vercel: the gateway
+   * authenticates through the deployment's OIDC token instead.
+   */
+  readonly aiGatewayApiKey: Redacted.Redacted<string> | undefined;
   readonly turnstileSecretKey: Redacted.Redacted<string> | undefined;
   readonly betterAuthUrl: string;
   /** Regional QStash API (e.g. `https://qstash-us-east-1.upstash.io`); the SDK default otherwise */
@@ -82,7 +86,7 @@ const loadConfig = Effect.fn('loadConfig')(function* () {
     awsSecretAccessKey: env.AWS_SECRET_ACCESS_KEY,
     awsS3BucketName: env.AWS_S3_FILES_BUCKET_NAME,
     openaiApiKey: env.OPENAI_API_KEY,
-    openrouterApiKey: env.OPENROUTER_API_KEY ?? import.meta.env?.OPENROUTER_API_KEY,
+    aiGatewayApiKey: env.AI_GATEWAY_API_KEY ?? import.meta.env?.AI_GATEWAY_API_KEY,
     turnstileSecretKey: env.TURNSTILE_SECRET_KEY,
     betterAuthUrl: env.VITE_BETTER_AUTH_URL,
     qstashUrl: env.QSTASH_URL,
@@ -116,7 +120,7 @@ const loadConfig = Effect.fn('loadConfig')(function* () {
     awsSecretAccessKey: Redacted.make(data.awsSecretAccessKey),
     awsS3BucketName: data.awsS3BucketName,
     openaiApiKey: Redacted.make(data.openaiApiKey),
-    openrouterApiKey: Redacted.make(data.openrouterApiKey),
+    aiGatewayApiKey: data.aiGatewayApiKey ? Redacted.make(data.aiGatewayApiKey) : undefined,
     turnstileSecretKey: data.turnstileSecretKey
       ? Redacted.make(data.turnstileSecretKey)
       : undefined,

@@ -28,7 +28,6 @@ import {
   pruneHarnessImages,
   SERVER_INSPECT_PREFIX,
   serverInspectPart,
-  withHistoryCacheBreakpoint,
   withLeadingToolPart,
   withResolvedRefs
 } from '~/agents/server/chat_messages';
@@ -311,12 +310,10 @@ export const startAgentTurn = Effect.fn('agents.start_turn')(function* (input: {
   );
   const result = yield* Effect.promise(async () =>
     agent.stream({
-      prompt: withHistoryCacheBreakpoint(
-        await convertToModelMessages<AgentUIMessage>(modelView(replyStart), {
-          tools,
-          convertDataPart: (part) => dataPartToModel(part, imageBytes)
-        })
-      ),
+      prompt: await convertToModelMessages<AgentUIMessage>(modelView(replyStart), {
+        tools,
+        convertDataPart: (part) => dataPartToModel(part, imageBytes)
+      }),
       abortSignal: stop.signal
     })
   ).pipe(

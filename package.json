@@ -22,6 +22,7 @@
     "migration:push": "drizzle-kit push"
   },
   "dependencies": {
+    "@ai-sdk/gateway": "^3.0.221",
     "@ai-sdk/openai": "^3.0.131",
     "@ai-sdk/react": "^3.0.315",
     "@aws-sdk/client-s3": "^3.1101.0",
@@ -41,7 +42,6 @@
     "@fontsource/roboto": "^5.3.0",
     "@napi-rs/canvas": "^1.2.1",
     "@neondatabase/serverless": "^1.1.0",
-    "@openrouter/ai-sdk-provider": "^2.10.0",
     "@shadcn/react": "^0.3.1",
     "@streamdown/code": "^2.0.0",
     "@tailwindcss/vite": "^4.3.3",

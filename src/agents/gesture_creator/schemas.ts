@@ -21,7 +21,12 @@ export const isGestureCreatorToolName = (name: string): name is GestureCreatorTo
   // includes check narrows the string to a member of that tuple.
   (GESTURE_CREATOR_TOOL_NAMES as readonly string[]).includes(name);
 
-const point_schema = z.tuple([z.number(), z.number()]);
+// Fixed-length array rather than `z.tuple(...)`: Zod turns tuples into JSON Schema tuple
+// `items: [...]`, which Gemini's Schema protobuf rejects ("Proto field is not repeating").
+const point_schema = z
+  .array(z.number())
+  .length(2)
+  .refine((coords): coords is [number, number] => coords.length === 2);
 
 const stroke_label_schema = z
   .string()

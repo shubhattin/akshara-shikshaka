@@ -1,4 +1,5 @@
 import { getStrokeRender } from '~/tools/stroke_data/stroke_render';
+import { placeBadges, strokeHeading } from '~/tools/stroke_data/badge_layout';
 import { CANVAS_DIMS } from '~/tools/stroke_data/types';
 import { context2d, type CanvasEnv } from './canvas_env';
 import { strokeColor } from './draft_plan';
@@ -354,6 +355,9 @@ function paintStroke(
   ctx.restore();
 }
 
+/** Radius of the dot marking each stroke's start, in image pixels */
+const START_DOT_R = 8;
+
 /** Drafted (or saved) strokes over the faint glyph: fills, centrelines, start dots, numbers and arrows. */
 export function renderStrokesImage(
   env: CanvasEnv,
@@ -404,18 +408,55 @@ export function renderStrokesImage(
     ctx.restore();
     arrowsAlong(ctx, pts, color);
   });
+  // each number sits up and right of its start dot, moved apart where two would overlap
+  const starts = strokes.map((stroke) => at(stroke.points[0]!));
+  const labels = placeBadges(
+    strokes.map((stroke, index) => ({
+      at: [starts[index]![0] + 18, starts[index]![1] - 18] as const,
+      heading: strokeHeading(stroke.points),
+      path: stroke.points.map(at)
+    })),
+    // no label covers a start dot (with its white ring), its own or another stroke's
+    {
+      r: 14,
+      gap: 2,
+      bounds: [0, 0, view.px, view.px],
+      obstacles: starts.map((p) => ({ at: p, r: START_DOT_R + 1.25 }))
+    }
+  );
   strokes.forEach((stroke, index) => {
     const n = numberOf(stroke, index);
     const color = strokeColor(n - 1);
-    const [sx, sy] = at(stroke.points[0]!);
+    const [sx, sy] = starts[index]!;
     ctx.fillStyle = color;
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 2.5;
     ctx.beginPath();
-    ctx.arc(sx, sy, 8, 0, Math.PI * 2);
+    ctx.arc(sx, sy, START_DOT_R, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-    label(env, ctx, String(n), sx + 18, sy - 18, color);
+  });
+  // leaders first, so none runs over an earlier label
+  strokes.forEach((stroke, index) => {
+    const color = strokeColor(numberOf(stroke, index) - 1);
+    const [sx, sy] = starts[index]!;
+    const [lx, ly] = labels[index]!.at;
+    if (labels[index]!.leader) {
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(lx, ly);
+      ctx.stroke();
+      ctx.restore();
+    }
+  });
+  strokes.forEach((stroke, index) => {
+    const color = strokeColor(numberOf(stroke, index) - 1);
+    const [lx, ly] = labels[index]!.at;
+    label(env, ctx, String(numberOf(stroke, index)), lx, ly, color);
   });
   for (const mark of options.marks ?? []) paintMark(env, ctx, mark, view);
   return el.toDataURL('image/png');

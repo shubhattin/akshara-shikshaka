@@ -1,8 +1,9 @@
-import { useRef, useState, type PointerEvent } from 'react';
+import { useMemo, useRef, useState, type PointerEvent } from 'react';
 import { nearestPoint, strokeColor } from '~/agents/gesture_creator/draft_plan';
 import type { DraftMark } from '~/agents/gesture_creator/schemas';
 import { cn } from '~/lib/utils';
 import { CANVAS_DIMS } from '~/tools/stroke_data/types';
+import { placeBadges, strokeAnchors, type PlacedBadge } from '~/tools/stroke_data/badge_layout';
 import type { DraftStroke } from './draft_state';
 
 /**
@@ -172,22 +173,64 @@ function StrokeMarks({
             : null}
         </>
       )}
-      {start ? (
-        <g>
-          <circle cx={start[0]} cy={start[1]} r={9} fill={color} stroke="#fff" strokeWidth={1.5} />
-          <text
-            x={start[0]}
-            y={start[1]}
-            textAnchor="middle"
-            dominantBaseline="central"
-            fontSize={11}
-            fontWeight={700}
-            fill="#fff"
-          >
-            {index + 1}
-          </text>
-        </g>
-      ) : null}
+    </g>
+  );
+}
+
+/** Badge radius with its white ring */
+const BADGE_R = 10;
+
+/**
+ * A stroke's number, apart from the others (`placeBadges`), or (`part: 'leader'`) the line back
+ * to its start when it was moved clear of its stroke: every leader is drawn before every number,
+ * so none runs over an earlier number.
+ */
+function StrokeBadge({
+  badge,
+  from,
+  index,
+  dim,
+  part
+}: {
+  badge: PlacedBadge;
+  from: Pt;
+  index: number;
+  dim: boolean;
+  part: 'leader' | 'number';
+}) {
+  const color = strokeColor(index);
+  const [x, y] = badge.at;
+  if (part === 'leader') {
+    if (!badge.leader) return null;
+    return (
+      <g opacity={dim ? 0.25 : 1} className="pointer-events-none">
+        <line
+          x1={from[0]}
+          y1={from[1]}
+          x2={x}
+          y2={y}
+          stroke={color}
+          strokeWidth={1.5}
+          strokeLinecap="round"
+        />
+        <circle cx={from[0]} cy={from[1]} r={2.5} fill={color} />
+      </g>
+    );
+  }
+  return (
+    <g opacity={dim ? 0.25 : 1} className="pointer-events-none">
+      <circle cx={x} cy={y} r={9} fill={color} stroke="#fff" strokeWidth={1.5} />
+      <text
+        x={x}
+        y={y}
+        textAnchor="middle"
+        dominantBaseline="central"
+        fontSize={11}
+        fontWeight={700}
+        fill="#fff"
+      >
+        {index + 1}
+      </text>
     </g>
   );
 }
@@ -395,6 +438,23 @@ export function DraftCanvas({
     setRing(null);
   };
 
+  // only when the strokes change, not on every pointer move or playback frame
+  const badges = useMemo(
+    () =>
+      placeBadges(strokeAnchors(strokes.map((stroke) => stroke.points)), {
+        r: BADGE_R,
+        gap: 2,
+        bounds: [0, 0, CANVAS_DIMS.width, CANVAS_DIMS.height]
+      }),
+    [strokes]
+  );
+  const shownBadges = badges.flatMap((badge, index) => {
+    const start = strokes[index]?.points[0];
+    if (!start || (playback && index > playback.index)) return [];
+    const dim = !playback && highlight !== null && highlight !== index;
+    return [{ badge, index, start, dim, key: strokes[index]!.key }];
+  });
+
   return (
     <svg
       ref={svg}
@@ -439,6 +499,27 @@ export function DraftCanvas({
           />
         );
       })}
+      {/* numbers over every stroke, so none is covered by a later stroke or number */}
+      {shownBadges.map(({ badge, index, start, dim, key }) => (
+        <StrokeBadge
+          key={`leader-${key}`}
+          badge={badge}
+          from={start}
+          index={index}
+          dim={dim}
+          part="leader"
+        />
+      ))}
+      {shownBadges.map(({ badge, index, start, dim, key }) => (
+        <StrokeBadge
+          key={`number-${key}`}
+          badge={badge}
+          from={start}
+          index={index}
+          dim={dim}
+          part="number"
+        />
+      ))}
       {marks.map((mark) => (
         <MarkRing key={mark.id} mark={mark} active={activeMark === mark.id} still={readOnly} />
       ))}

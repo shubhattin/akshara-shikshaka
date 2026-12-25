@@ -180,7 +180,7 @@ function StrokeMarks({
 /** Badge radius with its white ring */
 const BADGE_R = 10;
 
-/** A stroke's number, apart from the others (`placeBadges`), led back to its start if moved. */
+/** A stroke's number, apart from the others (`placeBadges`), led back to its start if moved clear of it. */
 function StrokeBadge({
   badge,
   from,
@@ -196,7 +196,7 @@ function StrokeBadge({
   const [x, y] = badge.at;
   return (
     <g opacity={dim ? 0.25 : 1} className="pointer-events-none">
-      {badge.moved ? (
+      {badge.leader ? (
         <>
           <line
             x1={from[0]}

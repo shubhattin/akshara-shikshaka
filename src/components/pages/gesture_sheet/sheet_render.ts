@@ -164,7 +164,8 @@ const BADGE_R = 15;
 export function sheetBadges(strokes: readonly SheetStroke[], view: CanvasView, k: number) {
   const anchors = strokes.map((stroke) => ({
     at: badgeAnchor(stroke, view, k),
-    heading: stroke.dot ? null : strokeHeading(stroke.points)
+    heading: stroke.dot ? null : strokeHeading(stroke.points),
+    path: stroke.dot ? undefined : stroke.points
   }));
   const placed = placeBadges(anchors, {
     r: BADGE_R * k,
@@ -174,7 +175,7 @@ export function sheetBadges(strokes: readonly SheetStroke[], view: CanvasView, k
   return placed.map((badge, i) => ({ ...badge, from: anchors[i]!.at }));
 }
 
-/** A thin line from a moved number back to where its stroke starts. */
+/** A thin line from a number moved clear of its stroke back to where the stroke starts. */
 function drawLeader(ctx: CanvasRenderingContext2D, from: Pt, to: Pt, color: string, k: number) {
   ctx.beginPath();
   ctx.moveTo(from[0], from[1]);
@@ -232,7 +233,7 @@ function drawCellCanvas(
   if (options.numbers) {
     const badges = sheetBadges(cell.strokes, view, k);
     badges.forEach((badge, i) => {
-      if (badge.moved) drawLeader(ctx, badge.from, badge.at, strokeColor(i), k);
+      if (badge.leader) drawLeader(ctx, badge.from, badge.at, strokeColor(i), k);
     });
     badges.forEach((badge, i) => drawBadge(ctx, badge.at, i + 1, strokeColor(i), k));
   }

@@ -410,7 +410,8 @@ export function renderStrokesImage(
   const labels = placeBadges(
     strokes.map((stroke, index) => ({
       at: [starts[index]![0] + 18, starts[index]![1] - 18] as const,
-      heading: strokeHeading(stroke.points)
+      heading: strokeHeading(stroke.points),
+      path: stroke.points.map(at)
     })),
     { r: 14, gap: 2, bounds: [0, 0, view.px, view.px] }
   );
@@ -430,7 +431,7 @@ export function renderStrokesImage(
     const color = strokeColor(numberOf(stroke, index) - 1);
     const [sx, sy] = starts[index]!;
     const [lx, ly] = labels[index]!.at;
-    if (labels[index]!.moved) {
+    if (labels[index]!.leader) {
       ctx.save();
       ctx.strokeStyle = color;
       ctx.lineWidth = 1.5;

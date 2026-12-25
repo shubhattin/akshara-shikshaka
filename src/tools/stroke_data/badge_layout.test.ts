@@ -32,26 +32,50 @@ describe('badge layout', () => {
     expect(placed.every((b) => !b.moved)).toBe(true);
   });
 
-  it('moves a later badge off an earlier one at the same start, back along its stroke', () => {
-    // ऋ: stroke 2 and stroke 4 start at the same crossing
-    const placed = placeBadges(
-      strokeAnchors([
-        [
-          [150, 160],
-          [120, 200]
-        ],
-        [
-          [150, 160],
-          [210, 160]
-        ]
-      ]),
-      { r: 14, gap: 3 }
-    );
-    expect(placed[0]).toEqual({ at: [150, 160], moved: false });
-    expect(placed[1]!.moved).toBe(true);
-    expect(dist(placed[0]!.at, placed[1]!.at)).toBeGreaterThanOrEqual(31 - 1e-9);
-    // stroke 2 heads right: its badge steps left, off the stroke
-    expect(placed[1]!.at[0]).toBeLessThan(150);
+  it('moves a later badge off an earlier one along its own stroke, off the others', () => {
+    // ऋ: stroke 2 heads down-left and stroke 4 right from one crossing, a vertical stroke 3
+    // through it
+    const strokes: Pt[][] = [
+      [
+        [150, 160],
+        [110, 200]
+      ],
+      [
+        [150, 100],
+        [150, 260]
+      ],
+      [
+        [150, 160],
+        [230, 160]
+      ]
+    ];
+    const placed = placeBadges(strokeAnchors(strokes), { r: 14, gap: 3 });
+    expect(placed[0]).toEqual({ at: [150, 160], moved: false, leader: false });
+    const moved = placed[2]!;
+    expect(moved.moved).toBe(true);
+    expect(dist(placed[0]!.at, moved.at)).toBeGreaterThanOrEqual(31 - 1e-9);
+    // on its own (horizontal) stroke, clear of the vertical one
+    expect(moved.at[1]).toBeCloseTo(160);
+    expect(Math.abs(moved.at[0] - 150)).toBeGreaterThanOrEqual(21);
+  });
+
+  it('steps beside a stroke too short to move along, off the other strokes', () => {
+    const strokes: Pt[][] = [
+      [
+        [200, 200],
+        [200, 300]
+      ],
+      [
+        [200, 200],
+        [210, 200]
+      ]
+    ];
+    const [first, second] = placeBadges(strokeAnchors(strokes), { r: 10, gap: 2 });
+    expect(first!.moved).toBe(false);
+    // off the vertical stroke (x = 200, y 200..300), by more than a badge radius
+    const offVertical =
+      second!.at[1] < 200 ? dist(second!.at, [200, 200]) : Math.abs(second!.at[0] - 200);
+    expect(offVertical).toBeGreaterThanOrEqual(15 - 1e-9);
   });
 
   it('never lets any two badges overlap, even many at one point', () => {
@@ -109,7 +133,7 @@ describe('badge layout', () => {
       ]),
       { r: 14, gap: 2 }
     );
-    expect(placed[2]).toEqual({ at: [70, 100], moved: false });
+    expect(placed[2]).toEqual({ at: [70, 100], moved: false, leader: false });
     expect(minGap(placed)).toBeGreaterThanOrEqual(30 - 1e-9);
   });
 

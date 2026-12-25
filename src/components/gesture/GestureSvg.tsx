@@ -64,7 +64,7 @@ function StrokeNumbers({ strokes }: { strokes: Gesture[] }) {
     const order = strokes.indexOf(gesture);
     return (
       <g key={`n-${gesture.index}`} className="pointer-events-none">
-        {badges[i]!.moved ? (
+        {badges[i]!.leader ? (
           <line
             x1={start[0]}
             y1={start[1]}

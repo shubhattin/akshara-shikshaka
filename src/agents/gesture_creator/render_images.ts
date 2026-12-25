@@ -355,6 +355,9 @@ function paintStroke(
   ctx.restore();
 }
 
+/** Radius of the dot marking each stroke's start, in image pixels */
+const START_DOT_R = 8;
+
 /** Drafted (or saved) strokes over the faint glyph: fills, centrelines, start dots, numbers and arrows. */
 export function renderStrokesImage(
   env: CanvasEnv,
@@ -413,7 +416,13 @@ export function renderStrokesImage(
       heading: strokeHeading(stroke.points),
       path: stroke.points.map(at)
     })),
-    { r: 14, gap: 2, bounds: [0, 0, view.px, view.px] }
+    // no label covers a start dot (with its white ring), its own or another stroke's
+    {
+      r: 14,
+      gap: 2,
+      bounds: [0, 0, view.px, view.px],
+      obstacles: starts.map((p) => ({ at: p, r: START_DOT_R + 1.25 }))
+    }
   );
   strokes.forEach((stroke, index) => {
     const n = numberOf(stroke, index);
@@ -423,10 +432,11 @@ export function renderStrokesImage(
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 2.5;
     ctx.beginPath();
-    ctx.arc(sx, sy, 8, 0, Math.PI * 2);
+    ctx.arc(sx, sy, START_DOT_R, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
   });
+  // leaders first, so none runs over an earlier label
   strokes.forEach((stroke, index) => {
     const color = strokeColor(numberOf(stroke, index) - 1);
     const [sx, sy] = starts[index]!;
@@ -442,6 +452,10 @@ export function renderStrokesImage(
       ctx.stroke();
       ctx.restore();
     }
+  });
+  strokes.forEach((stroke, index) => {
+    const color = strokeColor(numberOf(stroke, index) - 1);
+    const [lx, ly] = labels[index]!.at;
     label(env, ctx, String(numberOf(stroke, index)), lx, ly, color);
   });
   for (const mark of options.marks ?? []) paintMark(env, ctx, mark, view);

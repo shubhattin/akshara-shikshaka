@@ -17,7 +17,12 @@ export type BadgeAnchor = {
   heading: Pt | null;
   /** The stroke's centreline: a moved number keeps to it, and the others keep off it */
   path?: readonly Pt[];
+  /** No number to draw (a stroke without points): it takes no room */
+  hidden?: boolean;
 };
+
+/** A mark no number may cover (a dot stroke, a start dot), as a circle. */
+export type BadgeObstacle = { at: Pt; r: number };
 
 export type BadgeBounds = readonly [number, number, number, number];
 
@@ -53,7 +58,8 @@ export const strokeAnchors = (strokes: readonly (readonly Pt[])[]): BadgeAnchor[
   strokes.map((points) => ({
     at: points[0] ?? [0, 0],
     heading: strokeHeading(points),
-    path: points.length >= 2 ? points : undefined
+    path: points.length >= 2 ? points : undefined,
+    hidden: points.length === 0
   }));
 
 const dist = (a: Pt, b: Pt) => Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -98,7 +104,9 @@ const ANGLE_STEPS = [0, 30, -30, 60, -60, 90, -90, 120, -120, 150, -150, 180];
 const RING_STEPS = [1, 1.5, 2, 2.6, 3.3];
 
 /**
- * Place badges of radius `r` so that no two come closer than `2r + gap` (centre to centre).
+ * Place badges of radius `r` apart: no two closer than `2r + gap` (centre to centre), and none on
+ * an `obstacle`, wherever a free spot exists within about three badges of the anchor; only past
+ * that (a dozen strokes from one canvas corner) does a badge take the least crowded spot.
  * Earlier badges keep their anchor; a later one that would overlap moves to the best free spot
  * near it: along its own stroke if there is room, else round its anchor (first the way its stroke
  * comes from). A spot on another stroke, or on the anchor of a later badge (which would push that
@@ -106,7 +114,12 @@ const RING_STEPS = [1, 1.5, 2, 2.6, 3.3];
  */
 export function placeBadges(
   anchors: readonly BadgeAnchor[],
-  { r, gap = 2, bounds }: { r: number; gap?: number; bounds?: BadgeBounds }
+  {
+    r,
+    gap = 2,
+    bounds,
+    obstacles = []
+  }: { r: number; gap?: number; bounds?: BadgeBounds; obstacles?: readonly BadgeObstacle[] }
 ): PlacedBadge[] {
   const min = 2 * r + gap;
   /** How far a badge's centre keeps from another stroke's centreline: its radius and the line's */
@@ -126,10 +139,14 @@ export function placeBadges(
   const placed: Pt[] = [];
   const clearance = (p: Pt, others: readonly Pt[]) =>
     others.reduce((m, q) => Math.min(m, dist(p, q)), Infinity);
+  /** Clear of every obstacle (by its own radius as well as the badge's)? */
+  const offObstacles = (p: Pt) => obstacles.every((o) => dist(p, o.at) >= r + o.r + gap);
+  const free = (p: Pt) => clearance(p, placed) >= min && offObstacles(p);
 
   return anchors.map((anchor, i) => {
+    if (anchor.hidden) return { at: anchor.at, moved: false, leader: false };
     const home = clampIn(anchor.at);
-    if (clearance(home, placed) >= min) {
+    if (free(home)) {
       placed.push(home);
       return {
         at: home,
@@ -137,7 +154,7 @@ export function placeBadges(
         leader: false
       };
     }
-    const later = anchors.slice(i + 1).map((a) => a.at);
+    const later = anchors.slice(i + 1).flatMap((a) => (a.hidden ? [] : [a.at]));
     const otherPaths = anchors.flatMap((a, j) => (j !== i && a.path ? [a.path] : []));
     // along its own stroke, from just clear of its start
     const along = anchor.path ? pointsAlong(anchor.path, min * 0.9, min * 3.5, min / 8) : [];
@@ -187,14 +204,18 @@ export function placeBadges(
         (clearance(p, later) < min ? 3 * min : 0)
       );
     };
-    const free = candidates.filter((p) => clearance(p, placed) >= min);
-    const spot = free.length
-      ? free.reduce((best, p) => (cost(p) < cost(best) ? p : best))
-      : // nowhere free (a crowded corner): the spot furthest from the others
-        candidates.reduce<Pt>(
-          (best, p) => (clearance(p, placed) > clearance(best, placed) ? p : best),
-          home
-        );
+    let spot: Pt | null = null;
+    let best = Infinity;
+    for (const p of candidates) {
+      if (!free(p)) continue;
+      const c = cost(p);
+      if (c < best) [spot, best] = [p, c];
+    }
+    // nowhere free (a crowded corner): the spot furthest from the others
+    spot ??= candidates.reduce<Pt>(
+      (far, p) => (clearance(p, placed) > clearance(far, placed) ? p : far),
+      home
+    );
     placed.push(spot);
     return { at: spot, moved: true, leader: detached(spot) };
   });

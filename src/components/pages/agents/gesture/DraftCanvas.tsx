@@ -1,4 +1,4 @@
-import { useRef, useState, type PointerEvent } from 'react';
+import { useMemo, useRef, useState, type PointerEvent } from 'react';
 import { nearestPoint, strokeColor } from '~/agents/gesture_creator/draft_plan';
 import type { DraftMark } from '~/agents/gesture_creator/schemas';
 import { cn } from '~/lib/utils';
@@ -180,36 +180,45 @@ function StrokeMarks({
 /** Badge radius with its white ring */
 const BADGE_R = 10;
 
-/** A stroke's number, apart from the others (`placeBadges`), led back to its start if moved clear of it. */
+/**
+ * A stroke's number, apart from the others (`placeBadges`), or (`part: 'leader'`) the line back
+ * to its start when it was moved clear of its stroke: every leader is drawn before every number,
+ * so none runs over an earlier number.
+ */
 function StrokeBadge({
   badge,
   from,
   index,
-  dim
+  dim,
+  part
 }: {
   badge: PlacedBadge;
   from: Pt;
   index: number;
   dim: boolean;
+  part: 'leader' | 'number';
 }) {
   const color = strokeColor(index);
   const [x, y] = badge.at;
+  if (part === 'leader') {
+    if (!badge.leader) return null;
+    return (
+      <g opacity={dim ? 0.25 : 1} className="pointer-events-none">
+        <line
+          x1={from[0]}
+          y1={from[1]}
+          x2={x}
+          y2={y}
+          stroke={color}
+          strokeWidth={1.5}
+          strokeLinecap="round"
+        />
+        <circle cx={from[0]} cy={from[1]} r={2.5} fill={color} />
+      </g>
+    );
+  }
   return (
     <g opacity={dim ? 0.25 : 1} className="pointer-events-none">
-      {badge.leader ? (
-        <>
-          <line
-            x1={from[0]}
-            y1={from[1]}
-            x2={x}
-            y2={y}
-            stroke={color}
-            strokeWidth={1.5}
-            strokeLinecap="round"
-          />
-          <circle cx={from[0]} cy={from[1]} r={2.5} fill={color} />
-        </>
-      ) : null}
       <circle cx={x} cy={y} r={9} fill={color} stroke="#fff" strokeWidth={1.5} />
       <text
         x={x}
@@ -429,10 +438,21 @@ export function DraftCanvas({
     setRing(null);
   };
 
-  const badges = placeBadges(strokeAnchors(strokes.map((stroke) => stroke.points)), {
-    r: BADGE_R,
-    gap: 2,
-    bounds: [0, 0, CANVAS_DIMS.width, CANVAS_DIMS.height]
+  // only when the strokes change, not on every pointer move or playback frame
+  const badges = useMemo(
+    () =>
+      placeBadges(strokeAnchors(strokes.map((stroke) => stroke.points)), {
+        r: BADGE_R,
+        gap: 2,
+        bounds: [0, 0, CANVAS_DIMS.width, CANVAS_DIMS.height]
+      }),
+    [strokes]
+  );
+  const shownBadges = badges.flatMap((badge, index) => {
+    const start = strokes[index]?.points[0];
+    if (!start || (playback && index > playback.index)) return [];
+    const dim = !playback && highlight !== null && highlight !== index;
+    return [{ badge, index, start, dim, key: strokes[index]!.key }];
   });
 
   return (
@@ -480,19 +500,26 @@ export function DraftCanvas({
         );
       })}
       {/* numbers over every stroke, so none is covered by a later stroke or number */}
-      {badges.map((badge, index) => {
-        const start = strokes[index]!.points[0];
-        if (!start || (playback && index > playback.index)) return null;
-        return (
-          <StrokeBadge
-            key={strokes[index]!.key}
-            badge={badge}
-            from={start}
-            index={index}
-            dim={!playback && highlight !== null && highlight !== index}
-          />
-        );
-      })}
+      {shownBadges.map(({ badge, index, start, dim, key }) => (
+        <StrokeBadge
+          key={`leader-${key}`}
+          badge={badge}
+          from={start}
+          index={index}
+          dim={dim}
+          part="leader"
+        />
+      ))}
+      {shownBadges.map(({ badge, index, start, dim, key }) => (
+        <StrokeBadge
+          key={`number-${key}`}
+          badge={badge}
+          from={start}
+          index={index}
+          dim={dim}
+          part="number"
+        />
+      ))}
       {marks.map((mark) => (
         <MarkRing key={mark.id} mark={mark} active={activeMark === mark.id} still={readOnly} />
       ))}

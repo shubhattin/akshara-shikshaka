@@ -70,6 +70,9 @@ const RULE = '#e4e4e7';
 const CELL_BORDER = '#d4d4d8';
 const UI_FONT = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 
+/** A dot stroke's radius, in canvas units for a full cell (times `k`) */
+const DOT_R = 9;
+
 /** Saved strokes in writing order, as drawn: the smoothed centerline the stroke was built on. */
 export function sheetStrokes(gestures: readonly Gesture[]): SheetStroke[] {
   return [...gestures]
@@ -111,7 +114,7 @@ function drawStroke(
   if (stroke.dot) {
     const [x, y] = center(stroke.points);
     ctx.beginPath();
-    ctx.arc(x, y, 9 * k, 0, Math.PI * 2);
+    ctx.arc(x, y, DOT_R * k, 0, Math.PI * 2);
     ctx.fillStyle = color;
     ctx.fill();
     return;
@@ -170,9 +173,17 @@ export function sheetBadges(strokes: readonly SheetStroke[], view: CanvasView, k
   const placed = placeBadges(anchors, {
     r: BADGE_R * k,
     gap: 2 * k,
-    bounds: [view.x0, view.y0, view.x0 + view.side, view.y0 + view.side]
+    bounds: [view.x0, view.y0, view.x0 + view.side, view.y0 + view.side],
+    // no number covers a dot, its own or another stroke's
+    obstacles: strokes.flatMap((stroke) =>
+      stroke.dot ? [{ at: center(stroke.points), r: DOT_R * k }] : []
+    )
   });
-  return placed.map((badge, i) => ({ ...badge, from: anchors[i]!.at }));
+  // a leader runs to where the stroke is: a dot's centre, else its start
+  return placed.map((badge, i) => ({
+    ...badge,
+    from: strokes[i]!.dot ? center(strokes[i]!.points) : anchors[i]!.at
+  }));
 }
 
 /** A thin line from a number moved clear of its stroke back to where the stroke starts. */

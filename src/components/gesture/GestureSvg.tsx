@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useId, useMemo } from 'react';
 import { cn } from '~/lib/utils';
 import { CANVAS_DIMS, type Gesture } from '~/tools/stroke_data/types';
 import { placeBadges, strokeAnchors } from '~/tools/stroke_data/badge_layout';
@@ -49,48 +49,59 @@ function AnimatingStroke({ stroke, reveal }: { stroke: Gesture; reveal: number |
 
 /**
  * A red numbered dot at the start of each stroke; where two would overlap the later one steps
- * aside (`placeBadges`) with a line back to its start.
+ * aside (`placeBadges`), with a line back to its start when it is clear of its stroke. Laid out
+ * over every stroke, so stepping through them never moves a number; `shown` are drawn.
  */
-function StrokeNumbers({ strokes }: { strokes: Gesture[] }) {
-  const drawn = strokes.filter((gesture) => gesture.points.length > 0);
-  const badges = placeBadges(strokeAnchors(drawn.map((gesture) => gesture.points)), {
-    r: 13,
-    gap: 2,
-    bounds: [0, 0, CANVAS_DIMS.width, CANVAS_DIMS.height]
+function StrokeNumbers({ strokes, shown }: { strokes: Gesture[]; shown: number }) {
+  const badges = useMemo(
+    () =>
+      placeBadges(strokeAnchors(strokes.map((gesture) => gesture.points)), {
+        r: 13,
+        gap: 2,
+        bounds: [0, 0, CANVAS_DIMS.width, CANVAS_DIMS.height]
+      }),
+    [strokes]
+  );
+  const drawn = strokes.slice(0, shown).flatMap((gesture, order) => {
+    const start = gesture.points[0];
+    return start ? [{ gesture, order, start, badge: badges[order]! }] : [];
   });
-  return drawn.map((gesture, i) => {
-    const start = gesture.points[0]!;
-    const [x, y] = badges[i]!.at;
-    const order = strokes.indexOf(gesture);
-    return (
-      <g key={`n-${gesture.index}`} className="pointer-events-none">
-        {badges[i]!.leader ? (
+  return (
+    <g className="pointer-events-none">
+      {/* leaders first, so none runs over an earlier number */}
+      {drawn.map(({ gesture, start, badge }) =>
+        badge.leader ? (
           <line
+            key={`l-${gesture.index}`}
             x1={start[0]}
             y1={start[1]}
-            x2={x}
-            y2={y}
+            x2={badge.at[0]}
+            y2={badge.at[1]}
             stroke="#e11d48"
             strokeWidth={2}
             strokeLinecap="round"
             opacity={0.9}
           />
-        ) : null}
-        <circle cx={x} cy={y} r={13} fill="#e11d48" opacity={0.9} />
-        <text
-          x={x}
-          y={y}
-          dy="0.35em"
-          textAnchor="middle"
-          fontSize={15}
-          fontWeight={700}
-          fill="white"
-        >
-          {order + 1}
-        </text>
-      </g>
-    );
-  });
+        ) : null
+      )}
+      {drawn.map(({ gesture, order, badge }) => (
+        <g key={`n-${gesture.index}`}>
+          <circle cx={badge.at[0]} cy={badge.at[1]} r={13} fill="#e11d48" opacity={0.9} />
+          <text
+            x={badge.at[0]}
+            y={badge.at[1]}
+            dy="0.35em"
+            textAnchor="middle"
+            fontSize={15}
+            fontWeight={700}
+            fill="white"
+          >
+            {order + 1}
+          </text>
+        </g>
+      ))}
+    </g>
+  );
 }
 
 /**
@@ -159,7 +170,9 @@ export function GestureSvg({
         />
       ))}
       {animating ? <AnimatingStroke stroke={animating} reveal={playback?.reveal ?? null} /> : null}
-      {showStrokeOrder && !playback ? <StrokeNumbers strokes={visible} /> : null}
+      {showStrokeOrder && !playback ? (
+        <StrokeNumbers strokes={ordered} shown={visible.length} />
+      ) : null}
     </svg>
   );
 }

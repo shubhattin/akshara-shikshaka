@@ -78,7 +78,7 @@ describe('badge layout', () => {
     expect(offVertical).toBeGreaterThanOrEqual(15 - 1e-9);
   });
 
-  it('never lets any two badges overlap, even many at one point', () => {
+  it('keeps badges apart even with many strokes from one point', () => {
     const anchors = strokeAnchors(
       Array.from({ length: 7 }, (_, i): Pt[] => [
         [200, 200],
@@ -146,5 +146,38 @@ describe('badge layout', () => {
       ])
     ).toEqual([0, 1]);
     expect(strokeHeading([[5, 5]])).toBeNull();
+  });
+
+  it('keeps numbers off obstacles such as dots', () => {
+    // two strokes from one point, a dot right where the second would step along its stroke
+    const placed = placeBadges(
+      strokeAnchors([
+        [
+          [100, 100],
+          [100, 200]
+        ],
+        [
+          [100, 100],
+          [200, 100]
+        ]
+      ]),
+      { r: 14, gap: 2, obstacles: [{ at: [135, 100], r: 9 }] }
+    );
+    expect(dist(placed[1]!.at, [135, 100])).toBeGreaterThanOrEqual(25 - 1e-9);
+    expect(dist(placed[0]!.at, placed[1]!.at)).toBeGreaterThanOrEqual(30 - 1e-9);
+  });
+
+  it('gives a stroke without points no room', () => {
+    const placed = placeBadges(
+      strokeAnchors([
+        [],
+        [
+          [14, 14],
+          [80, 14]
+        ]
+      ]),
+      { r: 14, gap: 2, bounds: [0, 0, 400, 400] }
+    );
+    expect(placed[1]).toEqual({ at: [14, 14], moved: false, leader: false });
   });
 });

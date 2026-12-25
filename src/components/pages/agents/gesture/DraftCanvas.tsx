@@ -3,6 +3,7 @@ import { nearestPoint, strokeColor } from '~/agents/gesture_creator/draft_plan';
 import type { DraftMark } from '~/agents/gesture_creator/schemas';
 import { cn } from '~/lib/utils';
 import { CANVAS_DIMS } from '~/tools/stroke_data/types';
+import { placeBadges, strokeAnchors, type PlacedBadge } from '~/tools/stroke_data/badge_layout';
 import type { DraftStroke } from './draft_state';
 
 /**
@@ -172,22 +173,55 @@ function StrokeMarks({
             : null}
         </>
       )}
-      {start ? (
-        <g>
-          <circle cx={start[0]} cy={start[1]} r={9} fill={color} stroke="#fff" strokeWidth={1.5} />
-          <text
-            x={start[0]}
-            y={start[1]}
-            textAnchor="middle"
-            dominantBaseline="central"
-            fontSize={11}
-            fontWeight={700}
-            fill="#fff"
-          >
-            {index + 1}
-          </text>
-        </g>
+    </g>
+  );
+}
+
+/** Badge radius with its white ring */
+const BADGE_R = 10;
+
+/** A stroke's number, apart from the others (`placeBadges`), led back to its start if moved. */
+function StrokeBadge({
+  badge,
+  from,
+  index,
+  dim
+}: {
+  badge: PlacedBadge;
+  from: Pt;
+  index: number;
+  dim: boolean;
+}) {
+  const color = strokeColor(index);
+  const [x, y] = badge.at;
+  return (
+    <g opacity={dim ? 0.25 : 1} className="pointer-events-none">
+      {badge.moved ? (
+        <>
+          <line
+            x1={from[0]}
+            y1={from[1]}
+            x2={x}
+            y2={y}
+            stroke={color}
+            strokeWidth={1.5}
+            strokeLinecap="round"
+          />
+          <circle cx={from[0]} cy={from[1]} r={2.5} fill={color} />
+        </>
       ) : null}
+      <circle cx={x} cy={y} r={9} fill={color} stroke="#fff" strokeWidth={1.5} />
+      <text
+        x={x}
+        y={y}
+        textAnchor="middle"
+        dominantBaseline="central"
+        fontSize={11}
+        fontWeight={700}
+        fill="#fff"
+      >
+        {index + 1}
+      </text>
     </g>
   );
 }
@@ -395,6 +429,12 @@ export function DraftCanvas({
     setRing(null);
   };
 
+  const badges = placeBadges(strokeAnchors(strokes.map((stroke) => stroke.points)), {
+    r: BADGE_R,
+    gap: 2,
+    bounds: [0, 0, CANVAS_DIMS.width, CANVAS_DIMS.height]
+  });
+
   return (
     <svg
       ref={svg}
@@ -436,6 +476,20 @@ export function DraftCanvas({
             points={points}
             dim={!playback && highlight !== null && highlight !== index}
             bold={!playback && highlight === index}
+          />
+        );
+      })}
+      {/* numbers over every stroke, so none is covered by a later stroke or number */}
+      {badges.map((badge, index) => {
+        const start = strokes[index]!.points[0];
+        if (!start || (playback && index > playback.index)) return null;
+        return (
+          <StrokeBadge
+            key={strokes[index]!.key}
+            badge={badge}
+            from={start}
+            index={index}
+            dim={!playback && highlight !== null && highlight !== index}
           />
         );
       })}

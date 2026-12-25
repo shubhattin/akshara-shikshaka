@@ -1,6 +1,7 @@
 import { useId } from 'react';
 import { cn } from '~/lib/utils';
 import { CANVAS_DIMS, type Gesture } from '~/tools/stroke_data/types';
+import { placeBadges, strokeAnchors } from '~/tools/stroke_data/badge_layout';
 import { getRevealClipPath, getStrokeRender } from '~/tools/stroke_data/stroke_render';
 import { resolveStrokeColor } from '~/tools/stroke_data/stroke_colors';
 import type { Playback } from './use_stroke_player';
@@ -46,17 +47,39 @@ function AnimatingStroke({ stroke, reveal }: { stroke: Gesture; reveal: number |
   );
 }
 
-/** A red numbered dot at the start of each stroke. */
+/**
+ * A red numbered dot at the start of each stroke; where two would overlap the later one steps
+ * aside (`placeBadges`) with a line back to its start.
+ */
 function StrokeNumbers({ strokes }: { strokes: Gesture[] }) {
-  return strokes.map((gesture, order) => {
-    const start = gesture.points[0];
-    if (!start) return null;
+  const drawn = strokes.filter((gesture) => gesture.points.length > 0);
+  const badges = placeBadges(strokeAnchors(drawn.map((gesture) => gesture.points)), {
+    r: 13,
+    gap: 2,
+    bounds: [0, 0, CANVAS_DIMS.width, CANVAS_DIMS.height]
+  });
+  return drawn.map((gesture, i) => {
+    const start = gesture.points[0]!;
+    const [x, y] = badges[i]!.at;
+    const order = strokes.indexOf(gesture);
     return (
       <g key={`n-${gesture.index}`} className="pointer-events-none">
-        <circle cx={start[0]} cy={start[1]} r={13} fill="#e11d48" opacity={0.9} />
+        {badges[i]!.moved ? (
+          <line
+            x1={start[0]}
+            y1={start[1]}
+            x2={x}
+            y2={y}
+            stroke="#e11d48"
+            strokeWidth={2}
+            strokeLinecap="round"
+            opacity={0.9}
+          />
+        ) : null}
+        <circle cx={x} cy={y} r={13} fill="#e11d48" opacity={0.9} />
         <text
-          x={start[0]}
-          y={start[1]}
+          x={x}
+          y={y}
           dy="0.35em"
           textAnchor="middle"
           fontSize={15}

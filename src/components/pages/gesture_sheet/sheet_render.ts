@@ -1,4 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query';
+import { placeBadges, strokeHeading } from '~/tools/stroke_data/badge_layout';
 import { browserCanvasEnv } from '~/agents/gesture_creator/browser_canvas';
 import { strokeColor } from '~/agents/gesture_creator/draft_plan';
 import {
@@ -145,8 +146,8 @@ function drawStroke(
   }
 }
 
-/** Where a stroke's number sits: its start, or beside a dot so the dot stays visible. */
-function badgeAt(stroke: SheetStroke, view: CanvasView, k: number): Pt {
+/** Where a stroke's number wants to sit: its start, or beside a dot so the dot stays visible. */
+function badgeAnchor(stroke: SheetStroke, view: CanvasView, k: number): Pt {
   if (!stroke.dot) return stroke.points[0]!;
   const [x, y] = center(stroke.points);
   const r = 16 * k;
@@ -154,6 +155,38 @@ function badgeAt(stroke: SheetStroke, view: CanvasView, k: number): Pt {
     clamp(x - 20 * k, view.x0 + r, view.x0 + view.side - r),
     clamp(y - 20 * k, view.y0 + r, view.y0 + view.side - r)
   ];
+}
+
+/** Badge radius with its white ring, in canvas units for a full cell (times `k`) */
+const BADGE_R = 15;
+
+/** Every stroke's number, moved apart where two would overlap (`placeBadges`). */
+export function sheetBadges(strokes: readonly SheetStroke[], view: CanvasView, k: number) {
+  const anchors = strokes.map((stroke) => ({
+    at: badgeAnchor(stroke, view, k),
+    heading: stroke.dot ? null : strokeHeading(stroke.points)
+  }));
+  const placed = placeBadges(anchors, {
+    r: BADGE_R * k,
+    gap: 2 * k,
+    bounds: [view.x0, view.y0, view.x0 + view.side, view.y0 + view.side]
+  });
+  return placed.map((badge, i) => ({ ...badge, from: anchors[i]!.at }));
+}
+
+/** A thin line from a moved number back to where its stroke starts. */
+function drawLeader(ctx: CanvasRenderingContext2D, from: Pt, to: Pt, color: string, k: number) {
+  ctx.beginPath();
+  ctx.moveTo(from[0], from[1]);
+  ctx.lineTo(to[0], to[1]);
+  ctx.lineCap = 'round';
+  ctx.lineWidth = 2 * k;
+  ctx.strokeStyle = color;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(from[0], from[1], 3.5 * k, 0, Math.PI * 2);
+  ctx.fillStyle = color;
+  ctx.fill();
 }
 
 function drawBadge(ctx: CanvasRenderingContext2D, at: Pt, n: number, color: string, k: number) {
@@ -195,11 +228,13 @@ function drawCellCanvas(
   if (options.glyph && cell.glyph)
     ctx.drawImage(cell.glyph, 0, 0, CANVAS_DIMS.width, CANVAS_DIMS.height);
   cell.strokes.forEach((stroke, i) => drawStroke(ctx, stroke, strokeColor(i), options.arrows, k));
-  // numbers last, so a later stroke never covers an earlier number
+  // numbers last, so a later stroke never covers an earlier number; apart, so none covers another
   if (options.numbers) {
-    cell.strokes.forEach((stroke, i) =>
-      drawBadge(ctx, badgeAt(stroke, view, k), i + 1, strokeColor(i), k)
-    );
+    const badges = sheetBadges(cell.strokes, view, k);
+    badges.forEach((badge, i) => {
+      if (badge.moved) drawLeader(ctx, badge.from, badge.at, strokeColor(i), k);
+    });
+    badges.forEach((badge, i) => drawBadge(ctx, badge.at, i + 1, strokeColor(i), k));
   }
   ctx.restore();
 

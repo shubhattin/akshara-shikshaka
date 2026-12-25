@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { z } from 'zod';
 import {
   imageDisplayUrl,
+  imageKeyExtension,
   isAgentImageKey,
   isImageFile,
   MAX_CHAT_IMAGE_ATTACHMENTS,
@@ -42,10 +43,23 @@ const upload_response_schema = z.object({
 
 const error_response_schema = z.object({ error: z.string() });
 
-async function uploadImage(encoded: EncodedImage, name: string) {
+/**
+ * Multipart body for `/api/agents/images`. The filename's extension matches the re-encoded
+ * bytes (`image.webp` / `image.jpg`), not the user's original filename (e.g. `shot.png`): Bun's
+ * `request.formData()` derives `File.type` from the filename extension rather than the part's
+ * `Content-Type` header, so a mismatched extension fails the server's content-type check.
+ */
+export function imageUploadFormData(encoded: EncodedImage): FormData {
   const form = new FormData();
-  form.append('image', encoded.blob, name);
-  const response = await fetch('/api/agents/images', { method: 'POST', body: form });
+  form.append('image', encoded.blob, `image.${imageKeyExtension(encoded.mediaType)}`);
+  return form;
+}
+
+async function uploadImage(encoded: EncodedImage) {
+  const response = await fetch('/api/agents/images', {
+    method: 'POST',
+    body: imageUploadFormData(encoded)
+  });
   const body: unknown = await response.json().catch(() => null);
   if (!response.ok) {
     const failed = error_response_schema.safeParse(body);
@@ -111,7 +125,7 @@ export function useImageAttachments({
     if (!item) return;
     try {
       const name = item.name;
-      const stored = await uploadImage(encoded, name);
+      const stored = await uploadImage(encoded);
       const data: ImageAttachmentData = {
         id,
         key: stored.key,

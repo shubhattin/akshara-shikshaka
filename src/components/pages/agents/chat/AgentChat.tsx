@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type Ref
+} from 'react';
 import { useChat } from '@ai-sdk/react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { inferRouterOutputs } from '@trpc/server';
@@ -19,7 +27,8 @@ import {
   MessageScrollerContent,
   MessageScrollerItem,
   MessageScrollerProvider,
-  MessageScrollerViewport
+  MessageScrollerViewport,
+  useMessageScroller
 } from '~/components/ui/message-scroller';
 import { AGENT_SUGGESTIONS } from '../agent_meta';
 import { AgentKindIcon } from '../AgentKindIcon';
@@ -124,12 +133,25 @@ function EmptyChatPrompt({
   );
 }
 
+/** Scrolls to the bottom and re-engages bottom-following whenever a new turn is sent. */
+function ScrollToBottomEffect({ trigger }: { trigger: number }) {
+  const { scrollToEnd } = useMessageScroller();
+  const handledRef = useRef(0);
+  useLayoutEffect(() => {
+    if (trigger === 0 || trigger === handledRef.current) return;
+    handledRef.current = trigger;
+    scrollToEnd({ behavior: 'auto' });
+  }, [trigger, scrollToEnd]);
+  return null;
+}
+
 function ChatTimeline({
   messages,
   busy,
   replying,
   status,
   error,
+  scrollToBottomTick,
   onRetry
 }: {
   messages: AgentUIMessage[];
@@ -138,11 +160,13 @@ function ChatTimeline({
   replying: boolean;
   status: string;
   error: Error | undefined;
+  scrollToBottomTick: number;
   onRetry: () => void;
 }) {
   const lastMessage = messages.at(-1);
   return (
     <MessageScrollerProvider autoScroll>
+      <ScrollToBottomEffect trigger={scrollToBottomTick} />
       <MessageScroller>
         <MessageScrollerViewport>
           <MessageScrollerContent
@@ -150,11 +174,7 @@ function ChatTimeline({
             className="mx-auto w-full max-w-3xl gap-6 px-4 py-6"
           >
             {messages.map((message) => (
-              <MessageScrollerItem
-                key={message.id}
-                messageId={message.id}
-                scrollAnchor={message.role === 'user'}
-              >
+              <MessageScrollerItem key={message.id} messageId={message.id}>
                 {message.role === 'user' ? (
                   <UserMessage message={message} />
                 ) : (
@@ -199,6 +219,7 @@ function TimelineSwitch({
   replying,
   status,
   error,
+  scrollToBottomTick,
   agentKind,
   onSend,
   onRetry
@@ -209,6 +230,7 @@ function TimelineSwitch({
   replying: boolean;
   status: string;
   error: Error | undefined;
+  scrollToBottomTick: number;
   agentKind: AgentKind;
   onSend: (message: ComposerMessage) => void;
   onRetry: () => void;
@@ -224,6 +246,7 @@ function TimelineSwitch({
           replying={replying}
           status={status}
           error={error}
+          scrollToBottomTick={scrollToBottomTick}
           onRetry={onRetry}
         />
       )}
@@ -314,6 +337,7 @@ export function AgentChat({
     coerceAgentModelId(chat.model, AGENT_KIND_META[chat.agent_kind].defaultModel)
   );
   const [contextOpen, setContextOpen] = useState(false);
+  const [scrollToBottomTick, setScrollToBottomTick] = useState(0);
 
   const transport = useMemo(
     () =>
@@ -364,6 +388,7 @@ export function AgentChat({
   const markSent = () => {
     localAt.current = Date.now();
     setOwnsReply(true);
+    setScrollToBottomTick((tick) => tick + 1);
   };
 
   useEffect(() => {
@@ -514,6 +539,7 @@ export function AgentChat({
             replying={replying}
             status={status}
             error={error}
+            scrollToBottomTick={scrollToBottomTick}
             agentKind={chat.agent_kind}
             onSend={send}
             onRetry={() => {

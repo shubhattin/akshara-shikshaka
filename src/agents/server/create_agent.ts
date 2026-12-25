@@ -40,20 +40,19 @@ export const proposedGesture = ({ steps }: { steps: readonly StepToolResults[] }
   ) ?? false;
 
 /**
- * Tools exposed to the model: Gesture Creator never gets `sql_query` (it draws from the glyph
- * alone), and batch runs (`endAtProposal`) omit `suggest_gesture_note` since no admin is in the
- * loop to accept a note. All tools stay registered in `tools` so older or continued chats still
- * validate.
+ * Tools exposed to the model: Gesture Creator batch runs (`endAtProposal`) omit `sql_query` (they
+ * draw from the glyph alone, and the schema it needs would grow every run's prompt) and
+ * `suggest_gesture_note` (no admin is in the loop to accept a note). Interactive creator chats
+ * keep `sql_query` for questions about the data (revisions, batch reviews, status). All tools stay
+ * registered in `tools` so older or continued chats still validate.
  */
 export function activeToolsForAgent(
   tools: AgentTools,
   kind: AgentKind,
   endAtProposal: boolean
 ): (keyof AgentTools)[] | undefined {
-  if (kind !== 'gesture_creator') return undefined;
-  const hidden = new Set<keyof AgentTools>(
-    endAtProposal ? ['sql_query', 'suggest_gesture_note'] : ['sql_query']
-  );
+  if (kind !== 'gesture_creator' || !endAtProposal) return undefined;
+  const hidden = new Set<keyof AgentTools>(['sql_query', 'suggest_gesture_note']);
   // SAFETY: Object.keys of the tools record yields exactly its tool names.
   return (Object.keys(tools) as (keyof AgentTools)[]).filter((name) => !hidden.has(name));
 }
@@ -104,7 +103,7 @@ export const createAgent = Effect.fn('agents.create_agent')(function* (
   const effort = kind === 'gesture_creator' ? config.gestureEffort : 'medium';
   const agent = new ToolLoopAgent({
     model,
-    instructions: toSystemMessages(agentInstructionSections(kind, focus)),
+    instructions: toSystemMessages(agentInstructionSections(kind, focus, { batch: endAtProposal })),
     tools,
     activeTools,
     stopWhen: endAtProposal ? [stepCountIs(MAX_STEPS), proposedGesture] : stepCountIs(MAX_STEPS),

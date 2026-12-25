@@ -42,10 +42,26 @@ describe('context dialog', () => {
 });
 
 describe('system messages', () => {
-  it('omits database, languages, and site sections for the Gesture Creator', () => {
+  it('gives interactive Gesture Creator chats the database and languages, never the site', () => {
     expect(agentInstructionSections('gesture_creator').map((section) => section.id)).toEqual([
-      'system_prompt'
+      'system_prompt',
+      'database_schema',
+      'languages'
     ]);
+    expect(agentInstructionSections('gesture_creator')[1]).toEqual(
+      agentInstructionSections('general')[1]
+    );
+  });
+
+  it('omits database and languages from Gesture Creator batch runs', () => {
+    expect(
+      agentInstructionSections('gesture_creator', focusOn('Devanagari', 1), { batch: true }).map(
+        (section) => section.id
+      )
+    ).toEqual(['system_prompt', 'style_guide', 'focus']);
+  });
+
+  it('gives the general agent every section', () => {
     expect(agentInstructionSections('general').map((section) => section.id)).toEqual([
       'system_prompt',
       'database_schema',
@@ -62,15 +78,19 @@ describe('system messages', () => {
     expect(toSystemMessages(sections)).toEqual(
       sections.map((section) => ({ role: 'system', content: section.content }))
     );
-    expect(marked(toSystemMessages(agentInstructionSections('gesture_creator')))).toEqual([false]);
+    expect(marked(toSystemMessages(agentInstructionSections('gesture_creator')))).toEqual([
+      false,
+      false,
+      false
+    ]);
   });
 
   it('marks the shared prefix before a focused chat’s own section for Anthropic', () => {
     const messages = toSystemMessages(
       agentInstructionSections('gesture_creator', focusOn('Devanagari', 1))
     );
-    expect(marked(messages)).toEqual([false, true, false]);
-    expect(messages[1]!.providerOptions).toEqual({
+    expect(marked(messages)).toEqual([false, false, false, true, false]);
+    expect(messages[3]!.providerOptions).toEqual({
       anthropic: { cacheControl: { type: 'ephemeral' } }
     });
   });
@@ -79,11 +99,13 @@ describe('system messages', () => {
     const sections = agentInstructionSections('gesture_creator', focusOn('Devanagari', 1));
     expect(sections.map((section) => section.id)).toEqual([
       'system_prompt',
+      'database_schema',
+      'languages',
       'style_guide',
       'focus'
     ]);
-    expect(sections[1]!.content).toBe(styleGuideBlock('Devanagari'));
-    expect(sections[1]!.content).toContain('<stroke_style_guide script="Devanagari">');
+    expect(sections[3]!.content).toBe(styleGuideBlock('Devanagari'));
+    expect(sections[3]!.content).toContain('<stroke_style_guide script="Devanagari">');
   });
 
   it('gives chats on the same script the same prefix up to the focus', () => {
@@ -94,13 +116,13 @@ describe('system messages', () => {
         gesture: { id: 8496, text: 'కి', script_id: 2, agent_notes: 'Start with the loop.' }
       })
     );
-    expect(b.slice(0, 2)).toEqual(a.slice(0, 2));
-    expect(b[2]).not.toEqual(a[2]);
+    expect(b.slice(0, 4)).toEqual(a.slice(0, 4));
+    expect(b[4]).not.toEqual(a[4]);
   });
 
   it('falls back to the no-guide text for a script without a guide', () => {
     const sections = agentInstructionSections('gesture_creator', focusOn('Sinhala', 9));
-    expect(sections[1]!.content).toContain('No style guide for this script yet.');
+    expect(sections[3]!.content).toContain('No style guide for this script yet.');
   });
 
   it('knows which scripts the instructions guide', () => {

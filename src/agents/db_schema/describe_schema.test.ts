@@ -31,11 +31,12 @@ describe('agent database schema', () => {
     expect([...TABLE_NOTES.keys()].filter((name) => !names.has(name))).toEqual([]);
   });
 
-  it('renders foreign keys and JSONB shapes, and hides agent tables', () => {
+  it('renders foreign keys and JSONB shapes, and hides agent messages', () => {
     const ddl = describeDatabaseSchema();
     expect(ddl).toContain('TABLE text_gestures');
     expect(ddl).toContain('text_lesson_id integer NOT NULL → text_lessons.id');
     expect(ddl).toContain('gestures jsonb NOT NULL DEFAULT -- ({ index: number;');
+    expect(ddl).toContain('TABLE agent_batch_items');
     expect(ddl).not.toContain('TABLE agent_messages');
   });
 });

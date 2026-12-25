@@ -41,7 +41,7 @@ export async function resizeImageFile(file: Blob): Promise<EncodedImage> {
     context.fillStyle = '#ffffff';
     context.fillRect(0, 0, width, height);
     const jpeg = await toBlob(canvas, 'image/jpeg');
-    if (!jpeg) throw new Error('Could not encode the image');
+    if (!jpeg || jpeg.type !== 'image/jpeg') throw new Error('Could not encode the image');
     return { blob: jpeg, mediaType: 'image/jpeg', width, height };
   } finally {
     bitmap.close();

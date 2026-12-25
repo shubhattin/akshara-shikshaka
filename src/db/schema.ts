@@ -230,7 +230,6 @@ export const user_gesture_recordings = pgTable(
     created_at: timestamp().notNull().defaultNow()
   },
   (table) => [
-    index('user_gesture_recordings_created_at_idx').on(table.created_at),
     index('user_gesture_recordings_script_created_at_idx').on(table.script_id, table.created_at),
     index('user_gesture_recordings_text_script_created_at_idx').on(
       table.text,

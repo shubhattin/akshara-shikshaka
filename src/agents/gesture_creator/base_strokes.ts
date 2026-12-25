@@ -240,7 +240,8 @@ export function findBestInkShift(
 
 /**
  * Line the base glyph up inside the new one and move its strokes there. Null when the base
- * glyph has no ink.
+ * glyph has no ink. The base is scaled by `fontSize / baseFontSize`, which holds when both glyphs
+ * are in one font; pass `scale` (`baseGlyphScale`) when they may not be.
  */
 export function alignBaseStrokes(input: {
   baseMask: GlyphMask;
@@ -248,9 +249,10 @@ export function alignBaseStrokes(input: {
   baseStrokes: Pt[][];
   mask: GlyphMask;
   fontSize: number;
+  scale?: number;
 }): BaseAlignment | null {
   const { mask } = input;
-  const scale = input.fontSize / input.baseFontSize;
+  const scale = input.scale ?? input.fontSize / input.baseFontSize;
   const ink = inkPoints(input.baseMask, 2).map(([x, y]): Pt => [x * scale, y * scale]);
   if (ink.length === 0) return null;
   // a point is "on ink" within one canvas unit, for antialiasing and rounding

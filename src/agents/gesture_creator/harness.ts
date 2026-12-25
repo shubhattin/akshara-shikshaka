@@ -6,7 +6,7 @@ import { alignBaseStrokes, BASE_MIN_MATCH, BASE_STROKE_FIT } from './base_stroke
 import { describeDirection } from './draft_plan';
 import { evaluateDraft } from './evaluate';
 import type { CanvasEnv } from './canvas_env';
-import { inkClearance, inkLookup, rasterizeGlyph } from './glyph_raster';
+import { baseGlyphScale, inkClearance, inkLookup, rasterizeGlyph } from './glyph_raster';
 import {
   renderCloseups,
   renderGlyphImage,
@@ -198,7 +198,8 @@ async function lineUpBase(
     baseFontSize: base.font_size,
     baseStrokes: saved.map((g) => g.points),
     mask: target.mask,
-    fontSize: target.gesture.font_size
+    fontSize: target.gesture.font_size,
+    scale: await baseGlyphScale(base, target.gesture, env)
   });
   if (!alignment || alignment.match < BASE_MIN_MATCH) return null;
   const fitting = alignment.strokes.filter((_, i) => alignment.fit[i]! >= BASE_STROKE_FIT);

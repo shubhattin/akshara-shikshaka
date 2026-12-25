@@ -21,7 +21,7 @@ Vowel signs
 - ാ ി ീ on the right come after the consonant.
   ാ: from the top down round the hook.
 - ു ൂ ൃ: after the consonant.
-  The glyph (Noto Sans, reformed script) shows them as separate signs to the right
+  The glyph (in each of its fonts, reformed script) shows them as separate signs to the right
   of the consonant (കു രു മു ശു): write the consonant, lift, then the sign.
   If a glyph does fuse one with the consonant into one shape, write that as one letter,
   the consonant's part first, running on into the sign where the ink is unbroken.

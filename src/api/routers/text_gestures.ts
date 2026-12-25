@@ -254,7 +254,7 @@ export const editTextGestureData = Effect.fn('editTextGestureData')(function* (
       case 'font':
         return yield* Effect.fail(
           BadRequestError.make({
-            message: `${input.fontFamily} is not this gesture's script font. Reload the page and save again.`
+            message: `${input.fontFamily} is not one of this gesture's script fonts. Reload the page and save again.`
           })
         );
       case 'missing':

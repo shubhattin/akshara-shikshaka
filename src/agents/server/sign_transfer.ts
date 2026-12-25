@@ -48,6 +48,7 @@ function setCachedTemplate(key: string, value: SignTemplate | null) {
 const metaColumns = {
   id: text_gestures.id,
   text: text_gestures.text,
+  font_family: text_gestures.font_family,
   font_size: text_gestures.font_size,
   revision: text_gestures.revision
 };
@@ -160,6 +161,8 @@ export const trySignTransferForGesture = Effect.fn('agents.try_sign_transfer')(f
 
   const baseRow = targetBaseRows[0];
   if (!baseRow) return null;
+  // the sign and base geometry are only comparable within one font (see applySignTemplate)
+  if (baseRow.font_family !== target.font_family) return null;
 
   // Keep saved gestures sharing the exact same trailing sign (NFC-normalized)
   const matchingDonors = donorMeta
@@ -193,7 +196,11 @@ export const trySignTransferForGesture = Effect.fn('agents.try_sign_transfer')(f
   const chosenMeta = matchingDonors
     .flatMap(({ row, parts }) => {
       const donorBase = donorBaseMetaByText.get(parts.base);
-      return donorBase ? [{ donorTarget: row, donorBase }] : [];
+      return donorBase &&
+        row.font_family === target.font_family &&
+        donorBase.font_family === target.font_family
+        ? [{ donorTarget: row, donorBase }]
+        : [];
     })
     .sort(
       (a, b) =>

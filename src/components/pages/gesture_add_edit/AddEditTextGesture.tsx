@@ -71,7 +71,7 @@ import {
 } from '@dnd-kit/sortable';
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { useAtom, useAtomValue, useSetAtom } from 'jotai';
+import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useHydrateAtoms } from 'jotai/utils';
 import { Switch } from '@/components/ui/switch';
 import type { Gesture } from '~/tools/stroke_data/types';
@@ -97,6 +97,7 @@ import {
   current_gesture_recording_atom,
   not_to_clear_gestures_index_atom,
   font_family_atom,
+  saved_font_family_atom,
   script_atom,
   font_loaded_atom,
   RANGES,
@@ -105,7 +106,15 @@ import {
 import { Checkbox } from '~/components/ui/checkbox';
 import { transliterate } from 'lipilekhika';
 import { LANGUAGES_ADDED, loadGestureFont, type FontFamily } from '~/state/font_list';
-import { fontForScript, fontLabel } from '~/state/font_scripts';
+import {
+  fontAllowedForScript,
+  fontForScript,
+  fontLabel,
+  fontsForScript,
+  parseFontFamily
+} from '~/state/font_scripts';
+import { browserCanvasEnv } from '~/agents/gesture_creator/browser_canvas';
+import { matchGlyphInFont } from '~/agents/gesture_creator/glyph_raster';
 import {
   get_lang_from_id,
   get_script_from_id,
@@ -200,6 +209,16 @@ const GESTURE_HISTORY_ATOMS = {
   gestures: gesture_data_atom
 };
 
+/**
+ * The font the editor opens a gesture in: its saved font while that is one of its script's fonts,
+ * else the script's default (a gesture saved in another font moves to it on its next save).
+ */
+function initialFontFamily(text_data: Props['text_data']): FontFamily {
+  const saved = parseFontFamily(text_data.font_family);
+  if (saved && fontAllowedForScript(saved, text_data.script_id)) return saved;
+  return fontForScript(text_data.script_id) ?? saved ?? 'Noto_Sans_Devanagari';
+}
+
 const PracticeComponent = lazy(() => import('../practice/Practice'));
 
 export default function AddEditTextDataWrapper(props: Props) {
@@ -211,8 +230,8 @@ export default function AddEditTextDataWrapper(props: Props) {
     [is_playing_atom, false],
     [is_drawing_atom, false],
     [current_gesture_recording_atom, EMPTY_RECORDING],
-    // the script's font: a gesture saved in another font moves to it on its next save
-    [font_family_atom, fontForScript(props.text_data.script_id) ?? props.text_data.font_family],
+    [font_family_atom, initialFontFamily(props.text_data)],
+    [saved_font_family_atom, props.text_data.font_family],
     [font_loaded_atom, new Map<FontFamily, boolean>()],
     [font_size_atom, props.text_data.font_size],
     [canvas_text_center_offset_atoms, props.text_data.text_center_offset],
@@ -359,7 +378,45 @@ function AddEditTextData({
   const selectedGesture = gestureData.find((g) => g.index === selectedGestureIndex);
 
   const script = useAtomValue(script_atom);
-  const fontFamily = useAtomValue(font_family_atom);
+  const [fontFamily, setFontFamily] = useAtom(font_family_atom);
+  const scriptFonts = fontsForScript(text_data.script_id);
+  const savedFontFamily = useAtomValue(saved_font_family_atom);
+  const [switchingFont, setSwitchingFont] = useState(false);
+  const store = useStore();
+
+  /** Switch the glyph's font, rescaled and re-centred to keep about the size and place it had. */
+  const switchFont = async (next: FontFamily) => {
+    if (next === store.get(font_family_atom) || switchingFont) return;
+    setSwitchingFont(true);
+    try {
+      try {
+        await loadGestureFont(next);
+      } catch (err) {
+        console.error('Font loading failed:', err);
+        toast.error(`Could not load ${fontLabel(next)}`);
+        return;
+      }
+      // read the glyph now, not when the switch began: it may have been moved while the font loaded
+      const from = {
+        text: store.get(text_atom),
+        font_family: store.get(font_family_atom),
+        font_size: store.get(font_size_atom),
+        text_center_offset: store.get(canvas_text_center_offset_atoms)
+      };
+      const matched = await matchGlyphInFont(from, next, browserCanvasEnv).catch((err) => {
+        // the current font could not be measured: switch without rescaling
+        console.error('Glyph rescale failed:', err);
+        toast.warning(`Switched to ${fontLabel(next)} without keeping the glyph size`);
+        return { ...from, font_family: next };
+      });
+      // one history step: the three writes land in the same microtask
+      setFontFamily(matched.font_family);
+      setFontSize(matched.font_size);
+      setCanvasTextCenterOffset(matched.text_center_offset);
+    } finally {
+      setSwitchingFont(false);
+    }
+  };
 
   useEffect(() => {
     if (fontLoaded.get(fontFamily)) return;
@@ -412,13 +469,37 @@ function AddEditTextData({
         </div>
         <div className="flex items-center gap-2">
           <Label className="font-bold">Font</Label>
-          <span className="text-sm">{fontLabel(fontFamily)}</span>
-          {text_data.font_family !== fontFamily ? (
+          {scriptFonts.length > 1 ? (
+            <Select
+              items={scriptFonts.map((font) => ({ label: fontLabel(font), value: font }))}
+              value={fontFamily}
+              disabled={switchingFont}
+              onValueChange={(value) => {
+                const next = value ? parseFontFamily(value) : undefined;
+                if (next) void switchFont(next);
+              }}
+            >
+              <SelectTrigger className="w-48 text-xs">
+                <SelectValue placeholder="Font" />
+              </SelectTrigger>
+              <SelectContent>
+                {scriptFonts.map((font, i) => (
+                  <SelectItem key={font} value={font}>
+                    {fontLabel(font)}
+                    {i === 0 ? <span className="text-muted-foreground"> (default)</span> : null}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : (
+            <span className="text-sm">{fontLabel(fontFamily)}</span>
+          )}
+          {savedFontFamily !== fontFamily ? (
             <span
               className="rounded-md bg-amber-500/15 px-1.5 py-0.5 text-xs text-amber-700 dark:text-amber-400"
               title="Saving moves it to this font: check the glyph size and position first"
             >
-              saved in {fontLabel(text_data.font_family)}
+              saved in {fontLabel(savedFontFamily)}
             </span>
           ) : null}
         </div>
@@ -1234,6 +1315,7 @@ const SaveEditMode = ({
   const scriptID = script_list_obj[script]!;
 
   const fontFamily = useAtomValue(font_family_atom);
+  const setSavedFontFamily = useSetAtom(saved_font_family_atom);
   const fontSize = useAtomValue(font_size_atom);
   const textCenterOffset = useAtomValue(canvas_text_center_offset_atoms);
 
@@ -1289,6 +1371,7 @@ const SaveEditMode = ({
         onSuccess: (data) => {
           if (!data.updated) return;
           revisionRef.current = data.revision;
+          setSavedFontFamily(fontFamily);
           markSaved();
           onSaved?.(text_data.id);
           toast.success(`Saved as v${data.revision}`);

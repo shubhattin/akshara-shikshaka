@@ -9,6 +9,8 @@ import { type FontFamily, DEFAULT_FONT_SIZE } from '~/state/font_list';
 export const text_atom = atom('');
 export const script_atom = atom<script_list_type>('Devanagari');
 export const font_family_atom = atom<FontFamily>('Noto_Sans_Devanagari');
+/** The font the gesture is saved in (its last save from this editor, else as it was loaded) */
+export const saved_font_family_atom = atom<string>('Noto_Sans_Devanagari');
 export const font_loaded_atom = atom<ReadonlyMap<FontFamily, boolean>>(
   new Map<FontFamily, boolean>()
 );

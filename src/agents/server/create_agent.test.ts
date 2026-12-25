@@ -51,17 +51,11 @@ describe('activeToolsForAgent', () => {
     expect(activeToolsForAgent(allTools, 'general', false)).toBeUndefined();
   });
 
-  it('hides sql_query in interactive Gesture Creator chats', () => {
-    expect(activeToolsForAgent(allTools, 'gesture_creator', false)).toEqual([
-      'web_search',
-      'inspect_glyph',
-      'trace_strokes',
-      'propose_gesture',
-      'suggest_gesture_note'
-    ]);
+  it('leaves every tool active in interactive Gesture Creator chats', () => {
+    expect(activeToolsForAgent(allTools, 'gesture_creator', false)).toBeUndefined();
   });
 
-  it('also hides suggest_gesture_note in batch runs', () => {
+  it('hides sql_query and suggest_gesture_note in batch runs', () => {
     expect(activeToolsForAgent(allTools, 'gesture_creator', true)).toEqual([
       'web_search',
       'inspect_glyph',

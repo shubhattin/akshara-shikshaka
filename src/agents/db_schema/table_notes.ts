@@ -44,17 +44,27 @@ export const TABLE_NOTES = new Map<string, string>([
   [
     'text_gesture_revisions',
     "Every saved version of a gesture: revision_no matches text_gestures.revision when it was saved (the highest is the current one). source = initial (state before history was kept) | manual (saved in the editor) | agent (a Gesture Creator proposal applied; chat_id) | revert (an older version restored; reverted_from = that revision's id) | font (only the glyph font / size changed, by the bulk font tools)"
+  ],
+  [
+    'agent_chats',
+    'One admin agent chat. agent_kind = general | gesture_creator. focus_gesture_id = the one gesture a focused Gesture Creator chat works on (null for free chats); batch runs are focused chats. Their messages (agent_messages) are not described here: do not query them'
+  ],
+  [
+    'agent_chat_gestures',
+    'Every gesture a chat mentioned or proposed. last_proposal_at = when the chat last proposed strokes for it; applied_at = when one of those proposals was saved to the gesture'
+  ],
+  [
+    'agent_batches',
+    "A mass Gesture Creator run: one focused chat per gesture (its agent_batch_items). prompt = the first message of every run; reference = none | saved (each run was shown the gesture's saved strokes to critique); budget_usd = no run starts past this total cost; cancelled_at = the batch was cancelled"
+  ],
+  [
+    'agent_batch_items',
+    "One gesture of a batch, its run and its review. status = queued | running | proposed (waits for review) | no_proposal | failed | applied | rejected | superseded (the gesture was saved another way) | cancelled. based_on_revision = the text_gestures.revision the proposal replaces (set when the run starts, reset when a newer chat proposal arrives); applied_revision = the revision it was saved as. reviewed_by (Better Auth user id) / reviewed_at = who accepted or rejected it, or saved the gesture another way (superseded), and when. cost = USD the run cost; error = why it failed or ended without a proposal; chat_id = the run's chat (null for sign-transfer items, whose tool_call_id is sign-transfer:<id> and cost 0)"
   ]
 ]);
 
-/** Tables the agent does not need to know about. */
-export const HIDDEN_TABLES = new Set([
-  'agent_chats',
-  'agent_messages',
-  'agent_chat_gestures',
-  'agent_batches',
-  'agent_batch_items'
-]);
+/** Tables the agent does not need to know about (chat messages are large and not data). */
+export const HIDDEN_TABLES = new Set(['agent_messages']);
 
 /** `table.column` → type of the JSON stored in it. */
 export const JSONB_COLUMN_TYPES = new Map<string, string>([
@@ -67,5 +77,9 @@ export const JSONB_COLUMN_TYPES = new Map<string, string>([
     'text_gesture_revisions.gestures',
     'Same as text_gestures.gestures, as saved in that version. Never select it to show strokes'
   ],
-  ['text_gesture_revisions.text_center_offset', 'Same as text_gestures.text_center_offset']
+  ['text_gesture_revisions.text_center_offset', 'Same as text_gestures.text_center_offset'],
+  [
+    'agent_batch_items.proposal',
+    "{ gesture_id, uuid, text, script_id, font_family, font_size, text_center_offset, gestures (same shape as text_gestures.gestures), summary } — the proposed gesture. proposal->>'summary' is the agent's summary; never select proposal->'gestures' to show strokes"
+  ]
 ]);

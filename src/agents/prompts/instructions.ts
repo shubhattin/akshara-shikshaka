@@ -24,8 +24,18 @@ export function agentInstructionSections(
    * A focused chat's gesture: its script's style guide goes before it (shared by every chat
    * focused on that script), its own section last (it changes when the notes do).
    */
-  focus: FocusContext | null = null
+  focus: FocusContext | null = null,
+  /**
+   * Gesture Creator batch runs: no `sql_query` (see `activeToolsForAgent`), so no schema or
+   * language ids either.
+   */
+  { batch = false }: { batch?: boolean } = {}
 ): InstructionSection[] {
+  const database: InstructionSection = {
+    id: 'database_schema',
+    title: 'Database schema',
+    content: `<database_schema>\n${describeDatabaseSchema()}\n</database_schema>`
+  };
   const languages: InstructionSection = {
     id: 'languages',
     title: 'Languages & scripts',
@@ -36,11 +46,13 @@ export function agentInstructionSections(
     title: 'Site links',
     content: `<site>\n${buildSiteContext()}\n</site>`
   };
-  // The Gesture Creator has no database access (see create_agent), so no schema, SQL id tables
-  // (<languages>), or public site links (<site>).
+  // The Gesture Creator never gets public site links (<site>); its batch runs have no database
+  // access, so no schema or SQL id tables (<languages>) either. Its shared sections come before
+  // the style guide and focus, so the cached prefix stays the same across a script's chats.
   if (kind === 'gesture_creator') {
     return [
       { id: 'system_prompt', title: 'System prompt', content: GESTURE_CREATOR_SYSTEM_PROMPT },
+      ...(batch ? [] : [database, languages]),
       ...(focus
         ? [
             {
@@ -55,11 +67,7 @@ export function agentInstructionSections(
   }
   return [
     { id: 'system_prompt', title: 'System prompt', content: GENERAL_SYSTEM_PROMPT },
-    {
-      id: 'database_schema',
-      title: 'Database schema',
-      content: `<database_schema>\n${describeDatabaseSchema()}\n</database_schema>`
-    },
+    database,
     languages,
     site
   ];

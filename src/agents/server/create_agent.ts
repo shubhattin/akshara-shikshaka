@@ -10,7 +10,7 @@ import {
   type AgentModelId
 } from '~/agents/models';
 import { agentInstructionSections, toSystemMessages } from '~/agents/prompts/instructions';
-import { sqlQueryTool } from '~/agents/tools/sql_query';
+import { creatorSqlQueryTool, sqlQueryTool } from '~/agents/tools/sql_query';
 import { createWebSearchTool } from '~/agents/tools/web_search';
 import { createGestureCreatorTools } from '~/agents/tools/gesture_creator_tools';
 import type { ProposeGestureOutput } from '~/agents/gesture_creator/schemas';
@@ -80,7 +80,8 @@ export const createAgent = Effect.fn('agents.create_agent')(function* (
   const model = yield* resolveAgentModel(modelId);
   const searchModel = yield* resolveAgentModel(AGENT_UTILITY_MODEL);
   const tools: AgentTools = {
-    sql_query: sqlQueryTool,
+    // The creator never sees saved strokes, so its query results withhold them.
+    sql_query: kind === 'gesture_creator' ? creatorSqlQueryTool : sqlQueryTool,
     web_search: createWebSearchTool(
       searchModel,
       AGENT_MODELS[AGENT_UTILITY_MODEL].providerModelId,

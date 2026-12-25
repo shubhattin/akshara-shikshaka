@@ -47,7 +47,7 @@ export const TABLE_NOTES = new Map<string, string>([
   ],
   [
     'agent_chats',
-    'One admin agent chat. agent_kind = general | gesture_creator. focus_gesture_id = the one gesture a focused Gesture Creator chat works on (null for free chats); batch runs are focused chats. Messages are not queryable'
+    'One admin agent chat. agent_kind = general | gesture_creator. focus_gesture_id = the one gesture a focused Gesture Creator chat works on (null for free chats); batch runs are focused chats. Their messages (agent_messages) are not described here: do not query them'
   ],
   [
     'agent_chat_gestures',
@@ -59,7 +59,7 @@ export const TABLE_NOTES = new Map<string, string>([
   ],
   [
     'agent_batch_items',
-    "One gesture of a batch, its run and its review. status = queued | running | proposed (waits for review) | no_proposal | failed | applied | rejected | superseded (the gesture was saved another way) | cancelled. based_on_revision = text_gestures.revision when the run started; applied_revision = the revision it was saved as. reviewed_by (Better Auth user id) / reviewed_at = who accepted or rejected it and when. cost = USD the run cost; error = why it failed or ended without a proposal; chat_id = the run's chat"
+    "One gesture of a batch, its run and its review. status = queued | running | proposed (waits for review) | no_proposal | failed | applied | rejected | superseded (the gesture was saved another way) | cancelled. based_on_revision = the text_gestures.revision the proposal replaces (set when the run starts, reset when a newer chat proposal arrives); applied_revision = the revision it was saved as. reviewed_by (Better Auth user id) / reviewed_at = who accepted or rejected it, or saved the gesture another way (superseded), and when. cost = USD the run cost; error = why it failed or ended without a proposal; chat_id = the run's chat (null for sign-transfer items, whose tool_call_id is sign-transfer:<id> and cost 0)"
   ]
 ]);
 

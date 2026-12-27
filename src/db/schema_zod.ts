@@ -14,7 +14,7 @@ import {
   agent_chats,
   agent_messages
 } from './schema';
-import { GestureSchema } from '~/tools/stroke_data/types';
+import { GestureSchema } from '~/tools/stroke_data/schemas';
 import { agent_model_id_schema } from '~/agents/models';
 import { agent_kind_schema } from '~/agents/agent_kinds';
 

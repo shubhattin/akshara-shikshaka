@@ -13,7 +13,7 @@ import { dbRun, dbTransaction, type DbTransaction } from '~/effect/database';
 import { NotFoundError, BadRequestError, ConflictError } from '~/effect/errors';
 import { CACHE, invalidateAndRefreshCache } from '~/util/cache.server/cache_loaders';
 import { type FontFamily } from '~/state/font_list';
-import { GestureSchema } from '~/tools/stroke_data/types';
+import { GestureSchema } from '~/tools/stroke_data/schemas';
 import { t, protectedAdminProcedure, publicProcedure } from '~/api/trpc_init';
 import { runTrpcEffect } from '~/effect/run';
 import { fontAllowedForScript, isScriptDisplayed, parseFontFamily } from '~/state/font_scripts';

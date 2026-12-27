@@ -6,6 +6,9 @@ import { type QueryClient, useQueryClient } from '@tanstack/react-query';
 import { createTRPCClient, httpBatchLink } from '@trpc/client';
 import { useState } from 'react';
 
+import robotoRegularUrl from '@fontsource/roboto/files/roboto-latin-400-normal.woff2?url';
+import robotoMediumUrl from '@fontsource/roboto/files/roboto-latin-500-normal.woff2?url';
+import robotoBoldUrl from '@fontsource/roboto/files/roboto-latin-700-normal.woff2?url';
 import appCss from '../styles.css?url';
 import '../app.scss';
 import { TRPCProvider } from '~/api/client';
@@ -43,6 +46,15 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         rel: 'stylesheet',
         href: appCss
       },
+      // The font of every page's text: fetched with the stylesheet instead of after it,
+      // so text does not reflow when it swaps in.
+      ...[robotoRegularUrl, robotoMediumUrl, robotoBoldUrl].map((href) => ({
+        rel: 'preload',
+        href,
+        as: 'font',
+        type: 'font/woff2',
+        crossOrigin: 'anonymous' as const
+      })),
       {
         rel: 'icon',
         href: '/favicon.ico'

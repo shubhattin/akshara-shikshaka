@@ -1,18 +1,5 @@
 import { Context, Effect, Layer, Redacted } from 'effect';
-import {
-  DeleteObjectCommand,
-  DeleteObjectsCommand,
-  GetObjectCommand,
-  GetObjectTaggingCommand,
-  HeadObjectCommand,
-  PutObjectCommand,
-  PutObjectTaggingCommand,
-  S3Client,
-  StorageClass,
-  type PutObjectCommandInput
-} from '@aws-sdk/client-s3';
-import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import mime from 'mime-types';
+import type { PutObjectCommandInput } from '@aws-sdk/client-s3';
 import ms from 'ms';
 import { z } from 'zod';
 import type { PROJECT_S3_ALIAS } from '~/constants';
@@ -122,34 +109,44 @@ export class ObjectStorage extends Context.Service<
   static readonly Live = Layer.effect(ObjectStorage)(
     Effect.gen(function* () {
       const config = yield* AppConfig;
-      const s3 = new S3Client({
-        region: config.awsRegion,
-        credentials: {
-          accessKeyId: config.awsAccessKeyId,
-          secretAccessKey: Redacted.value(config.awsSecretAccessKey)
-        }
-      });
+      // The SDK and its client are loaded by the first storage call: most requests make none, and
+      // every tRPC cold start would pay for them.
+      const loadS3 = async () => {
+        const sdk = await import('./s3_sdk');
+        const s3 = new sdk.S3Client({
+          region: config.awsRegion,
+          credentials: {
+            accessKeyId: config.awsAccessKeyId,
+            secretAccessKey: Redacted.value(config.awsSecretAccessKey)
+          }
+        });
+        return { ...sdk, s3 };
+      };
+      let loadedS3: ReturnType<typeof loadS3> | undefined;
+      const getS3 = () => (loadedS3 ??= loadS3());
       const bucket = config.awsS3BucketName;
       const imageCache = createImageByteCache(IMAGE_CACHE_BYTES);
 
       const tagSent = (key: string) =>
         checkAgentImageKey('tagAgentImagesSent', key).pipe(
           Effect.andThen(
-            tryStorage('tagAgentImagesSent', key, () =>
-              s3.send(
+            tryStorage('tagAgentImagesSent', key, async () => {
+              const { s3, PutObjectTaggingCommand } = await getS3();
+              return s3.send(
                 new PutObjectTaggingCommand({
                   Bucket: bucket,
                   Key: key,
                   Tagging: { TagSet: [{ Key: 'state', Value: 'sent' }] }
                 })
-              )
-            )
+              );
+            })
           )
         );
 
       return {
         uploadAssetFile: (key, fileBuffer) =>
           tryStorage('uploadAssetFile', key, async () => {
+            const { s3, PutObjectCommand, StorageClass, mime } = await getS3();
             const uploadParams: PutObjectCommandInput = {
               Bucket: bucket,
               Key: key,
@@ -160,16 +157,18 @@ export class ObjectStorage extends Context.Service<
             return s3.send(new PutObjectCommand(uploadParams));
           }),
         deleteAssetFile: (key) =>
-          tryStorage('deleteAssetFile', key, () =>
-            s3.send(
+          tryStorage('deleteAssetFile', key, async () => {
+            const { s3, DeleteObjectCommand } = await getS3();
+            return s3.send(
               new DeleteObjectCommand({
                 Bucket: bucket,
                 Key: key
               })
-            )
-          ),
+            );
+          }),
         getAudioAssetUploadUrl: (key) =>
-          tryStorage('getAudioAssetUploadUrl', key, () => {
+          tryStorage('getAudioAssetUploadUrl', key, async () => {
+            const { s3, getSignedUrl, PutObjectCommand, StorageClass, mime } = await getS3();
             const command = new PutObjectCommand({
               Bucket: bucket,
               Key: key,
@@ -183,8 +182,9 @@ export class ObjectStorage extends Context.Service<
         putAgentImage: (key, bytes, mediaType) =>
           checkAgentImageKey('putAgentImage', key).pipe(
             Effect.andThen(
-              tryStorage('putAgentImage', key, () =>
-                s3.send(
+              tryStorage('putAgentImage', key, async () => {
+                const { s3, PutObjectCommand, StorageClass } = await getS3();
+                return s3.send(
                   new PutObjectCommand({
                     Bucket: bucket,
                     Key: key,
@@ -194,8 +194,8 @@ export class ObjectStorage extends Context.Service<
                     Tagging: 'state=pending',
                     StorageClass: StorageClass.STANDARD
                   })
-                )
-              )
+                );
+              })
             ),
             Effect.asVoid
           ),
@@ -203,6 +203,7 @@ export class ObjectStorage extends Context.Service<
           checkAgentImageKey('headAgentImage', key).pipe(
             Effect.andThen(
               tryStorage('headAgentImage', key, async () => {
+                const { s3, HeadObjectCommand } = await getS3();
                 try {
                   await s3.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
                   return true;
@@ -219,6 +220,7 @@ export class ObjectStorage extends Context.Service<
               tryStorage('getAgentImageBytes', key, async () => {
                 const cached = imageCache.get(key);
                 if (cached) return cached;
+                const { s3, GetObjectCommand } = await getS3();
                 try {
                   const object = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
                   if (!object.Body) return null;
@@ -241,14 +243,15 @@ export class ObjectStorage extends Context.Service<
             for (const key of unique) imageCache.delete(key);
             for (let start = 0; start < unique.length; start += DELETE_BATCH) {
               const batch = unique.slice(start, start + DELETE_BATCH);
-              const result = yield* tryStorage('deleteAgentImages', batch[0], () =>
-                s3.send(
+              const result = yield* tryStorage('deleteAgentImages', batch[0], async () => {
+                const { s3, DeleteObjectsCommand } = await getS3();
+                return s3.send(
                   new DeleteObjectsCommand({
                     Bucket: bucket,
                     Delete: { Objects: batch.map((Key) => ({ Key })), Quiet: true }
                   })
-                )
-              );
+                );
+              });
               if (result.Errors && result.Errors.length > 0) {
                 return yield* Effect.fail(
                   StorageError.make({
@@ -264,6 +267,7 @@ export class ObjectStorage extends Context.Service<
           checkAgentImageKey('deletePendingAgentImage', key).pipe(
             Effect.andThen(
               tryStorage('deletePendingAgentImage', key, async () => {
+                const { s3, DeleteObjectCommand, GetObjectTaggingCommand } = await getS3();
                 let tags;
                 try {
                   tags = await s3.send(new GetObjectTaggingCommand({ Bucket: bucket, Key: key }));
@@ -284,11 +288,12 @@ export class ObjectStorage extends Context.Service<
         signAgentImageUrl: (key) =>
           checkAgentImageKey('signAgentImageUrl', key).pipe(
             Effect.andThen(
-              tryStorage('signAgentImageUrl', key, () =>
-                getSignedUrl(s3, new GetObjectCommand({ Bucket: bucket, Key: key }), {
+              tryStorage('signAgentImageUrl', key, async () => {
+                const { s3, getSignedUrl, GetObjectCommand } = await getS3();
+                return getSignedUrl(s3, new GetObjectCommand({ Bucket: bucket, Key: key }), {
                   expiresIn: ms('10mins') / 1000
-                })
-              )
+                });
+              })
             )
           )
       };

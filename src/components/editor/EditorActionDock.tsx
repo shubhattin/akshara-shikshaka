@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect } from 'react';
-import { motion } from 'framer-motion';
 import { FiSave } from 'react-icons/fi';
 import { Redo2, Undo2 } from 'lucide-react';
 import { Button } from '~/components/ui/button';
@@ -88,11 +87,9 @@ export function EditorActionDock({ onSave, isSaving = false, className }: Editor
       )}
     >
       <TooltipProvider delay={200}>
-        <motion.div
-          initial={{ opacity: 0, y: 16 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.18 }}
+        <div
           className={cn(
+            'animate-in duration-180 ease-[ease-in-out] fade-in slide-in-from-bottom-4',
             'pointer-events-auto flex max-w-full items-center gap-1.5 rounded-full border border-border/70',
             'bg-card/95 px-2 py-1.5 shadow-lg backdrop-blur-md',
             'dark:border-white/10 dark:bg-slate-900/90'
@@ -185,7 +182,7 @@ export function EditorActionDock({ onSave, isSaving = false, className }: Editor
               </AlertDialogFooter>
             </AlertDialogContent>
           </AlertDialog>
-        </motion.div>
+        </div>
       </TooltipProvider>
     </div>
   );

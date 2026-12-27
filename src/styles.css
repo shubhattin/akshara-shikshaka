@@ -5,7 +5,6 @@
 
 /* Streamdown (chat markdown) ships Tailwind classes in its dist files. */
 @source '../node_modules/streamdown/dist/*.js';
-@source '../node_modules/@streamdown/code/dist/*.js';
 
 .font-roboto-sans {
   font-family: Roboto, ui-sans-serif, system-ui, sans-serif;
@@ -205,4 +204,79 @@
 }
 .font-noto-sans-gujarati {
   font-family: 'Noto Sans Gujarati Variable', 'Noto Sans Gujarati', sans-serif;
+}
+
+/* Landing page motion */
+:root {
+  /* springs of stiffness 300 / damping 10 over 0.9 s, and 550 / 30 over 0.4 s */
+  --ease-spring-bouncy: linear(
+    0,
+    0.136,
+    0.458,
+    0.831,
+    1.146,
+    1.336,
+    1.387,
+    1.324,
+    1.195,
+    1.051,
+    0.933,
+    0.865,
+    0.851,
+    0.879,
+    0.93,
+    0.986,
+    1.03,
+    1.054,
+    1.057,
+    1.045,
+    1.025,
+    1.003,
+    0.987,
+    0.979,
+    0.978,
+    0.983,
+    0.991,
+    0.999,
+    1
+  );
+  --ease-spring-snappy: linear(
+    0,
+    0.132,
+    0.399,
+    0.666,
+    0.871,
+    0.998,
+    1.058,
+    1.073,
+    1.063,
+    1.043,
+    1.024,
+    1.009,
+    1,
+    0.996,
+    0.995,
+    0.995,
+    1
+  );
+}
+
+@keyframes landing-float {
+  0%,
+  100% {
+    transform: translateY(-6px);
+  }
+  50% {
+    transform: translateY(6px);
+  }
+}
+
+@keyframes landing-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.05);
+  }
 }

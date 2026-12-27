@@ -1,4 +1,4 @@
-import { GestureSchema } from '~/tools/stroke_data/types';
+import { GestureSchema } from '~/tools/stroke_data/schemas';
 import { zodTypeText } from './zod_type_text';
 
 /**

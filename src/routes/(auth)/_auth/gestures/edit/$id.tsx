@@ -70,19 +70,18 @@ const AGENT_VIEW = /^(list|history|review|chat:[\w-]{1,64})$/;
 
 const isAgentView = (value: string): value is AgentPanelView => AGENT_VIEW.test(value);
 
-const edit_search_schema = z.object({
+type EditSearch = {
   /** The agent panel beside the editor: list | history | review | chat:<id> */
-  agent: z
-    .string()
-    .optional()
-    .catch(undefined)
-    .transform((value): AgentPanelView | undefined =>
-      value !== undefined && isAgentView(value) ? value : undefined
-    )
-});
+  agent?: AgentPanelView;
+};
+
+const parseEditSearch = (search: { agent?: unknown }): EditSearch => {
+  const agent = String(search.agent);
+  return { agent: isAgentView(agent) ? agent : undefined };
+};
 
 export const Route = createFileRoute('/(auth)/_auth/gestures/edit/$id')({
-  validateSearch: edit_search_schema,
+  validateSearch: parseEditSearch,
   loader: async ({ params }) => {
     const { text_data, id } = await loader$({ data: { rawId: params.id } });
     if (!text_data) throw notFound();

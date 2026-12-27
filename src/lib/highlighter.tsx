@@ -1,6 +1,6 @@
 import * as React from 'react';
-import { createHighlighterCore, type GrammarState, type HighlighterCore } from 'shiki/core';
-import { createJavaScriptRegexEngine } from 'shiki/engine/javascript';
+import { createIsomorphicFn } from '@tanstack/react-start';
+import type { GrammarState, HighlighterCore } from 'shiki/core';
 
 // Add the languages you need. Each one loads the first time it is used.
 const languages = {
@@ -31,46 +31,71 @@ const aliases = new Map<string, keyof typeof languages>([
   ['zsh', 'bash']
 ]);
 
+const THEMES = { light: 'github-light', dark: 'github-dark' } as const;
+
 let highlighter: Promise<HighlighterCore> | undefined;
 
+// Shiki itself is loaded with the first highlighted block, not with the page that may show one.
 function getHighlighter() {
-  highlighter ??= createHighlighterCore({
-    themes: [import('shiki/themes/github-light.mjs'), import('shiki/themes/github-dark.mjs')],
-    langs: [],
-    engine: createJavaScriptRegexEngine({ forgiving: true })
-  });
+  highlighter ??= Promise.all([import('shiki/core'), import('shiki/engine/javascript')])
+    .then(([{ createHighlighterCore }, { createJavaScriptRegexEngine }]) =>
+      createHighlighterCore({
+        themes: [import('shiki/themes/github-light.mjs'), import('shiki/themes/github-dark.mjs')],
+        langs: [],
+        engine: createJavaScriptRegexEngine({ forgiving: true })
+      })
+    )
+    .catch((error) => {
+      // a failed download is retried by the next block
+      highlighter = undefined;
+      throw error;
+    });
 
   return highlighter;
 }
 
-function getLanguage(language: string) {
-  const name = language.toLowerCase();
+// Highlighting runs in effects, so it is browser only: these two do nothing on the server, whose
+// build then leaves Shiki and its grammars out.
+const getLanguage = createIsomorphicFn()
+  .server((_language: string) => null)
+  .client((language: string) => {
+    const name = language.toLowerCase();
 
-  if (name === 'ansi') {
-    return name;
-  }
+    if (name === 'ansi') {
+      return name;
+    }
 
-  if (name in languages) {
-    // SAFETY: the `in` check above proves `name` is a key of `languages`
-    return name as keyof typeof languages;
-  }
+    if (name in languages) {
+      // SAFETY: the `in` check above proves `name` is a key of `languages`
+      return name as keyof typeof languages;
+    }
 
-  return aliases.get(name) ?? null;
-}
+    return aliases.get(name) ?? null;
+  });
+
+type LoadedLanguage = NonNullable<ReturnType<typeof getLanguage>> | 'text';
+
+// The highlighter with a language loaded.
+const loadShiki = createIsomorphicFn()
+  .server(async (_lang: LoadedLanguage) => null)
+  .client(async (lang: LoadedLanguage) => {
+    const shiki = await getHighlighter();
+
+    if (lang !== 'ansi' && lang !== 'text' && !shiki.getLoadedLanguages().includes(lang)) {
+      await shiki.loadLanguage(languages[lang]);
+    }
+
+    return shiki;
+  });
 
 // Loads a language and returns a highlighter for it, or null for a language
 // that is not listed.
 export async function loadHighlighter(language: string) {
   const lang = getLanguage(language);
+  const shiki = lang && (await loadShiki(lang));
 
-  if (!lang) {
+  if (!shiki) {
     return null;
-  }
-
-  const shiki = await getHighlighter();
-
-  if (lang !== 'ansi' && !shiki.getLoadedLanguages().includes(lang)) {
-    await shiki.loadLanguage(languages[lang]);
   }
 
   return {
@@ -80,7 +105,7 @@ export async function loadHighlighter(language: string) {
       const tokenize = (text: string) =>
         shiki.codeToTokens(text, {
           lang,
-          themes: { light: 'github-light', dark: 'github-dark' },
+          themes: THEMES,
           defaultColor: false,
           grammarState: state
         }).tokens;
@@ -114,4 +139,21 @@ export async function highlightCode(code: string, language: string) {
   const highlighter = await loadHighlighter(language);
 
   return highlighter ? highlighter.highlight(code).lines : null;
+}
+
+export const isListedLanguage = (language: string) => getLanguage(language) !== null;
+
+// Loads a language and returns a function from code to Shiki tokens (light color, dark as a CSS
+// variable), or null on the server. A language that is not listed is plain text in the theme's
+// colors. Pass `grammarState` of a result to continue after its last line.
+export async function loadTokenizer(language: string) {
+  const lang = getLanguage(language) ?? 'text';
+  const shiki = await loadShiki(lang);
+
+  if (!shiki) {
+    return null;
+  }
+
+  return (code: string, state?: GrammarState) =>
+    shiki.codeToTokens(code, { lang, themes: THEMES, grammarState: state });
 }

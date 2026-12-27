@@ -2,7 +2,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { useState } from 'react';
 import { describe, expect, it } from 'vitest';
-import { category_search_schema, useCategorySearchParam } from './useCategorySearchParam';
+import { parseCategorySearch, useCategorySearchParam } from './useCategorySearchParam';
 
 /** The hook wired to a fake URL and a selection, as on the admin list pages */
 function setup(initial: { selected: number | null; search: number | undefined }) {
@@ -48,10 +48,10 @@ describe('useCategorySearchParam', () => {
   });
 });
 
-describe('category_search_schema', () => {
+describe('parseCategorySearch', () => {
   it('parses ids and drops invalid values', () => {
-    expect(category_search_schema.parse({ category: '4' })).toEqual({ category: 4 });
-    expect(category_search_schema.parse({ category: 'x' })).toEqual({ category: undefined });
-    expect(category_search_schema.parse({})).toEqual({ category: undefined });
+    expect(parseCategorySearch({ category: '4' })).toEqual({ category: 4 });
+    expect(parseCategorySearch({ category: 'x' })).toEqual({ category: undefined });
+    expect(parseCategorySearch({})).toEqual({ category: undefined });
   });
 });

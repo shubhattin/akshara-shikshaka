@@ -4,7 +4,8 @@ import type { ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { CheckCircle2, LayoutDashboard, PenLine, Percent, Sparkles, Target } from 'lucide-react';
-import { motion } from 'framer-motion';
+import * as m from 'framer-motion/m';
+import { SlimMotion } from '~/components/SlimMotion';
 import { useTRPC } from '~/api/client';
 import type { AksharaDashboardStats } from '~/api/routers/user/user_dashboard';
 import { Button } from '~/components/ui/button';
@@ -62,7 +63,11 @@ function DashboardPage() {
       {dashboardQuery.isError ? (
         <p className="py-8 text-center text-sm text-destructive">Failed to load dashboard stats</p>
       ) : null}
-      {dashboardQuery.data ? <DashboardBody stats={dashboardQuery.data} /> : null}
+      {dashboardQuery.data ? (
+        <SlimMotion>
+          <DashboardBody stats={dashboardQuery.data} />
+        </SlimMotion>
+      ) : null}
     </div>
   );
 }
@@ -148,7 +153,7 @@ function StatCard({
   iconClass: string;
 }) {
   return (
-    <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}>
+    <m.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}>
       <Card
         size="sm"
         className="transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md"
@@ -170,7 +175,7 @@ function StatCard({
           </div>
         </CardHeader>
       </Card>
-    </motion.div>
+    </m.div>
   );
 }
 

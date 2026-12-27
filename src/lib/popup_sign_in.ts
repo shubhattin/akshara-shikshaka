@@ -1,12 +1,12 @@
 import ms from 'ms';
-import { z } from 'zod';
 import { toast } from 'sonner';
 import { refreshAuthSession, signIn } from '~/lib/auth-client';
 
 /** Same-origin channel the popup landing page reports back on. */
 export const AUTH_POPUP_CHANNEL = 'akshara:auth-popup';
 export const AUTH_POPUP_DONE_PATH = '/auth/popup-done';
-export const auth_popup_message_schema = z.object({ type: z.enum(['signed_in', 'error']) });
+/** What the landing page posts back. */
+export type AuthPopupMessage = { type: 'signed_in' | 'error' };
 /** Stop listening for a popup that was abandoned. */
 const POPUP_LISTEN_MS = ms('10m');
 const POPUP_WIDTH = 480;
@@ -52,11 +52,11 @@ function listenForPopupResult() {
   };
   const timer = window.setTimeout(stop, POPUP_LISTEN_MS);
   window.addEventListener('focus', onFocus);
-  channel.onmessage = (event) => {
-    const parsed = auth_popup_message_schema.safeParse(event.data);
-    if (!parsed.success) return;
+  channel.onmessage = (event: MessageEvent<Partial<AuthPopupMessage> | null>) => {
+    const type = event.data?.type;
+    if (type !== 'signed_in' && type !== 'error') return;
     stop();
-    if (parsed.data.type === 'signed_in') {
+    if (type === 'signed_in') {
       refreshAuthSession();
       return;
     }

@@ -1,4 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query';
+import { createClientOnlyFn } from '@tanstack/react-start';
 import { placeBadges, strokeHeading } from '~/tools/stroke_data/badge_layout';
 import { browserCanvasEnv } from '~/agents/gesture_creator/browser_canvas';
 import { strokeColor } from '~/agents/gesture_creator/draft_plan';
@@ -432,6 +433,9 @@ export async function downloadSheetPng(
 const PDF_SCALE = 2.5;
 const A4_MM = { width: 210, height: 297 } as const;
 
+/** Client-only so the server build leaves jsPDF (and html2canvas, canvg) out. */
+const importJsPdf = createClientOnlyFn(() => import('jspdf'));
+
 /** A4 portrait pages, each an image of its whole rows; jsPDF is loaded only now. */
 export async function downloadSheetPdf(
   cells: readonly SheetCell[],
@@ -439,7 +443,7 @@ export async function downloadSheetPdf(
   text: SheetText,
   fileName: string
 ) {
-  const { jsPDF } = await import('jspdf');
+  const { jsPDF } = await importJsPdf();
   const grid = sheetGrid(cells.length, options.columns);
   const pages = paginateRows(grid);
   const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });

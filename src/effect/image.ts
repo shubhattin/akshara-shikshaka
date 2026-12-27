@@ -1,5 +1,5 @@
 import { Context, Effect, Layer } from 'effect';
-import sharp from 'sharp';
+import type sharp from 'sharp';
 import { ImageProcessingError } from './errors';
 
 export class ImageProcessor extends Context.Service<
@@ -17,6 +17,8 @@ export class ImageProcessor extends Context.Service<
     resizeImage: (inputPng, width, height, webp_options) =>
       Effect.tryPromise({
         try: async () => {
+          // loaded on first use: its native library would slow every cold start
+          const { default: sharp } = await import('sharp');
           const webpBuffer = await sharp(inputPng)
             .resize({
               width,

@@ -7,8 +7,15 @@ import {
   type Dispatch,
   type SetStateAction
 } from 'react';
-import { StartBatchDialog } from '../batches/StartBatchDialog';
-import { GestureReviewDialog } from './GestureReviewDialog';
+import { deferredComponent, usePreloadWhenIdle } from '~/lib/deferred_component';
+
+// Not needed to show an agents page: downloaded right after it.
+const StartBatchDialog = deferredComponent(
+  async () => (await import('../batches/StartBatchDialog')).StartBatchDialog
+);
+const GestureReviewDialog = deferredComponent(
+  async () => (await import('./GestureReviewDialog')).GestureReviewDialog
+);
 
 export type ReviewSession = {
   /** Ordered list of gesture ids to step through (J/K, Prev/Next). */
@@ -45,6 +52,7 @@ export function useOptionalReviewDialog() {
  * `+ New Batch` picker dialog directly over whatever page is active, with zero route hops.
  */
 export function ReviewDialogProvider({ children }: { children: React.ReactNode }) {
+  usePreloadWhenIdle(GestureReviewDialog, StartBatchDialog);
   const [review, setReview] = useState<ReviewSession | null>(null);
   const [batchPicker, setBatchPicker] = useState<{ open: boolean; initialIds?: number[] }>({
     open: false

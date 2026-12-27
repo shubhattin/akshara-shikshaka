@@ -1,6 +1,6 @@
 'use client';
 
-import { motion } from 'framer-motion';
+import { useEffect, useRef, useState, type ComponentProps } from 'react';
 import { Card } from '~/components/ui/card';
 import { Link } from '@tanstack/react-router';
 import { FaBookOpen, FaVolumeUp, FaPencilAlt } from 'react-icons/fa';
@@ -10,24 +10,37 @@ import { cn } from '~/lib/utils';
 import { buttonVariants } from '~/components/ui/button';
 import { IoLanguage } from 'react-icons/io5';
 
-const containerVariants = {
-  hidden: { opacity: 0 },
-  visible: {
-    opacity: 1,
-    transition: {
-      staggerChildren: 0.1,
-      delayChildren: 0.1
-    }
-  }
-};
+/**
+ * A block whose `data-in-view` is set once it scrolls into view, for CSS to ease it in. Plain CSS
+ * rather than framer-motion: it needs no download, and what is on screen at first moves before the
+ * page has hydrated.
+ */
+function InView(props: ComponentProps<'div'>) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [inView, setInView] = useState(false);
+  useEffect(() => {
+    const node = ref.current;
+    if (!node || inView) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) setInView(true);
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [inView]);
+  return <div ref={ref} data-in-view={inView || undefined} {...props} />;
+}
 
-const itemVariants = {
-  hidden: { opacity: 0, y: 20 },
-  visible: {
-    opacity: 1,
-    y: 0
-  }
-};
+/** On an `InView`: fades and rises in. */
+const revealClass =
+  'transition-[opacity,translate] duration-600 ease-[ease-in-out] not-data-in-view:translate-y-5 not-data-in-view:opacity-0';
+/** The same for a card, once the `group/cards` it is in is in view. */
+const cardRevealClass =
+  'translate-y-5 opacity-0 transition-[opacity,translate] duration-500 ease-[ease-in-out] group-data-in-view/cards:translate-y-0 group-data-in-view/cards:opacity-100';
+/** Cards follow each other by 0.1 s. */
+const cardDelay = (index: number) => ({ transitionDelay: `${100 + index * 100}ms` });
+
+const scriptCardClass =
+  'transition-[scale] duration-900 ease-(--ease-spring-bouncy) hover:scale-105';
 
 /** Decorative Indic glyphs — mid + edges; limited set on small screens. */
 const floatingChars = [
@@ -164,31 +177,24 @@ export default function Home() {
       <section className="relative px-4 py-16 md:py-20">
         <div className="pointer-events-none absolute inset-0 select-none" aria-hidden>
           {floatingChars.map(({ char, className, duration, delay }) => (
-            <motion.div
+            <div
               key={`${char}-${className}`}
-              animate={{ y: [-6, 6, -6] }}
-              transition={{ duration, repeat: Infinity, ease: 'easeInOut', delay }}
-              className={cn('absolute text-amber-600/85 dark:text-amber-200/70', className)}
+              style={{ animationDuration: `${duration}s`, animationDelay: `${delay}s` }}
+              className={cn(
+                'absolute animate-[landing-float_3s_ease-in-out_infinite_both] text-amber-600/85 dark:text-amber-200/70',
+                className
+              )}
             >
               {char}
-            </motion.div>
+            </div>
           ))}
         </div>
 
         <div className="relative z-10 mx-auto max-w-6xl">
-          <motion.div
-            initial={{ opacity: 0, y: 30 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.8 }}
-            className="text-center"
-          >
-            <motion.div
-              animate={{ scale: [1, 1.05, 1] }}
-              transition={{ duration: 2, repeat: Infinity, ease: 'easeInOut' }}
-              className="mb-5 inline-block"
-            >
+          <div className="animate-in text-center duration-800 ease-[ease-in-out] fill-mode-both fade-in slide-in-from-bottom-[30px]">
+            <div className="mb-5 inline-block animate-[landing-pulse_2s_ease-in-out_infinite]">
               <BsStars className="mx-auto text-5xl text-amber-500 md:text-6xl" />
-            </motion.div>
+            </div>
 
             <h1 className="mb-5 bg-linear-to-r from-amber-600 via-orange-500 to-rose-500 bg-clip-text text-4xl font-bold text-transparent md:text-5xl lg:text-6xl">
               Learn Sanskrit in any Script, from Scratch
@@ -205,45 +211,28 @@ export default function Home() {
               , and more—with guided gestures, authentic pronunciations, and real-time feedback.
             </p>
 
-            <motion.div
-              initial={{ opacity: 0, scale: 0.9 }}
-              animate={{ opacity: 1, scale: 1 }}
-              transition={{ delay: 0.5, duration: 0.5 }}
-              className="flex flex-wrap justify-center gap-4"
-            >
+            <div className="flex animate-in flex-wrap justify-center gap-4 delay-500 duration-500 ease-[ease-in-out] fill-mode-both zoom-in-90 fade-in">
               {StartLearningButton}
-            </motion.div>
-          </motion.div>
+            </div>
+          </div>
         </div>
       </section>
 
       {/* Features Section */}
       <section className="rounded-3xl bg-linear-to-b from-amber-50/75 via-indigo-50/45 to-sky-50/55 px-4 py-12 md:py-16 dark:rounded-none dark:from-slate-900 dark:via-slate-900 dark:to-slate-800">
         <div className="mx-auto max-w-6xl">
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true }}
-            transition={{ duration: 0.6 }}
-            className="mb-12 text-center"
-          >
+          <InView className={cn('mb-12 text-center', revealClass)}>
             <h2 className="mb-4 text-3xl font-bold text-slate-800 md:text-4xl dark:text-slate-100">
               Immersive Learning Features
             </h2>
             <p className="mx-auto max-w-2xl text-slate-600 dark:text-slate-300">
               Everything you need to confidently learn, practice, and master multiple scripts
             </p>
-          </motion.div>
+          </InView>
 
-          <motion.div
-            variants={containerVariants}
-            initial="hidden"
-            whileInView="visible"
-            viewport={{ once: true }}
-            className="grid gap-6 md:grid-cols-2 lg:grid-cols-3"
-          >
+          <InView className="group/cards grid gap-6 opacity-0 transition-opacity duration-300 ease-[cubic-bezier(0.25,0.1,0.35,1)] data-in-view:opacity-100 md:grid-cols-2 lg:grid-cols-3">
             {/* Feature Card 1 */}
-            <motion.div variants={itemVariants} transition={{ duration: 0.5 }}>
+            <div className={cardRevealClass} style={cardDelay(0)}>
               <Card className="group h-full border-2 border-emerald-200/80 bg-linear-to-br from-white via-white to-emerald-50/75 p-6 shadow-sm shadow-emerald-950/5 transition-all hover:border-emerald-400 hover:shadow-xl hover:shadow-emerald-500/15 dark:border-slate-700 dark:bg-slate-800 dark:bg-none">
                 <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-xl bg-linear-to-br from-emerald-400 to-teal-500 text-white shadow-lg shadow-emerald-500/25">
                   <MdDraw className="text-2xl" />
@@ -256,10 +245,10 @@ export default function Home() {
                   on stroke order and form.
                 </p>
               </Card>
-            </motion.div>
+            </div>
 
             {/* Feature Card 2 */}
-            <motion.div variants={itemVariants} transition={{ duration: 0.5 }}>
+            <div className={cardRevealClass} style={cardDelay(1)}>
               <Card className="group h-full border-2 border-rose-200/80 bg-linear-to-br from-white via-white to-rose-50/75 p-6 shadow-sm shadow-rose-950/5 transition-all hover:border-rose-400 hover:shadow-xl hover:shadow-rose-500/15 dark:border-slate-700 dark:bg-slate-800 dark:bg-none">
                 <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-xl bg-linear-to-br from-rose-400 to-pink-500 text-white shadow-lg shadow-rose-500/25">
                   <MdRecordVoiceOver className="text-2xl" />
@@ -272,10 +261,10 @@ export default function Home() {
                   Perfect your accent naturally.
                 </p>
               </Card>
-            </motion.div>
+            </div>
 
             {/* Feature Card 3 */}
-            <motion.div variants={itemVariants} transition={{ duration: 0.5 }}>
+            <div className={cardRevealClass} style={cardDelay(2)}>
               <Card className="group h-full border-2 border-amber-200/80 bg-linear-to-br from-white via-white to-amber-50/75 p-6 shadow-sm shadow-amber-950/5 transition-all hover:border-amber-400 hover:shadow-xl hover:shadow-amber-500/15 dark:border-slate-700 dark:bg-slate-800 dark:bg-none">
                 <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-xl bg-linear-to-br from-amber-400 to-yellow-500 text-white shadow-lg shadow-amber-500/25">
                   <IoLanguage className="text-2xl" />
@@ -288,10 +277,10 @@ export default function Home() {
                   between scripts effortlessly.
                 </p>
               </Card>
-            </motion.div>
+            </div>
 
             {/* Feature Card 4 */}
-            <motion.div variants={itemVariants} transition={{ duration: 0.5 }}>
+            <div className={cardRevealClass} style={cardDelay(3)}>
               <Card className="group h-full border-2 border-indigo-200/80 bg-linear-to-br from-white via-white to-indigo-50/75 p-6 shadow-sm shadow-indigo-950/5 transition-all hover:border-purple-400 hover:shadow-xl hover:shadow-indigo-500/15 dark:border-slate-700 dark:bg-slate-800 dark:bg-none">
                 <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-xl bg-linear-to-br from-purple-400 to-indigo-500 text-white shadow-lg shadow-indigo-500/25">
                   <FaBookOpen className="text-2xl" />
@@ -304,10 +293,10 @@ export default function Home() {
                   own pace.
                 </p>
               </Card>
-            </motion.div>
+            </div>
 
             {/* Feature Card 5 */}
-            <motion.div variants={itemVariants} transition={{ duration: 0.5 }}>
+            <div className={cardRevealClass} style={cardDelay(4)}>
               <Card className="group h-full border-2 border-sky-200/80 bg-linear-to-br from-white via-white to-sky-50/75 p-6 shadow-sm shadow-sky-950/5 transition-all hover:border-cyan-400 hover:shadow-xl hover:shadow-sky-500/15 dark:border-slate-700 dark:bg-slate-800 dark:bg-none">
                 <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-xl bg-linear-to-br from-cyan-400 to-blue-500 text-white shadow-lg shadow-sky-500/25">
                   <FaVolumeUp className="text-2xl" />
@@ -320,10 +309,10 @@ export default function Home() {
                   natural speech patterns.
                 </p>
               </Card>
-            </motion.div>
+            </div>
 
             {/* Feature Card 6 */}
-            <motion.div variants={itemVariants} transition={{ duration: 0.5 }}>
+            <div className={cardRevealClass} style={cardDelay(5)}>
               <Card className="group h-full border-2 border-orange-200/80 bg-linear-to-br from-white via-white to-orange-50/75 p-6 shadow-sm shadow-orange-950/5 transition-all hover:border-orange-400 hover:shadow-xl hover:shadow-orange-500/15 dark:border-slate-700 dark:bg-slate-800 dark:bg-none">
                 <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-xl bg-linear-to-br from-orange-400 to-red-500 text-white shadow-lg shadow-orange-500/25">
                   <FaPencilAlt className="text-2xl" />
@@ -336,21 +325,15 @@ export default function Home() {
                   instantly.
                 </p>
               </Card>
-            </motion.div>
-          </motion.div>
+            </div>
+          </InView>
         </div>
       </section>
 
       {/* Script Showcase Section */}
       <section className="px-4 py-16 md:py-24">
         <div className="mx-auto max-w-6xl">
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true }}
-            transition={{ duration: 0.6 }}
-            className="mb-12 text-center"
-          >
+          <InView className={cn('mb-12 text-center', revealClass)}>
             <h2 className="mb-4 text-3xl font-bold text-slate-800 md:text-4xl dark:text-slate-100">
               Sanskrit in Multiple Scripts
             </h2>
@@ -358,20 +341,15 @@ export default function Home() {
               See how the same Sanskrit text looks beautifully written in different Indian scripts.
               Learn the script that matters to you.
             </p>
-          </motion.div>
+          </InView>
 
-          <motion.div
-            initial={{ opacity: 0, scale: 0.95 }}
-            whileInView={{ opacity: 1, scale: 1 }}
-            viewport={{ once: true }}
-            transition={{ duration: 0.8 }}
-            className="overflow-hidden rounded-2xl border-2 border-amber-200/90 bg-linear-to-br from-amber-50/90 via-orange-50/75 to-rose-50/85 p-8 shadow-xl shadow-amber-900/10 md:p-12 dark:border-slate-700 dark:from-slate-800 dark:via-slate-800 dark:to-slate-900 dark:shadow-2xl"
-          >
+          <InView className="overflow-hidden rounded-2xl border-2 border-amber-200/90 bg-linear-to-br from-amber-50/90 via-orange-50/75 to-rose-50/85 p-8 shadow-xl shadow-amber-900/10 transition-[opacity,scale] duration-800 ease-[ease-in-out] not-data-in-view:scale-95 not-data-in-view:opacity-0 md:p-12 dark:border-slate-700 dark:from-slate-800 dark:via-slate-800 dark:to-slate-900 dark:shadow-2xl">
             <div className="grid gap-8 md:grid-cols-2">
-              <motion.div
-                whileHover={{ scale: 1.05 }}
-                transition={{ type: 'spring', stiffness: 300 }}
-                className="rounded-xl border border-amber-200/80 bg-white/95 p-6 shadow-md shadow-amber-900/6 dark:border-slate-700/80 dark:bg-slate-800 dark:shadow-lg"
+              <div
+                className={cn(
+                  scriptCardClass,
+                  'rounded-xl border border-amber-200/80 bg-white/95 p-6 shadow-md shadow-amber-900/6 dark:border-slate-700/80 dark:bg-slate-800 dark:shadow-lg'
+                )}
               >
                 <h3 className="mb-2 text-sm font-semibold tracking-wide text-amber-600 uppercase dark:text-amber-400">
                   Devanagari
@@ -379,12 +357,13 @@ export default function Home() {
                 <p className="text-3xl font-bold text-slate-800 md:text-4xl dark:text-slate-100">
                   संस्कृतम्
                 </p>
-              </motion.div>
+              </div>
 
-              <motion.div
-                whileHover={{ scale: 1.05 }}
-                transition={{ type: 'spring', stiffness: 300 }}
-                className="rounded-xl border border-orange-200/80 bg-white/95 p-6 shadow-md shadow-orange-900/6 dark:border-slate-700/80 dark:bg-slate-800 dark:shadow-lg"
+              <div
+                className={cn(
+                  scriptCardClass,
+                  'rounded-xl border border-orange-200/80 bg-white/95 p-6 shadow-md shadow-orange-900/6 dark:border-slate-700/80 dark:bg-slate-800 dark:shadow-lg'
+                )}
               >
                 <h3 className="mb-2 text-sm font-semibold tracking-wide text-orange-600 uppercase dark:text-orange-400">
                   Telugu
@@ -392,12 +371,13 @@ export default function Home() {
                 <p className="text-3xl font-bold text-slate-800 md:text-4xl dark:text-slate-100">
                   సంస్కృతం
                 </p>
-              </motion.div>
+              </div>
 
-              <motion.div
-                whileHover={{ scale: 1.05 }}
-                transition={{ type: 'spring', stiffness: 300 }}
-                className="rounded-xl border border-rose-200/80 bg-white/95 p-6 shadow-md shadow-rose-900/6 dark:border-slate-700/80 dark:bg-slate-800 dark:shadow-lg"
+              <div
+                className={cn(
+                  scriptCardClass,
+                  'rounded-xl border border-rose-200/80 bg-white/95 p-6 shadow-md shadow-rose-900/6 dark:border-slate-700/80 dark:bg-slate-800 dark:shadow-lg'
+                )}
               >
                 <h3 className="mb-2 text-sm font-semibold tracking-wide text-rose-600 uppercase dark:text-rose-400">
                   Kannada
@@ -405,12 +385,13 @@ export default function Home() {
                 <p className="text-3xl font-bold text-slate-800 md:text-4xl dark:text-slate-100">
                   ಸಂಸ್ಕೃತಂ
                 </p>
-              </motion.div>
+              </div>
 
-              <motion.div
-                whileHover={{ scale: 1.05 }}
-                transition={{ type: 'spring', stiffness: 300 }}
-                className="rounded-xl border border-emerald-200/80 bg-white/95 p-6 shadow-md shadow-emerald-900/6 dark:border-slate-700/80 dark:bg-slate-800 dark:shadow-lg"
+              <div
+                className={cn(
+                  scriptCardClass,
+                  'rounded-xl border border-emerald-200/80 bg-white/95 p-6 shadow-md shadow-emerald-900/6 dark:border-slate-700/80 dark:bg-slate-800 dark:shadow-lg'
+                )}
               >
                 <h3 className="mb-2 text-sm font-semibold tracking-wide text-emerald-600 uppercase dark:text-emerald-400">
                   Malayalam
@@ -418,33 +399,22 @@ export default function Home() {
                 <p className="text-3xl font-bold text-slate-800 md:text-4xl dark:text-slate-100">
                   സംസ്കൃതം
                 </p>
-              </motion.div>
+              </div>
             </div>
 
-            <motion.div
-              initial={{ opacity: 0 }}
-              whileInView={{ opacity: 1 }}
-              viewport={{ once: true }}
-              transition={{ delay: 0.3 }}
-              className="mt-8 text-center"
-            >
+            <InView className="mt-8 text-center transition-opacity delay-300 duration-300 ease-[cubic-bezier(0.25,0.1,0.35,1)] not-data-in-view:opacity-0">
               <p className="text-slate-600 dark:text-slate-300">
                 ...and many more scripts including Tamil, Bengali, Gujarati, Odia, and more!
               </p>
-            </motion.div>
-          </motion.div>
+            </InView>
+          </InView>
         </div>
       </section>
 
       {/* CTA Section */}
       <section className="rounded-3xl bg-linear-to-r from-amber-500 via-orange-500 to-rose-500 px-4 py-16 shadow-xl shadow-orange-500/20 md:py-20 dark:rounded-none dark:shadow-none">
         <div className="mx-auto max-w-4xl text-center">
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true }}
-            transition={{ duration: 0.6 }}
-          >
+          <InView className={revealClass}>
             <h2 className="mb-6 text-3xl font-bold text-white md:text-4xl">
               Start Your Script Learning Journey Today
             </h2>
@@ -452,7 +422,7 @@ export default function Home() {
               Learn Sanskrit and Indian scripts in an interactive, engaging way designed for modern
               learners
             </p>
-            <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
+            <div className="transition-[scale] duration-400 ease-(--ease-spring-snappy) hover:scale-105 active:scale-95">
               <Link
                 to="/learn"
                 className={cn(
@@ -463,25 +433,20 @@ export default function Home() {
                 <FaBookOpen className="mr-2" />
                 Get Started Now
               </Link>
-            </motion.div>
-          </motion.div>
+            </div>
+          </InView>
         </div>
       </section>
 
       {/* Footer Section */}
       <section className="mt-8 rounded-2xl border border-amber-200/60 bg-linear-to-r from-amber-50/75 via-white/80 to-indigo-50/75 px-4 py-10 dark:mt-0 dark:rounded-none dark:border-none dark:bg-slate-900 dark:bg-none dark:py-12">
         <div className="mx-auto max-w-6xl text-center">
-          <motion.div
-            initial={{ opacity: 0 }}
-            whileInView={{ opacity: 1 }}
-            viewport={{ once: true }}
-            transition={{ duration: 0.6 }}
-          >
+          <InView className="transition-opacity duration-600 ease-[ease-in-out] not-data-in-view:opacity-0">
             <p className="text-slate-600 dark:text-slate-400">
               Making Sanskrit and Indian scripts accessible to everyone through immersive,
               interactive learning
             </p>
-          </motion.div>
+          </InView>
         </div>
       </section>
     </div>

@@ -55,6 +55,7 @@ import {
   STROKE_THEMES
 } from '~/tools/stroke_data/stroke_colors';
 import { cn } from '~/lib/utils';
+import { deferredComponent } from '~/lib/deferred_component';
 import {
   DndContext,
   closestCenter,
@@ -122,7 +123,6 @@ import {
   script_list_obj,
   type lang_list_type
 } from '~/state/lang_list';
-import { motion } from 'framer-motion';
 import type { InferSelectModel } from 'drizzle-orm';
 import type { text_gestures } from '~/db/schema';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -138,7 +138,6 @@ import {
 } from '~/hooks/useEditorHistory';
 import { EditorActionDock } from '~/components/editor/EditorActionDock';
 import { CanvasThemeToggle } from './canvas_theme';
-import { EditOrderDialog } from './EditOrderDialog';
 import { canReverseGesture, pinnedCanvasPaths } from './gesture_order';
 import { useGestureOrderActions } from './use_gesture_order_actions';
 
@@ -218,6 +217,10 @@ function initialFontFamily(text_data: Props['text_data']): FontFamily {
   if (saved && fontAllowedForScript(saved, text_data.script_id)) return saved;
   return fontForScript(text_data.script_id) ?? saved ?? 'Noto_Sans_Devanagari';
 }
+
+const EditOrderDialog = deferredComponent(
+  async () => (await import('./EditOrderDialog')).EditOrderDialog
+);
 
 const PracticeComponent = lazy(() => import('../practice/Practice'));
 
@@ -767,13 +770,7 @@ const SelectedGestureControls = ({
   };
 
   return (
-    <motion.div
-      className="space-y-3 rounded-lg border bg-muted/30 p-3"
-      // initial={{ y: -100, opacity: 0 }}
-      // animate={{ y: 0, opacity: 1 }}
-      // exit={{ y: 100, opacity: 0 }}
-      // transition={{ type: 'spring', stiffness: 300, damping: 30 }}
-    >
+    <div className="space-y-3 rounded-lg border bg-muted/30 p-3">
       {/* <div className="flex items-center justify-between">
         <span className="font-medium">Selected: Gesture {selectedGesture.index + 1}</span>
       </div> */}
@@ -1004,7 +1001,7 @@ const SelectedGestureControls = ({
           </Button>
         )}
       </div>
-    </motion.div>
+    </div>
   );
 };
 

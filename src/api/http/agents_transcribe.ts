@@ -1,0 +1,29 @@
+import { MAX_TRANSCRIBE_BYTES, transcribeAudio } from '~/agents/server/transcribe';
+import { runRouteEffect } from '~/effect/run';
+import { getServerUserSession$ } from '~/lib/get_auth_from_cookie';
+import { resolveSiteUrl } from '~/effect/config';
+import { isSameOriginRequest } from '~/lib/same_origin';
+
+/** Voice input for the agent chat: multipart `audio` (WAV) → `{ text }`. */
+export async function handleTranscribe(request: Request): Promise<Response> {
+  if (!isSameOriginRequest(request, resolveSiteUrl(process.env))) {
+    return new Response('Cross-site request rejected', { status: 403 });
+  }
+  const session = await getServerUserSession$();
+  if (session?.user?.role !== 'admin') return new Response('Forbidden', { status: 403 });
+
+  const length = Number(request.headers.get('content-length') ?? 0);
+  if (length > MAX_TRANSCRIBE_BYTES) {
+    return Response.json({ error: 'Recording is too long' }, { status: 413 });
+  }
+  const form = await request.formData().catch(() => null);
+  const audio = form?.get('audio');
+  if (!(audio instanceof Blob) || audio.size === 0) {
+    return Response.json({ error: 'No audio' }, { status: 400 });
+  }
+  if (audio.size > MAX_TRANSCRIBE_BYTES) {
+    return Response.json({ error: 'Recording is too long' }, { status: 413 });
+  }
+
+  return runRouteEffect(transcribeAudio(audio));
+}

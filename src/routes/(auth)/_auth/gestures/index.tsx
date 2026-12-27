@@ -18,7 +18,7 @@ import { Effect } from 'effect';
 import { getGestureCategories } from '~/api/routers/gesture_categories';
 import { runLoaderEffect } from '~/effect/run';
 import { useCallback, useState } from 'react';
-import { category_search_schema } from '~/hooks/useCategorySearchParam';
+import { parseCategorySearch } from '~/hooks/useCategorySearchParam';
 
 const loadGesturesIndex = Effect.fn('loadGesturesIndex')(function* () {
   const script_id = get_script_id_from_cookie(getCookie(SCRIPT_ID_COOKIE_KEY));
@@ -36,7 +36,7 @@ const loader$ = createServerFn({ method: 'GET' })
   .handler(() => runLoaderEffect(loadGesturesIndex()));
 
 export const Route = createFileRoute('/(auth)/_auth/gestures/')({
-  validateSearch: category_search_schema,
+  validateSearch: parseCategorySearch,
   loader: async () => await loader$(),
   head: () => routeHeadFromPageMeta({ title: 'Text Gesture List' }),
   component: GesturesIndexRoute

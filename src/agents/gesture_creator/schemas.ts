@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AnimationsFunctionsEnumSchema, GestureSchema } from '~/tools/stroke_data/types';
+import { AnimationsFunctionsEnumSchema, GestureSchema } from '~/tools/stroke_data/schemas';
 import type { SkeletonKnot as GlyphKnotInfo, StraightThrough } from './glyph_features';
 
 export type { GlyphKnotInfo, StraightThrough };

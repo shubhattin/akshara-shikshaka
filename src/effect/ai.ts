@@ -1,15 +1,7 @@
 import { Context, Effect, Layer, Redacted } from 'effect';
-import OpenAI from 'openai';
 import { createOpenAI, type OpenAIImageModelGenerationOptions } from '@ai-sdk/openai';
 import { createGateway, gateway as defaultGateway } from '@ai-sdk/gateway';
-import {
-  embed,
-  generateImage,
-  generateText,
-  Output,
-  type LanguageModel,
-  type TranscriptionModel
-} from 'ai';
+import type { LanguageModel, TranscriptionModel } from 'ai';
 import { z } from 'zod';
 import { AppConfig } from './config';
 import { PROMPT_METADATA_MODEL } from './gateway_models';
@@ -116,7 +108,6 @@ export class AiProvider extends Context.Service<
     Effect.gen(function* () {
       const config = yield* AppConfig;
       const openaiKey = Redacted.value(config.openaiApiKey);
-      const openaiSdk = new OpenAI({ apiKey: openaiKey });
       const openai = createOpenAI({ apiKey: openaiKey });
       // A key when one is set (local / non-Vercel); otherwise the default provider, which reads
       // AI_GATEWAY_API_KEY or, deployed on Vercel, the OIDC token.
@@ -130,6 +121,9 @@ export class AiProvider extends Context.Service<
         transcriptionModel: (modelId) => gateway.transcriptionModel(modelId),
         generateSpeech: (input) =>
           tryAi('generateSpeech', 'openai', async () => {
+            // The SDKs are loaded by the calls that use them, not by every tRPC cold start.
+            const { default: OpenAI } = await import('openai');
+            const openaiSdk = new OpenAI({ apiKey: openaiKey });
             const audio = await openaiSdk.audio.speech.create({
               model: 'gpt-4o-mini-tts',
               voice: input.voice,
@@ -143,6 +137,7 @@ export class AiProvider extends Context.Service<
 
         generatePromptMetadata: (input) =>
           tryAi('generatePromptMetadata', 'gateway', async () => {
+            const { generateText, Output } = await import('ai');
             if ('existingImagePrompt' in input) {
               const response = await generateText({
                 model: gateway(PROMPT_METADATA_MODEL),
@@ -174,6 +169,7 @@ export class AiProvider extends Context.Service<
 
         generateImage: (input) =>
           tryAi('generateImage', 'openai', async () => {
+            const { generateImage } = await import('ai');
             const generated = await generateImage({
               model: openai.imageModel('gpt-image-2'),
               prompt: input.prompt,
@@ -190,6 +186,7 @@ export class AiProvider extends Context.Service<
 
         embedText: (input) =>
           tryAi('embedText', 'openai', async () => {
+            const { embed } = await import('ai');
             const { embedding } = await embed({
               model: openai.embeddingModel(
                 // SAFETY: validated at boundary - type assertion is safe based on prior schema check.

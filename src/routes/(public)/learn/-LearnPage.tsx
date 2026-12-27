@@ -41,7 +41,8 @@ import {
   CarouselPrevious
 } from '~/components/ui/carousel';
 import { HiSpeakerWave } from 'react-icons/hi2';
-import { motion } from 'framer-motion';
+import * as m from 'framer-motion/m';
+import { SlimMotion } from '~/components/SlimMotion';
 import { TiTick } from 'react-icons/ti';
 import { layoutLessons } from '~/state/curriculum';
 import { AksharaIndexDialog } from '~/components/pages/learn/AksharaIndexDialog';
@@ -75,7 +76,9 @@ export default function LearnPageComponent(props: Props) {
 
   return (
     <JotaiProvider store={store} key={`learn_page`}>
-      <LearnPage {...props} />
+      <SlimMotion>
+        <LearnPage {...props} />
+      </SlimMotion>
     </JotaiProvider>
   );
 }
@@ -667,7 +670,7 @@ const LessonPracticeNotFound = ({
   varna: string | null;
   lessonText?: string;
 }) => (
-  <motion.div
+  <m.div
     initial={{ opacity: 0, y: 20 }}
     animate={{ opacity: 1, y: 0 }}
     exit={{ opacity: 0, y: -20 }}
@@ -678,7 +681,7 @@ const LessonPracticeNotFound = ({
       Practice for <span className="font-bold text-foreground">{varna ?? lessonText ?? ''}</span> is
       coming soon.
     </p>
-  </motion.div>
+  </m.div>
 );
 
 // oxlint-disable-next-line complexity -- Lesson composes transliteration, gesture, audio, and carousel state; split into hooks deferred
@@ -974,7 +977,7 @@ const Lesson = ({
                   <Practice.Completed>
                     {(restartPractice) => (
                       <div className="flex justify-center select-none">
-                        <motion.div
+                        <m.div
                           className={cn(
                             'flex items-center gap-2 rounded-full border border-emerald-200 bg-white/95 px-4 py-2 shadow-lg backdrop-blur-md sm:gap-3',
                             'dark:border-emerald-800 dark:bg-slate-900/95'
@@ -1002,13 +1005,13 @@ const Lesson = ({
                           >
                             <MdRefresh className="size-4" />
                           </Button>
-                        </motion.div>
+                        </m.div>
                       </div>
                     )}
                   </Practice.Completed>
                   {nextStep && (
                     <Practice.CanvasCenterCompleted>
-                      <motion.div
+                      <m.div
                         initial={{ scale: 0, opacity: 0 }}
                         animate={{ scale: 1, opacity: 1 }}
                         exit={{ scale: 0, opacity: 0 }}
@@ -1040,7 +1043,7 @@ const Lesson = ({
                           </span>
                           <MdArrowForward className="size-4 transition-transform group-hover:translate-x-0.5" />
                         </Button>
-                      </motion.div>
+                      </m.div>
                     </Practice.CanvasCenterCompleted>
                   )}
                   <Practice.NotFound>

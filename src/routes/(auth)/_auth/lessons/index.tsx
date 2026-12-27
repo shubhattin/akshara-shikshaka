@@ -15,7 +15,7 @@ import { Effect } from 'effect';
 import { getLessonCategories } from '~/api/routers/lesson_categories';
 import { runLoaderEffect } from '~/effect/run';
 import { useCallback, useState } from 'react';
-import { category_search_schema } from '~/hooks/useCategorySearchParam';
+import { parseCategorySearch } from '~/hooks/useCategorySearchParam';
 
 const loadLessonsIndex = Effect.fn('loadLessonsIndex')(function* () {
   const lang_id = get_lesson_lang_id_from_cookie(getCookie(LESSON_LANG_ID_COOKIE_KEY));
@@ -28,7 +28,7 @@ const loader$ = createServerFn({ method: 'GET' })
   .handler(() => runLoaderEffect(loadLessonsIndex()));
 
 export const Route = createFileRoute('/(auth)/_auth/lessons/')({
-  validateSearch: category_search_schema,
+  validateSearch: parseCategorySearch,
   loader: async () => await loader$(),
   head: () => routeHeadFromPageMeta({ title: 'Text Lessons' }),
   component: LessonsIndexRoute

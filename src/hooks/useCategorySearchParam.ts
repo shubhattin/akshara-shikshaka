@@ -1,9 +1,11 @@
 import { useEffect, useRef } from 'react';
-import { z } from 'zod';
+import { parseInteger } from '~/lib/parse_integer';
 
 /** `?category=<id>` on the admin lesson/gesture lists; `0` is "Uncategorized" */
-export const category_search_schema = z.object({
-  category: z.coerce.number().int().min(0).optional().catch(undefined)
+type CategorySearch = { category?: number };
+
+export const parseCategorySearch = (search: { category?: unknown }): CategorySearch => ({
+  category: parseInteger(search.category, 0)
 });
 
 /**

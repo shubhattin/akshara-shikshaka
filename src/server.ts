@@ -7,7 +7,6 @@ import {
 import { createServerEntry } from '@tanstack/react-start/server-entry';
 import type { Register } from '@tanstack/react-router';
 import { runWithRequest } from './effect/request_context';
-import { reportThrownError } from './effect/report_server_error';
 
 const startHandler = createStartHandler(defaultStreamHandler);
 
@@ -22,6 +21,8 @@ export default createServerEntry({
       try {
         return await startHandler(request, opts);
       } catch (cause: unknown) {
+        // loaded only now: Effect and PostHog stay out of the cold start of every page
+        const { reportThrownError } = await import('./effect/report_server_error');
         await reportThrownError(cause);
         return handleStartError(cause);
       }

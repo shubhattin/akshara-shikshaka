@@ -1,12 +1,12 @@
-import { code } from '@streamdown/code';
 import { Streamdown } from 'streamdown';
 import { GESTURE_EMBED_LANGUAGE } from '~/agents/gesture_embed';
 import { cn } from '~/lib/utils';
+import { codePlugin } from './code_plugin';
 import { GestureEmbedBlock } from './GestureEmbedBlock';
 
 /** Code highlighting, plus ```gesture fences drawn as gesture previews. */
 const plugins = {
-  code,
+  code: codePlugin,
   renderers: [{ language: GESTURE_EMBED_LANGUAGE, component: GestureEmbedBlock }]
 };
 

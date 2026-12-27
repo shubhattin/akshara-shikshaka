@@ -16,10 +16,9 @@ import { eq } from 'drizzle-orm';
 import { writeFile } from 'fs/promises';
 import { fileURLToPath } from 'url';
 import { dbMode, make_dir, take_input } from '~/tools/kry.server';
-import { StrokeColorSchema } from '~/tools/stroke_data/stroke_colors';
 import { z } from 'zod';
 import { legacyStrokeColorToId } from '~/tools/stroke_data/legacy_stroke_colors';
-import { GestureSchema } from '~/tools/stroke_data/types';
+import { GestureSchema, StrokeColorSchema } from '~/tools/stroke_data/schemas';
 import {
   agent_batch_items,
   agent_messages,

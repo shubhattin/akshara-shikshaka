@@ -3,7 +3,7 @@ import { DISPLAYED_SCRIPT_IDS } from '~/state/font_scripts';
 import { lang_list_obj, script_list_obj } from '~/state/lang_list';
 import type { lesson_categories, text_lessons } from '~/db/schema';
 import type { InferSelectModel } from 'drizzle-orm';
-import z from 'zod';
+import { parseInteger } from '~/lib/parse_integer';
 
 export type lesson_category_type = Omit<
   InferSelectModel<typeof lesson_categories>,
@@ -21,28 +21,9 @@ export const selected_category_id_atom = atom<number | null>(null);
 export const selected_lesson_id_atom = atom<number | null>(null);
 
 export const SAVED_COOKIES_KEY = {
-  script_id: {
-    key: 'saved_script_id',
-    schema: z.coerce
-      .number()
-      .int()
-      .positive()
-      .optional()
-      .nullable()
-      .transform((v) => {
-        if (v === null || v === undefined) return null;
-        if (!DISPLAYED_SCRIPT_IDS.includes(v)) return script_list_obj['Devanagari'];
-        return v;
-      })
-  },
-  category_id: {
-    key: 'saved_category_id',
-    schema: z.coerce.number().int().positive().optional().nullable()
-  },
-  lesson_id: {
-    key: 'saved_lesson_id',
-    schema: z.coerce.number().int().positive().optional().nullable()
-  }
+  script_id: { key: 'saved_script_id' },
+  category_id: { key: 'saved_category_id' },
+  lesson_id: { key: 'saved_lesson_id' }
 } as const;
 
 export async function saveLearnPageCookies(key: keyof typeof SAVED_COOKIES_KEY, value: any) {
@@ -50,17 +31,20 @@ export async function saveLearnPageCookies(key: keyof typeof SAVED_COOKIES_KEY, 
   cookie.set(SAVED_COOKIES_KEY[key].key, JSON.stringify(value), { expires: 365, path: '/' });
 }
 
-export function parseLearnPageCookie<K extends keyof typeof SAVED_COOKIES_KEY>(
-  key: K,
+/** The id saved in a cookie, or null when it is missing or invalid. */
+export function parseLearnPageCookie(
+  key: keyof typeof SAVED_COOKIES_KEY,
   cookieValue: string | undefined
-): z.infer<(typeof SAVED_COOKIES_KEY)[K]['schema']> {
+): number | null {
+  if (!cookieValue) return null;
+  let id: number | null;
   try {
-    const parsedValue = cookieValue ? JSON.parse(cookieValue) : null;
-    // SAFETY: intentional any cast for dynamic slot check - safe as slot is string literal union validated at runtime.
-    return SAVED_COOKIES_KEY[key].schema.parse(parsedValue) as any;
-    // the return type takes care of this so we dont have to manually cast the type
+    id = parseInteger(JSON.parse(cookieValue), 1) ?? null;
   } catch {
-    // SAFETY: intentional any cast for dynamic slot check - safe as slot is string literal union validated at runtime.
-    return null as any;
+    return null;
   }
+  if (key === 'script_id' && id !== null && !DISPLAYED_SCRIPT_IDS.includes(id)) {
+    return script_list_obj['Devanagari'];
+  }
+  return id;
 }

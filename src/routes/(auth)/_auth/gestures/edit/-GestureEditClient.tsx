@@ -11,15 +11,28 @@ import { useTRPC } from '~/api/client';
 import AddEditTextDataWrapper, {
   type text_data_type
 } from '~/components/pages/gesture_add_edit/AddEditTextGesture';
-import {
-  GestureAgentPanel,
-  type AgentPanelView
-} from '~/components/pages/agents/gesture_hub/GestureAgentPanel';
+import type { AgentPanelView } from '~/components/pages/agents/gesture_hub/GestureAgentPanel';
 import { useRefreshGesture } from '~/components/pages/agents/gesture_hub/use_refresh_gesture';
 import { Button } from '~/components/ui/button';
+import { Skeleton } from '~/components/ui/skeleton';
 import { Drawer, DrawerContent, DrawerTitle } from '~/components/ui/drawer';
 import { useMediaQuery } from '~/hooks/use_media_query';
 import { useStoredValue } from '~/hooks/use_stored_value';
+import { deferredComponent, usePreloadWhenIdle } from '~/lib/deferred_component';
+
+// The chat (AI SDK, markdown) weighs more than the editor: downloaded once the editor is up.
+const GestureAgentPanel = deferredComponent(
+  async () =>
+    (await import('~/components/pages/agents/gesture_hub/GestureAgentPanel')).GestureAgentPanel
+);
+
+/** The panel's own loading state, before its code is here. */
+const panelFallback = (
+  <div className="flex flex-col gap-2 px-3 py-3">
+    <Skeleton className="h-24 w-full" />
+    <Skeleton className="h-10 w-full" />
+  </div>
+);
 
 const WIDTH_KEY = 'gesture_agent_panel_width';
 const MIN_WIDTH = 360;
@@ -67,6 +80,7 @@ export default function GestureEditClient({
   const refreshGesture = useRefreshGesture();
   const docked = useMediaQuery('(min-width: 1024px)');
   const { width, handle } = usePanelWidth();
+  usePreloadWhenIdle(GestureAgentPanel);
   const dirty = useRef(false);
   const onDirtyChange = useCallback((value: boolean) => {
     dirty.current = value;
@@ -99,6 +113,7 @@ export default function GestureEditClient({
 
   const panel = agent ? (
     <GestureAgentPanel
+      fallback={panelFallback}
       gestureId={id}
       view={agent}
       onViewChange={setAgent}

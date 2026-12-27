@@ -1,5 +1,3 @@
-import { z } from 'zod';
-
 /**
  * Stroke colors are stored as one of these ids (never as hex). Each id is drawn with the shade that
  * `STROKE_THEMES` gives it for the active canvas theme, like a terminal color scheme.
@@ -52,6 +50,3 @@ export const resolveStrokeColor = (id: StrokeColorId, theme: StrokeThemeName): s
   STROKE_THEMES[theme][id];
 
 export const getUserGestureColor = (theme: StrokeThemeName): string => STROKE_THEMES[theme].userInk;
-
-/** A stored stroke color */
-export const StrokeColorSchema = z.enum(STROKE_COLOR_IDS);

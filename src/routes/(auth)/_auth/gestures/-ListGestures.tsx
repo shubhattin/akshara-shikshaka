@@ -40,8 +40,13 @@ import { TiEdit } from 'react-icons/ti';
 import { atomWithStorage } from 'jotai/utils';
 import { cn } from '~/lib/utils';
 import { buttonVariants } from '~/components/ui/button';
-import { GestureSheetDialog } from '~/components/pages/gesture_sheet/GestureSheetDialog';
+import { deferredComponent } from '~/lib/deferred_component';
 import { GestureCard, GestureCardSkeleton, type CardLayers } from './-GestureCard';
+
+const GestureSheetDialog = deferredComponent(
+  async () =>
+    (await import('~/components/pages/gesture_sheet/GestureSheetDialog')).GestureSheetDialog
+);
 
 type CategoryModel = Pick<InferSelectModel<typeof lesson_categories>, 'id' | 'name' | 'order'>;
 

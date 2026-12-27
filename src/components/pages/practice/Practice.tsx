@@ -25,7 +25,9 @@ import {
   type GesturePoints,
   type Gesture
 } from '~/tools/stroke_data/types';
-import { motion, useAnimationControls } from 'framer-motion';
+import { useAnimationControls } from 'framer-motion';
+import * as m from 'framer-motion/m';
+import { SlimMotion } from '~/components/SlimMotion';
 import { AiOutlineSignature } from 'react-icons/ai';
 import { atom, useAtom, useSetAtom } from 'jotai';
 import { useHydrateAtoms } from 'jotai/utils';
@@ -47,7 +49,7 @@ import { useTRPC } from '~/api/client';
 import { useMutation } from '@tanstack/react-query';
 import { useTurnstile } from 'react-turnstile';
 import TurnstileWidget, { TURNSTILE_ENABLED } from '~/components/Turnstile';
-import { deepCopy } from '~/tools/kry';
+import { deepCopy } from '~/tools/deep_copy';
 import { Button } from '~/components/ui/button';
 import { Skeleton } from '~/components/ui/skeleton';
 import { toast } from 'sonner';
@@ -60,8 +62,10 @@ const SCALING_FACTOR_FOR_WIDTH = 0.85;
 
 const PracticeKonvaCanvas = lazy(() => import('./PracticeCanvas'));
 
+// The placeholders are as big as the canvas will be (see SCALING_FACTOR_FOR_WIDTH), so nothing
+// below moves when it arrives; the skeleton also stands in for the canvas's 1.5px frame.
 const practiceCanvasFallback = (
-  <div className="flex h-[400px] w-[400px] max-w-[90vw] items-center justify-center rounded-[18.5px] bg-white dark:bg-slate-950" />
+  <div className="flex size-[min(400px,85vw)] items-center justify-center rounded-[18.5px] bg-white dark:bg-slate-950" />
 );
 
 type text_data_type = {
@@ -101,14 +105,14 @@ function PracticeWrapper(props: Props) {
   const showTurnstile = TURNSTILE_ENABLED && authReady && !isAuthed && !props.sandbox;
 
   return (
-    <>
+    <SlimMotion>
       <Practice {...props}>
         {
           /* SAFETY: children prop is ReactNode union - assertion narrows for Children.toArray iteration */ props.children as React.ReactNode
         }
       </Practice>
       {showTurnstile ? <TurnstileWidget setToken={setTurnstileToken} /> : null}
-    </>
+    </SlimMotion>
   );
 }
 
@@ -610,7 +614,7 @@ function Practice({ text_data, play_gesture_on_mount, sandbox, children }: Props
             )}
 
             {/* shakes on a miss; the frame inside keeps its own CSS transitions */}
-            <motion.div className="relative" animate={boardControls}>
+            <m.div className="relative" animate={boardControls}>
               {/* Option 4: Top-lit metallic glass bevel frame (satin light pad / obsidian-indigo bevel in dark) */}
               <div
                 className={cn(
@@ -630,7 +634,7 @@ function Practice({ text_data, play_gesture_on_mount, sandbox, children }: Props
                 </Suspense>
               </div>
               <MissRing missId={missId} />
-            </motion.div>
+            </m.div>
 
             {(canvasCurrentMode === 'none' || canvasCurrentMode === 'playing') && (
               <>
@@ -759,7 +763,7 @@ const PracticeCompletedDefault = () => {
   const { restartPractice } = usePracticeContext();
   return (
     <div className="flex justify-center">
-      <motion.div
+      <m.div
         className={cn(
           'flex items-center gap-4 rounded-lg border border-yellow-200 bg-white/95 px-5 py-3 shadow-lg backdrop-blur-xl',
           'dark:border-yellow-800 dark:bg-gray-900/95'
@@ -798,7 +802,7 @@ const PracticeCompletedDefault = () => {
           <MdArrowForward className="size-4" />
           Play Again
         </Button>
-      </motion.div>
+      </m.div>
     </div>
   );
 };
@@ -843,7 +847,7 @@ export const PracticeLoadingSkeleton = () => {
     <div className="space-y-4">
       <div className="flex justify-center">
         <div className="relative">
-          <Skeleton className="h-[400px] w-[400px] max-w-[90vw] rounded-[20px] border border-border/70" />
+          <Skeleton className="size-[calc(min(400px,85vw)+3px)] rounded-[20px] border border-border/70" />
           <Skeleton className="absolute top-3 left-3 h-8 w-8 rounded-full" />
           <Skeleton className="absolute top-3 right-3 h-8 w-8 rounded-full" />
         </div>

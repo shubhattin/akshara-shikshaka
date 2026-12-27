@@ -1,14 +1,18 @@
 import { createFileRoute } from '@tanstack/react-router';
-import { z } from 'zod';
 import { NewChatPanel } from '~/components/pages/agents/NewChatPanel';
+import { parseInteger } from '~/lib/parse_integer';
 
-const new_chat_search_schema = z.object({
+type NewChatSearch = {
   /** Start a chat focused on this gesture (from its hub or the editor) */
-  focus: z.coerce.number().int().positive().optional()
+  focus?: number;
+};
+
+const parseNewChatSearch = (search: { focus?: unknown }): NewChatSearch => ({
+  focus: parseInteger(search.focus, 1)
 });
 
 export const Route = createFileRoute('/admin/agents/')({
-  validateSearch: new_chat_search_schema,
+  validateSearch: parseNewChatSearch,
   component: RouteComponent
 });
 

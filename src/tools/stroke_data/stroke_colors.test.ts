@@ -2,12 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   STROKE_COLOR_IDS,
   STROKE_THEMES,
-  StrokeColorSchema,
   getUserGestureColor,
   resolveStrokeColor
 } from './stroke_colors';
 import { legacyStrokeColorToId } from './legacy_stroke_colors';
-import { GestureSchema } from './types';
+import { GestureSchema, StrokeColorSchema } from './schemas';
 
 describe('stroke_colors', () => {
   it('resolves every color id from the theme table', () => {

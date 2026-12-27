@@ -15,7 +15,10 @@ const config = defineConfig(({ mode }) => {
   return {
     // Nitro serves static assets from here; the sitemap plugin writes to build.outDir.
     build: {
-      outDir: '.output/public'
+      outDir: '.output/public',
+      // Font subsets stay files, fetched only by pages with characters in their unicode-range,
+      // rather than base64 in the stylesheet that blocks every first render.
+      assetsInlineLimit: (file) => (/\.woff2?$/.test(file) ? false : undefined)
     },
     resolve: {
       tsconfigPaths: true
@@ -28,12 +31,38 @@ const config = defineConfig(({ mode }) => {
     plugins: [
       devtools(),
       tailwindcss(),
-      tanstackStart(),
+      tanstackStart({
+        router: {
+          codeSplittingOptions: {
+            // Route files are in every page's first download. The admin routes' loaders call server
+            // functions, whose client runtime (seroval) public pages never use.
+            splitBehavior: ({ routeId }) =>
+              routeId.startsWith('/(auth)/_auth/')
+                ? [['loader'], ['component'], ['errorComponent'], ['notFoundComponent']]
+                : undefined
+          }
+        }
+      }),
       nitro({
-        // Vite 8.2 + Nitro splits the SSR service into a chunk that re-exports
-        // an undeclared `ssr_exports`, which 500s every request.
+        // Server code stays split, so a cold start parses only what the request needs. Needs
+        // Rolldown >= 1.2.7 (Vite >= 8.2.6): older ones emit an SSR chunk that re-exports an
+        // undeclared `ssr_exports`, which 500s every request.
         // https://github.com/TanStack/router/issues/8031
-        inlineDynamicImports: true,
+        rolldownConfig: {
+          output: {
+            codeSplitting: {
+              groups: [
+                // Nitro groups libraries by package and lets each take its dependencies along:
+                // without this, React lands in the AI SDK's chunk and every page loads both.
+                {
+                  name: '_libs/react',
+                  test: /node_modules[/\\](?:react|react-dom|scheduler)[/\\]/,
+                  priority: 1
+                }
+              ]
+            }
+          }
+        },
         // Agent replies (chat and batch runs) outlive the 300 s default: this route pattern gets
         // its own Vercel function. Keep in sync with AGENT_FUNCTION_MAX_SECONDS (~/agents/batch).
         vercel: {

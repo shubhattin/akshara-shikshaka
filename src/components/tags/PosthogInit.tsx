@@ -1,6 +1,7 @@
 'use client';
 
-import { type PostHog } from 'posthog-js';
+import type { PostHog } from 'posthog-js';
+import { createClientOnlyFn } from '@tanstack/react-start';
 import { useEffect } from 'react';
 import { useSession } from '~/lib/auth-client';
 
@@ -15,10 +16,13 @@ const posthogEnabled = () =>
   Boolean(import.meta.env.VITE_POSTHOG_KEY) &&
   Boolean(import.meta.env.VITE_POSTHOG_URL);
 
+/** Client-only so the server build leaves posthog-js out. */
+const import_posthog = createClientOnlyFn(() => import('posthog-js'));
+
 export const load_posthog = async (func?: (posthog: PostHog) => void) => {
   if (!posthogEnabled()) return;
 
-  const posthog = await import('posthog-js');
+  const posthog = await import_posthog();
   if (func) {
     func(posthog.default);
   }

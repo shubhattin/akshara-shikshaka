@@ -1,18 +1,19 @@
 import { useEffect } from 'react';
-import { z } from 'zod';
 import { createFileRoute, Link } from '@tanstack/react-router';
 import { CheckCircle2, CircleAlert } from 'lucide-react';
-import { AUTH_POPUP_CHANNEL } from '~/lib/popup_sign_in';
+import { AUTH_POPUP_CHANNEL, type AuthPopupMessage } from '~/lib/popup_sign_in';
 import { Button } from '~/components/ui/button';
 
 /** better-auth appends `error`; our errorCallbackURL adds `status=error`. */
-const popup_done_search_schema = z.object({
-  status: z.string().optional(),
-  error: z.string().optional()
+type PopupDoneSearch = { status?: string; error?: string };
+
+const parsePopupDoneSearch = (search: { status?: unknown; error?: unknown }): PopupDoneSearch => ({
+  status: search.status === undefined ? undefined : String(search.status),
+  error: search.error === undefined ? undefined : String(search.error)
 });
 
 export const Route = createFileRoute('/auth/popup-done')({
-  validateSearch: popup_done_search_schema,
+  validateSearch: parsePopupDoneSearch,
   head: () => ({
     meta: [{ title: 'Signing in…' }, { name: 'robots', content: 'noindex' }]
   }),
@@ -30,7 +31,7 @@ function AuthPopupDone() {
   useEffect(() => {
     try {
       const channel = new BroadcastChannel(AUTH_POPUP_CHANNEL);
-      channel.postMessage({ type: failed ? 'error' : 'signed_in' });
+      channel.postMessage({ type: failed ? 'error' : 'signed_in' } satisfies AuthPopupMessage);
       channel.close();
     } catch {
       // Old browser — the opener refreshes on focus instead.

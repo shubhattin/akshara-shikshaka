@@ -45,6 +45,7 @@ import * as m from 'framer-motion/m';
 import { SlimMotion } from '~/components/SlimMotion';
 import { TiTick } from 'react-icons/ti';
 import { layoutLessons } from '~/state/curriculum';
+import { WordInfoPopover } from '~/components/pages/learn/WordInfoPopover';
 import { AksharaIndexDialog } from '~/components/pages/learn/AksharaIndexDialog';
 import {
   LearnWalkthrough,
@@ -929,7 +930,22 @@ const Lesson = ({
                             )}
                           </button>
                         ) : null}
+                        <WordInfoPopover
+                          word={w.word}
+                          word_shown={wordsTransliterated[idx] ?? w.word}
+                          text_en={w.text_en}
+                          image_url={
+                            imageKey && cloudfrontUrl ? `${cloudfrontUrl}/${imageKey}` : null
+                          }
+                          script_font_class={scriptFontClass}
+                          audio={
+                            audioKey
+                              ? { is_playing: isPlaying, toggle: () => togglePlay(idx, audioKey) }
+                              : undefined
+                          }
+                        />
                       </div>
+                      <p className="w-full truncate text-xs text-muted-foreground">{w.text_en}</p>
                       {imageKey && import.meta.env.VITE_AWS_CLOUDFRONT_URL ? (
                         <WordIllustration
                           key={imageKey}

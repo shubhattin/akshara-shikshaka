@@ -92,6 +92,7 @@ Fill in your environmental variables:
 | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`         | Credentials for S3 bucket asset storage.                  |
 | `AWS_S3_FILES_BUCKET_NAME` / `AWS_REGION`             | Target S3 bucket name and its AWS region.                 |
 | `VITE_AWS_CLOUDFRONT_URL`                             | CloudFront Distribution URL linked to your S3 bucket.     |
+| `VITE_TOOLS_URL`                                      | Optional: Sanskrit tools site, for dictionary links.      |
 | `OPENAI_API_KEY` / `AI_GATEWAY_API_KEY`               | OpenAI key; AI Gateway key (local only, OIDC on Vercel).  |
 | `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` | Upstash Redis credentials for caching.                    |
 | `VITE_BASE_URL` / `VITE_BETTER_AUTH_URL`              | Host addresses for application and Better Auth endpoints. |

@@ -40,7 +40,8 @@ const category_lesson_list = createCache({
 });
 
 const text_lesson_info = createCache({
-  keyPrefix: 'text_lesson_info',
+  // v2: words carry `text_en`
+  keyPrefix: 'text_lesson_info_v2',
   schema: z.object({
     lesson_id: z.int()
   }),
@@ -73,6 +74,7 @@ const text_lesson_info = createCache({
             columns: {
               id: true,
               word: true,
+              text_en: true,
               order: true
             },
             orderBy: (tbl, { asc }) => [asc(tbl.order)],

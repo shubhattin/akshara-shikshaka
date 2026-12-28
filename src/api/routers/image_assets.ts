@@ -21,6 +21,7 @@ export const makeUploadImageAsset = Effect.fn('makeUploadImageAsset')(function* 
   lang_id: number;
   word_script_id: number;
   word: string;
+  text_en: string;
   existing_image_prompt?: string;
 }) {
   const ai = yield* AiProvider;
@@ -37,6 +38,7 @@ export const makeUploadImageAsset = Effect.fn('makeUploadImageAsset')(function* 
       })
     : yield* ai.generatePromptMetadata({
         word: input.word,
+        textEn: input.text_en,
         lang,
         wordScript: word_script
       });
@@ -55,7 +57,7 @@ export const makeUploadImageAsset = Effect.fn('makeUploadImageAsset')(function* 
     prompt: image_prompt,
     size: '1024x1024',
     aspectRatio: '1:1',
-    quality: 'low'
+    quality: 'medium'
   });
   yield* Effect.logInfo('image generated');
 
@@ -288,6 +290,7 @@ const make_upload_image_asset_route = protectedAdminProcedure
       lang_id: z.int(),
       word_script_id: z.int(),
       word: z.string(),
+      text_en: z.string().trim().min(1),
       existing_image_prompt: z.string().optional()
     })
   )

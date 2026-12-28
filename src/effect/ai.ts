@@ -23,6 +23,9 @@ const VOICE_TYPE_LIST = [
 export type VoiceType = (typeof VOICE_TYPE_LIST)[number];
 export const VoiceTypeEnum = z.enum(VOICE_TYPE_LIST);
 
+/** OpenAI's own model ID. */
+const IMAGE_MODEL = 'gpt-image-2.5-sunburst' as const;
+
 const promptFileMetaSchema = z.object({
   file_name: z
     .string()
@@ -48,22 +51,34 @@ const EXISTING_PROMPT_SYSTEM =
 
 const IMAGE_PROMPT_SYSTEM = `
 You have to generate an image prompt, file name and description for the word provided. 
+The word comes with its English meaning. The meaning decides what the image shows: draw exactly that sense, and not any other sense the word can have. 
+If there are several comma separated meanings, draw the first one and use the others only to make it clearer. Base the file name and description on the meaning too. 
 Keep the image prompt, file names and description in Indian context even if in English. Use Indian concepts and Visualizations for the Words provided for respective Indian Languages. 
 Only include references to Hindu Dharma, lifestyle, cities, culture, traditions, kings, etc and Indian culture in the image prompt. 
+If the image shows a male person or deity (eg: ईश्वरः, आदित्यः, ऋषिः), he must look clearly male, with a masculine face, build, clothes and ornaments, as the image model often makes male deities look feminine. State this in the image prompt too. A female person or deity must look clearly female in the same way. 
 There can be helping objects in the image alongside with the image describing the main word, But the focus should be only the main word's image 
-The image should be in picture book style, image used for illustations in books. No text should be added to the image. 
-So Generate an image prompt and a file name for the provided word which we can then feed into gpt-image-1 model to generate the image. 
-As the model GPT-Image-2 can understand the details well, so also include the deatils provided here in the image prompt alongside the prompt generated. 
+The image should be in picture book style, image used for illustations in books. 
+No text should be added to the image: no letters, words or digits of any script, also not on books, boards, signs or in the background, as the image model often draws Indian letters wrong. State this in the image prompt too. 
+If the meaning is itself a letter or a sound, show someone writing or reciting without any letter being visible. 
+So Generate an image prompt and a file name for the provided word which we can then feed into the GPT-Image-2.5 model to generate the image. 
+As the model GPT-Image-2.5 can understand the details well, so also include the deatils provided here in the image prompt alongside the prompt generated. 
 Generate the image prompt, file name and description for the word as per the details provided above. These are the word details
 ` as const;
 
-const imagePromptUserMessage = (input: { word: string; lang: string; wordScript: string }) =>
-  `The word is "${input.word}" in the language ${input.lang}, the word provided is written in script ${input.wordScript}.`;
+const imagePromptUserMessage = (input: {
+  word: string;
+  textEn: string;
+  lang: string;
+  wordScript: string;
+}) =>
+  `The word is "${input.word}" in the language ${input.lang}, the word provided is written in script ${input.wordScript}. Its meaning in English is "${input.textEn}".`;
 
 export type GeneratePromptMetadataInput =
   | { readonly existingImagePrompt: string }
   | {
       readonly word: string;
+      /** English meaning of the word (`text_lesson_words.text_en`): what the image shows. */
+      readonly textEn: string;
       readonly lang: string;
       readonly wordScript: string;
     };
@@ -171,13 +186,13 @@ export class AiProvider extends Context.Service<
           tryAi('generateImage', 'openai', async () => {
             const { generateImage } = await import('ai');
             const generated = await generateImage({
-              model: openai.imageModel('gpt-image-2'),
+              model: openai.imageModel(IMAGE_MODEL),
               prompt: input.prompt,
               size: input.size ?? '1024x1024',
               aspectRatio: input.aspectRatio ?? '1:1',
               providerOptions: {
                 openai: {
-                  quality: input.quality ?? 'low'
+                  quality: input.quality ?? 'medium'
                 } satisfies OpenAIImageModelGenerationOptions
               }
             });

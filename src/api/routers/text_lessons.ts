@@ -39,6 +39,7 @@ export const addTextLesson = Effect.fn('addTextLesson')(function* (input: {
   text_key: string;
   words: Array<{
     word: string;
+    text_en: string;
     order: number;
     image_id: number | null;
     audio_id: number | null;
@@ -123,6 +124,7 @@ export const updateTextLesson = Effect.fn('updateTextLesson')(function* (input: 
   words: Array<{
     id?: number;
     word: string;
+    text_en: string;
     order: number;
     image_id: number | null;
     audio_id: number | null;
@@ -179,6 +181,7 @@ export const updateTextLesson = Effect.fn('updateTextLesson')(function* (input: 
         UPDATE ${text_lesson_words} AS t
         SET
           word = v.word,
+          text_en = v.text_en,
           "order" = v."order",
           image_id = v.image_id,
           audio_id = v.audio_id,
@@ -186,10 +189,10 @@ export const updateTextLesson = Effect.fn('updateTextLesson')(function* (input: 
         FROM (VALUES ${sql.join(
           to_update_words.map(
             (word) =>
-              sql`(${word.id}::int, ${word.word}::text, ${word.order}::smallint, ${word.image_id}::int, ${word.audio_id}::int)`
+              sql`(${word.id}::int, ${word.word}::text, ${word.text_en}::text, ${word.order}::smallint, ${word.image_id}::int, ${word.audio_id}::int)`
           ),
           sql`, `
-        )}) AS v(id, word, "order", image_id, audio_id)
+        )}) AS v(id, word, text_en, "order", image_id, audio_id)
         WHERE t.id = v.id
           AND t.text_lesson_id = ${id}
       `);
@@ -335,6 +338,8 @@ const getVisibleTextLessonInfo = (
     )
   );
 
+const word_text_en_schema = z.string().trim().min(1);
+
 const add_text_lesson_route = protectedAdminProcedure
   .input(
     z.object({
@@ -352,7 +357,9 @@ const add_text_lesson_route = protectedAdminProcedure
         created_at: true,
         updated_at: true,
         text_lesson_id: true
-      }).array()
+      })
+        .extend({ text_en: word_text_en_schema })
+        .array()
     })
   )
   .output(
@@ -378,7 +385,8 @@ const update_text_lesson_route = protectedAdminProcedure
         text_lesson_id: true
       })
         .extend({
-          id: z.int().optional()
+          id: z.int().optional(),
+          text_en: word_text_en_schema
         })
         .array()
     })

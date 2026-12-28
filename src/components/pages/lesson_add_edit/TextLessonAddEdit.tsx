@@ -5,6 +5,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { IoMdAdd } from 'react-icons/io';
 import { MdClose, MdDeleteOutline, MdDragHandle, MdEdit } from 'react-icons/md';
 import { RiImageAddLine } from 'react-icons/ri';
+import { BookOpenText } from 'lucide-react';
+import { dictionarySearchUrl } from '~/util/dictionary_link';
 import { toast } from 'sonner';
 import { useTRPC } from '~/api/client';
 import {
@@ -371,6 +373,10 @@ const LessonWords = ({ lesson_id }: { lesson_id: number }) => {
     setWords((prev) => prev.map((w) => (w.order === order ? { ...w, word: value } : w)));
   };
 
+  const handleTextEnChange = (order: number, value: string) => {
+    setWords((prev) => prev.map((w) => (w.order === order ? { ...w, text_en: value } : w)));
+  };
+
   const handleDelete = (order: number) => {
     setWords((prev) =>
       prev.filter((w) => w.order !== order).map((w, idx) => ({ ...w, order: idx + 1 }))
@@ -383,6 +389,7 @@ const LessonWords = ({ lesson_id }: { lesson_id: number }) => {
       // SAFETY: validated at boundary - type assertion is safe based on prior schema check.
       {
         word: '',
+        text_en: '',
         order: prev.length + 1,
         image_id: null,
         audio_id: null
@@ -404,6 +411,7 @@ const LessonWords = ({ lesson_id }: { lesson_id: number }) => {
                   key={w.order}
                   wordItem={w}
                   onChange={handleWordChange}
+                  onTextEnChange={handleTextEnChange}
                   onDelete={handleDelete}
                   lesson_id={lesson_id}
                 />
@@ -422,6 +430,7 @@ const LessonWords = ({ lesson_id }: { lesson_id: number }) => {
                 <MdDragHandle className="h-4 w-4 text-muted-foreground" />
               </div>
               <Input value={w.word} readOnly className="w-32" />
+              <Input value={w.text_en} readOnly className="w-40" />
               <Button size="sm" variant="ghost" className="h-6 w-6 p-0" disabled>
                 <MdDeleteOutline className="h-3 w-3" />
               </Button>
@@ -440,15 +449,24 @@ const LessonWords = ({ lesson_id }: { lesson_id: number }) => {
 type SortableWordItemProps = {
   wordItem: text_lesson_word_type;
   onChange: (order: number, value: string) => void;
+  onTextEnChange: (order: number, value: string) => void;
   onDelete: (order: number) => void;
   lesson_id: number;
 };
 
 // oxlint-disable-next-line complexity -- SortableWordItem composes drag, media, and audio states; split into smaller subcomponents deferred
-function SortableWordItem({ wordItem, onChange, onDelete, lesson_id }: SortableWordItemProps) {
+function SortableWordItem({
+  wordItem,
+  onChange,
+  onTextEnChange,
+  onDelete,
+  lesson_id
+}: SortableWordItemProps) {
   const trpc = useTRPC();
   const base_word_script_id = useAtomValue(base_word_script_id_atom);
   const wordHistory = useHistoryTextField();
+  const textEnHistory = useHistoryTextField();
+  const dictionary_url = dictionarySearchUrl(wordItem.word);
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: wordItem.order.toString()
   });
@@ -574,6 +592,27 @@ function SortableWordItem({ wordItem, onChange, onDelete, lesson_id }: SortableW
         onKeyDown={(e) => clearTypingContextOnKeyDown(e, ctx)}
         className="w-32"
       />
+      <Input
+        value={wordItem.text_en}
+        onFocus={textEnHistory.onFocus}
+        onChange={(e) => onTextEnChange(wordItem.order, e.target.value)}
+        onBlur={textEnHistory.onBlur}
+        placeholder="English meaning"
+        aria-label={`English meaning of ${wordItem.word}`}
+        className="w-40"
+      />
+      {dictionary_url && (
+        <a
+          href={dictionary_url}
+          target="_blank"
+          rel="noopener noreferrer"
+          title="Look up in the dictionary"
+          aria-label={`Look up ${wordItem.word} in the dictionary`}
+          className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+        >
+          <BookOpenText className="size-4" />
+        </a>
+      )}
       <Button
         size="sm"
         variant="ghost"
@@ -866,6 +905,10 @@ const SaveEditMode = ({
   );
 
   const handleSave = () => {
+    if (words.some((w) => w.text_en.trim().length === 0)) {
+      toast.error('Every word needs an English meaning');
+      return;
+    }
     beginSave();
     const submittedWords = words;
     update_text_data_mut.mutate(

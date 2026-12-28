@@ -1,7 +1,13 @@
 import { ExternalLink, Info } from 'lucide-react';
 import { HiSpeakerWave } from 'react-icons/hi2';
 import { MdStop } from 'react-icons/md';
-import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '~/components/ui/popover';
+import {
+  Popover,
+  PopoverContent,
+  PopoverDescription,
+  PopoverTitle,
+  PopoverTrigger
+} from '~/components/ui/popover';
 import { cn } from '~/lib/utils';
 import { dictionarySearchUrl } from '~/util/dictionary_link';
 
@@ -32,13 +38,20 @@ export function WordInfoPopover({
     <Popover>
       <PopoverTrigger
         aria-label={`About ${word_shown}`}
-        className="inline-flex size-6.5 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        className="inline-flex size-6.5 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
       >
         <Info className="size-3.5" />
       </PopoverTrigger>
       <PopoverContent className="w-60 p-3">
         {image_url ? (
-          <img src={image_url} alt="" className="aspect-square w-full rounded-md object-contain" />
+          <img
+            src={image_url}
+            alt=""
+            onError={(e) => {
+              e.currentTarget.hidden = true;
+            }}
+            className="aspect-square w-full rounded-md object-contain"
+          />
         ) : null}
         <div className="space-y-1">
           <div className="flex items-center gap-2">
@@ -60,7 +73,9 @@ export function WordInfoPopover({
               </button>
             ) : null}
           </div>
-          <p className="text-sm wrap-break-word">{text_en}</p>
+          <PopoverDescription className="text-sm wrap-break-word text-foreground">
+            {text_en}
+          </PopoverDescription>
         </div>
         {dictionary_url ? (
           <a

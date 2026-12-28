@@ -930,6 +930,12 @@ const Lesson = ({
                             )}
                           </button>
                         ) : null}
+                      </div>
+                      {/* not beside the word: on phones a long word leaves no room for a second button */}
+                      <div className="flex w-full min-w-0 items-center justify-center gap-0.5">
+                        <p title={w.text_en} className="truncate text-xs text-muted-foreground">
+                          {w.text_en}
+                        </p>
                         <WordInfoPopover
                           word={w.word}
                           word_shown={wordsTransliterated[idx] ?? w.word}
@@ -945,7 +951,6 @@ const Lesson = ({
                           }
                         />
                       </div>
-                      <p className="w-full truncate text-xs text-muted-foreground">{w.text_en}</p>
                       {imageKey && import.meta.env.VITE_AWS_CLOUDFRONT_URL ? (
                         <WordIllustration
                           key={imageKey}
@@ -1123,6 +1128,7 @@ const LOADING_SKELETONS = {
             <Skeleton className="h-5 w-16" />
             <Skeleton className="size-5 rounded-full" />
           </div>
+          <Skeleton className="mx-auto mb-2 h-3 w-20" />
           <Skeleton className="mx-auto size-16 rounded-lg sm:size-20" />
         </div>
       </CarouselItem>

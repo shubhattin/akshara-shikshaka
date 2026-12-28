@@ -128,14 +128,15 @@ describe('image upload workflow', () => {
       "goldsmith's scale (एषणिका)"
     );
     expect(buildWordImageDescription({ word: 'अग्निः', textEn: '   ' })).toBe('अग्निः');
-    expect(
-      buildWordImagePrompt({
-        word: 'उदरम्',
-        textEn: 'belly, stomach',
-        lang: 'Sanskrit',
-        wordScript: 'Devanagari'
-      })
-    ).toContain('never a pregnancy pose');
+    const prompt = buildWordImagePrompt({
+      word: 'उदरम्',
+      textEn: 'belly, stomach',
+      lang: 'Sanskrit',
+      wordScript: 'Devanagari'
+    });
+    expect(prompt).toContain('never a pregnancy pose');
+    expect(prompt).toContain('gilded wooden palm-leaf plaque');
+    expect(prompt).not.toContain('reciting aloud');
   });
 
   it.effect('trims outer transparent margin to maximize icon space utilization', () =>

@@ -5,7 +5,7 @@
  * Convention: every model string declared as `const NAME = '…' as const;` in this file is a
  * Vercel AI Gateway model ID, passed to `AiProvider.gatewayModel` or `gateway.*Model(...)`. Keep
  * gateway IDs here, so switching provider or model means changing one place. (Direct OpenAI calls,
- * such as `gpt-4o-mini-tts`, `gpt-image-2` and the embeddings, use OpenAI's own IDs and stay in
+ * such as `gpt-4o-mini-tts`, `gpt-image-2.5-sunburst` and the embeddings, use OpenAI's own IDs and stay in
  * `src/effect/ai.ts`.)
  */
 

@@ -1,0 +1,1 @@
+ALTER TABLE "text_lesson_words" ADD COLUMN "text_en" text NOT NULL;

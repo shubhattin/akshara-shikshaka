@@ -1,4 +1,5 @@
 'use client';
+import { WORD_IMAGE_SIZE } from '~/constants';
 import { useTRPC } from '~/api/client';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '~/components/ui/tabs';
 import { useEffect, useMemo, useState } from 'react';
@@ -154,8 +155,8 @@ const ImageList = () => {
                           id: item.id,
                           description: item.description,
                           s3_key: item.s3_key,
-                          height: 256,
-                          width: 256
+                          height: item.height,
+                          width: item.width
                         });
                       }
                     }}
@@ -240,8 +241,8 @@ const ImageCreation = ({ wordItem }: Props) => {
             id: data.id,
             description: data.description,
             s3_key: data.s3_key,
-            height: 256,
-            width: 256
+            height: WORD_IMAGE_SIZE,
+            width: WORD_IMAGE_SIZE
           });
           setImagePrompt(data.image_prompt);
           queryClient.invalidateQueries(trpc.image_assets.list_image_assets.queryFilter());
@@ -252,11 +253,14 @@ const ImageCreation = ({ wordItem }: Props) => {
   const lang_id = useAtomValue(lang_id_atom);
   const word_script_id = useAtomValue(base_word_script_id_atom);
 
+  const hasMeaning = wordItem.text_en.trim().length > 0;
+
   const handleCreateImage = (existingPrompt?: string) => {
     setSelectedImage(null);
     create_image_mut.reset();
     create_image_mut.mutate({
       word: wordItem.word,
+      text_en: wordItem.text_en,
       lang_id: lang_id,
       word_script_id: word_script_id,
       existing_image_prompt: existingPrompt || imagePrompt || undefined
@@ -333,7 +337,7 @@ const ImageCreation = ({ wordItem }: Props) => {
           <Button
             className="gap-4 text-lg font-semibold text-amber-600 dark:text-amber-400"
             variant={'outline'}
-            disabled={create_image_mut.isPending}
+            disabled={create_image_mut.isPending || !hasMeaning}
             onClick={() => handleCreateImage()}
           >
             <FaImage className="size-7 text-sky-600 dark:text-sky-500" />
@@ -341,6 +345,11 @@ const ImageCreation = ({ wordItem }: Props) => {
           </Button>
         )}
       </div>
+      {!hasMeaning && (
+        <p className="text-sm text-muted-foreground">
+          Add the English meaning of the word first, the image is made from it.
+        </p>
+      )}
       {create_image_mut.isPending && (
         <div className="flex flex-col items-center justify-center space-y-4">
           <Skeleton className="h-64 w-64 shrink-0 rounded border border-border bg-secondary/60" />

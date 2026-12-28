@@ -6,7 +6,7 @@ import { dev_delay } from '~/tools/delay';
 import { asc, count, desc, eq, ilike } from 'drizzle-orm';
 import { image_assets } from '~/db/schema';
 import { get_lang_from_id, get_script_from_id } from '~/state/lang_list';
-import { PROJECT_S3_ALIAS } from '~/constants';
+import { PROJECT_S3_ALIAS, WORD_IMAGE_SIZE } from '~/constants';
 import { AiProvider } from '~/effect/ai';
 import { ImageProcessor } from '~/effect/image';
 import { ObjectStorage } from '~/effect/storage';
@@ -15,12 +15,11 @@ import { CACHE, invalidateAndRefreshCache } from '~/util/cache.server/cache_load
 import { BadRequestError, DatabaseError } from '~/effect/errors';
 import { reportSwallowedEffect } from '~/effect/posthog_error';
 
-const IMAGE_DIMENSIONS = 256;
-
 export const makeUploadImageAsset = Effect.fn('makeUploadImageAsset')(function* (input: {
   lang_id: number;
   word_script_id: number;
   word: string;
+  text_en: string;
   existing_image_prompt?: string;
 }) {
   const ai = yield* AiProvider;
@@ -37,6 +36,7 @@ export const makeUploadImageAsset = Effect.fn('makeUploadImageAsset')(function* 
       })
     : yield* ai.generatePromptMetadata({
         word: input.word,
+        textEn: input.text_en,
         lang,
         wordScript: word_script
       });
@@ -55,15 +55,15 @@ export const makeUploadImageAsset = Effect.fn('makeUploadImageAsset')(function* 
     prompt: image_prompt,
     size: '1024x1024',
     aspectRatio: '1:1',
-    quality: 'low'
+    quality: 'medium'
   });
   yield* Effect.logInfo('image generated');
 
   const image_buffer = Buffer.from(generated_image.base64, 'base64');
   const resized_image_buffer = yield* images.resizeImage(
     image_buffer,
-    IMAGE_DIMENSIONS,
-    IMAGE_DIMENSIONS
+    WORD_IMAGE_SIZE,
+    WORD_IMAGE_SIZE
   );
   yield* Effect.logInfo('image resized/compressed');
 
@@ -95,8 +95,8 @@ export const makeUploadImageAsset = Effect.fn('makeUploadImageAsset')(function* 
       .insert(image_assets)
       .values({
         description,
-        width: IMAGE_DIMENSIONS,
-        height: IMAGE_DIMENSIONS,
+        width: WORD_IMAGE_SIZE,
+        height: WORD_IMAGE_SIZE,
         s3_key: s3_image_key
       })
       .returning();
@@ -288,6 +288,7 @@ const make_upload_image_asset_route = protectedAdminProcedure
       lang_id: z.int(),
       word_script_id: z.int(),
       word: z.string(),
+      text_en: z.string().trim().min(1),
       existing_image_prompt: z.string().optional()
     })
   )

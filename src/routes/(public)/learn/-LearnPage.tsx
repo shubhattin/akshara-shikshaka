@@ -45,6 +45,7 @@ import * as m from 'framer-motion/m';
 import { SlimMotion } from '~/components/SlimMotion';
 import { TiTick } from 'react-icons/ti';
 import { layoutLessons } from '~/state/curriculum';
+import { WordInfoPopover } from '~/components/pages/learn/WordInfoPopover';
 import { AksharaIndexDialog } from '~/components/pages/learn/AksharaIndexDialog';
 import {
   LearnWalkthrough,
@@ -930,6 +931,26 @@ const Lesson = ({
                           </button>
                         ) : null}
                       </div>
+                      {/* not beside the word: on phones a long word leaves no room for a second button */}
+                      <div className="flex w-full min-w-0 items-center justify-center gap-0.5">
+                        <p title={w.text_en} className="truncate text-xs text-muted-foreground">
+                          {w.text_en}
+                        </p>
+                        <WordInfoPopover
+                          word={w.word}
+                          word_shown={wordsTransliterated[idx] ?? w.word}
+                          text_en={w.text_en}
+                          image_url={
+                            imageKey && cloudfrontUrl ? `${cloudfrontUrl}/${imageKey}` : null
+                          }
+                          script_font_class={scriptFontClass}
+                          audio={
+                            audioKey
+                              ? { is_playing: isPlaying, toggle: () => togglePlay(idx, audioKey) }
+                              : undefined
+                          }
+                        />
+                      </div>
                       {imageKey && import.meta.env.VITE_AWS_CLOUDFRONT_URL ? (
                         <WordIllustration
                           key={imageKey}
@@ -1107,6 +1128,7 @@ const LOADING_SKELETONS = {
             <Skeleton className="h-5 w-16" />
             <Skeleton className="size-5 rounded-full" />
           </div>
+          <Skeleton className="mx-auto mb-2 h-3 w-20" />
           <Skeleton className="mx-auto size-16 rounded-lg sm:size-20" />
         </div>
       </CarouselItem>

@@ -181,6 +181,8 @@ export const text_lesson_words = pgTable('text_lesson_words', {
     .references(() => text_lessons.id, { onDelete: 'cascade' }),
   // ^ auto delete on text lessons deletion
   word: text().notNull(),
+  text_en: text().notNull(),
+  // ^ short English meaning of the word, a few comma separated ones only when needed
   order: smallint().notNull(),
   created_at: timestamp().notNull().defaultNow(),
   updated_at: timestamp()

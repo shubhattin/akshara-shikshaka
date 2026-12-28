@@ -1,6 +1,6 @@
 import { Effect, Exit, Layer } from 'effect';
 import { describe, expect, it } from '@effect/vitest';
-import { AiProvider } from '~/effect/ai';
+import { AiProvider, type GeneratePromptMetadataInput } from '~/effect/ai';
 import { ObjectStorage } from '~/effect/storage';
 import { Database } from '~/effect/database';
 import { ImageProcessor } from '~/effect/image';
@@ -56,6 +56,43 @@ const agentImagesUnused = {
 };
 
 describe('image upload workflow', () => {
+  it.effect('makes the image prompt from the word and its English meaning', () =>
+    Effect.gen(function* () {
+      const ai = yield* AiProvider;
+      const prompt_inputs: GeneratePromptMetadataInput[] = [];
+      const AiSpy = Layer.succeed(AiProvider)({
+        ...ai,
+        generatePromptMetadata: (input) => {
+          prompt_inputs.push(input);
+          return ai.generatePromptMetadata(input);
+        }
+      });
+      const StorageFail = Layer.succeed(ObjectStorage)({
+        uploadAssetFile: () =>
+          Effect.fail(
+            StorageError.make({ operation: 'uploadAssetFile', key: 'x', cause: new Error('fail') })
+          ),
+        deleteAssetFile: () => Effect.succeed({}),
+        getAudioAssetUploadUrl: () => Effect.succeed('https://example.com/upload'),
+        ...agentImagesUnused
+      });
+
+      yield* makeUploadImageAsset({
+        lang_id: 1,
+        word_script_id: 1,
+        word: 'अजः',
+        text_en: 'goat'
+      }).pipe(
+        Effect.provide(AiSpy),
+        Effect.provide(StorageFail),
+        Effect.provide(ImageTest),
+        Effect.provide(DatabaseUnused),
+        Effect.provide(BackgroundWork.Test)
+      );
+      expect(prompt_inputs).toEqual([expect.objectContaining({ word: 'अजः', textEn: 'goat' })]);
+    }).pipe(Effect.provide(AiTest))
+  );
+
   it.effect('returns image_upload_failed when S3 upload fails', () =>
     Effect.gen(function* () {
       const StorageFailUpload = Layer.succeed(ObjectStorage)({
@@ -75,7 +112,8 @@ describe('image upload workflow', () => {
       const result = yield* makeUploadImageAsset({
         lang_id: 1,
         word_script_id: 1,
-        word: 'राम'
+        word: 'राम',
+        text_en: 'Rama'
       }).pipe(
         Effect.provide(AiTest),
         Effect.provide(StorageFailUpload),
@@ -117,7 +155,8 @@ describe('image upload workflow', () => {
         makeUploadImageAsset({
           lang_id: 1,
           word_script_id: 1,
-          word: 'राम'
+          word: 'राम',
+          text_en: 'Rama'
         }).pipe(
           Effect.provide(AiTest),
           Effect.provide(StorageWithDeleteTrack),

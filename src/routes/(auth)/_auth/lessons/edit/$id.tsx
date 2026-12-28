@@ -51,6 +51,7 @@ const getTextLessonForEdit = Effect.fn('getTextLessonForEdit')(function* (id: nu
           columns: {
             id: true,
             word: true,
+            text_en: true,
             image_id: true,
             audio_id: true,
             order: true

@@ -26,7 +26,7 @@ export const TABLE_NOTES = new Map<string, string>([
   ],
   [
     'text_lesson_words',
-    'Example words of a lesson, ordered by order, with optional picture and pronunciation audio'
+    'Example words of a lesson, ordered by order, with their short English meaning (text_en) and optional picture and pronunciation audio'
   ],
   ['image_assets', 'Pictures (mostly AI generated) for lesson words; s3_key in the CDN bucket'],
   [

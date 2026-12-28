@@ -77,7 +77,7 @@ export default function ImageSelect(props: Props) {
   );
 }
 
-const IMAGE_AVERAGE_TIME_MS = ms('35s');
+const IMAGE_AVERAGE_TIME_MS = ms('22s');
 
 const ImageList = () => {
   const trpc = useTRPC();

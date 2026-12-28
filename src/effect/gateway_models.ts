@@ -17,10 +17,6 @@ export const GPT_6_3_ASTRA = 'openai/gpt-6.3-astra' as const;
 export const CLAUDE_SONNET_5_5 = 'anthropic/claude-sonnet-5.5' as const;
 export const CLAUDE_OPUS_5_5 = 'anthropic/claude-opus-5.5' as const;
 
-// ---- utility calls
-/** Image prompt, file name and description of a word's illustration. */
-export const PROMPT_METADATA_MODEL = 'openai/gpt-6-luna' as const;
-
 // ---- speech to text (the agent chat's voice input)
 export const TRANSCRIBE_PRIMARY_MODEL = 'google/gemini-transcribe-1' as const;
 export const TRANSCRIBE_FALLBACK_MODEL = 'google/gemini-3.5-transcribe' as const;

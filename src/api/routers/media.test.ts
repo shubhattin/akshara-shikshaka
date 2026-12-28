@@ -1,11 +1,17 @@
 import { Effect, Exit, Layer } from 'effect';
 import { describe, expect, it } from '@effect/vitest';
-import { AiProvider, type GeneratePromptMetadataInput } from '~/effect/ai';
+import sharp from 'sharp';
+import { AiProvider } from '~/effect/ai';
 import { ObjectStorage } from '~/effect/storage';
 import { Database } from '~/effect/database';
 import { ImageProcessor } from '~/effect/image';
 import { BackgroundWork } from '~/effect/background';
 import { StorageError, AiProviderError, DatabaseError } from '~/effect/errors';
+import {
+  buildWordImageDescription,
+  buildWordImagePrompt,
+  WORD_IMAGE_ART_DIRECTION
+} from '~/effect/word_image_prompt';
 import { makeUploadImageAsset } from './image_assets';
 import { uploadAudioAsset } from './audio_assets';
 
@@ -23,12 +29,6 @@ const AiTest = Layer.succeed(AiProvider)({
     Effect.succeed({
       fileBuffer: Buffer.from('audio'),
       fileType: 'opus'
-    }),
-  generatePromptMetadata: () =>
-    Effect.succeed({
-      file_name: 'test_image',
-      description: 'test desc',
-      image_prompt: 'a test prompt'
     }),
   generateImage: () => Effect.succeed({ base64: Buffer.from('png').toString('base64') }),
   embedText: () => Effect.succeed([0.1, 0.2])
@@ -56,41 +56,133 @@ const agentImagesUnused = {
 };
 
 describe('image upload workflow', () => {
-  it.effect('makes the image prompt from the word and its English meaning', () =>
+  it.effect('builds a 1-step transparent watercolor prompt and deterministic metadata', () =>
     Effect.gen(function* () {
       const ai = yield* AiProvider;
-      const prompt_inputs: GeneratePromptMetadataInput[] = [];
+      const image_calls: Array<{
+        prompt: string;
+        background?: string;
+        outputFormat?: string;
+      }> = [];
+      const uploaded_keys: string[] = [];
+      const trim_flags: Array<boolean | undefined> = [];
+
       const AiSpy = Layer.succeed(AiProvider)({
         ...ai,
-        generatePromptMetadata: (input) => {
-          prompt_inputs.push(input);
-          return ai.generatePromptMetadata(input);
+        generateImage: (input) => {
+          image_calls.push({
+            prompt: input.prompt,
+            background: input.background,
+            outputFormat: input.outputFormat
+          });
+          return ai.generateImage(input);
         }
       });
-      const StorageFail = Layer.succeed(ObjectStorage)({
-        uploadAssetFile: () =>
-          Effect.fail(
-            StorageError.make({ operation: 'uploadAssetFile', key: 'x', cause: new Error('fail') })
-          ),
+      const ImageSpy = Layer.succeed(ImageProcessor)({
+        resizeImage: (_buf, _w, _h, _webp, options) => {
+          trim_flags.push(options?.trimTransparent);
+          return Effect.succeed(Buffer.from('webp'));
+        }
+      });
+      const StorageSpy = Layer.succeed(ObjectStorage)({
+        uploadAssetFile: (key) => {
+          uploaded_keys.push(key);
+          return Effect.fail(
+            StorageError.make({ operation: 'uploadAssetFile', key, cause: new Error('fail') })
+          );
+        },
         deleteAssetFile: () => Effect.succeed({}),
         getAudioAssetUploadUrl: () => Effect.succeed('https://example.com/upload'),
         ...agentImagesUnused
       });
 
       yield* makeUploadImageAsset({
-        lang_id: 1,
+        lang_id: 2,
         word_script_id: 1,
         word: 'अजः',
         text_en: 'goat'
       }).pipe(
         Effect.provide(AiSpy),
-        Effect.provide(StorageFail),
-        Effect.provide(ImageTest),
+        Effect.provide(StorageSpy),
+        Effect.provide(ImageSpy),
         Effect.provide(DatabaseUnused),
         Effect.provide(BackgroundWork.Test)
       );
-      expect(prompt_inputs).toEqual([expect.objectContaining({ word: 'अजः', textEn: 'goat' })]);
+
+      expect(uploaded_keys[0]).toMatch(/^001_akshara\/image_assets\/[0-9a-f-]+\.webp$/);
+      expect(trim_flags).toEqual([true]);
+      expect(image_calls).toHaveLength(1);
+      expect(image_calls[0]?.background).toBe('transparent');
+      expect(image_calls[0]?.outputFormat).toBe('png');
+      expect(image_calls[0]?.prompt).toContain('अजः');
+      expect(image_calls[0]?.prompt).toContain('goat');
+      expect(image_calls[0]?.prompt).toContain(WORD_IMAGE_ART_DIRECTION);
     }).pipe(Effect.provide(AiTest))
+  );
+
+  it('builds deterministic search descriptions and scene prompts without an LLM call', () => {
+    expect(buildWordImageDescription({ word: 'ॠ-कारः', textEn: 'the letter ṝ' })).toBe(
+      'the letter ṝ (ॠ-कारः)'
+    );
+    expect(buildWordImageDescription({ word: 'एषणिका', textEn: "goldsmith's scale" })).toBe(
+      "goldsmith's scale (एषणिका)"
+    );
+    expect(buildWordImageDescription({ word: 'अग्निः', textEn: '   ' })).toBe('अग्निः');
+    expect(
+      buildWordImagePrompt({
+        word: 'उदरम्',
+        textEn: 'belly, stomach',
+        lang: 'Sanskrit',
+        wordScript: 'Devanagari'
+      })
+    ).toContain('never a pregnancy pose');
+  });
+
+  it.effect('trims outer transparent margin to maximize icon space utilization', () =>
+    Effect.gen(function* () {
+      const images = yield* ImageProcessor;
+      // 200x200 transparent PNG with a tiny 40x40 red square centered (80px empty margin on each side)
+      const paddedPng = yield* Effect.promise(async () => {
+        const square = await sharp({
+          create: {
+            width: 40,
+            height: 40,
+            channels: 4,
+            background: { r: 220, g: 50, b: 30, alpha: 1 }
+          }
+        })
+          .png()
+          .toBuffer();
+        return sharp({
+          create: {
+            width: 200,
+            height: 200,
+            channels: 4,
+            background: { r: 0, g: 0, b: 0, alpha: 0 }
+          }
+        })
+          .composite([{ input: square, left: 80, top: 80 }])
+          .png()
+          .toBuffer();
+      });
+
+      const out = yield* images.resizeImage(paddedPng, 512, 512, undefined, {
+        trimTransparent: true
+      });
+      const { meta, raw } = yield* Effect.promise(async () => ({
+        meta: await sharp(out).metadata(),
+        raw: await sharp(out).ensureAlpha().raw().toBuffer()
+      }));
+      expect(meta.width).toBe(512);
+      expect(meta.height).toBe(512);
+      expect(meta.hasAlpha).toBe(true);
+
+      // After trimming & fitting into ~94% (pad=15px), pixel at (30, 30) should be opaque red, not transparent.
+      const idx = (30 * 512 + 30) * 4;
+      expect(raw[idx + 3]).toBeGreaterThan(200);
+      // Corner pixel (0, 0) stays transparent.
+      expect(raw[3]).toBe(0);
+    }).pipe(Effect.provide(ImageProcessor.Live))
   );
 
   it.effect('returns image_upload_failed when S3 upload fails', () =>
@@ -193,7 +285,6 @@ describe('audio upload workflow', () => {
               cause: new Error('tts fail')
             })
           ),
-        generatePromptMetadata: () => Effect.die('unused'),
         generateImage: () => Effect.die('unused'),
         embedText: () => Effect.die('unused')
       });

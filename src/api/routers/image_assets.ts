@@ -8,6 +8,7 @@ import { image_assets } from '~/db/schema';
 import { get_lang_from_id, get_script_from_id } from '~/state/lang_list';
 import { PROJECT_S3_ALIAS, WORD_IMAGE_SIZE } from '~/constants';
 import { AiProvider } from '~/effect/ai';
+import { buildWordImageDescription, buildWordImagePrompt } from '~/effect/word_image_prompt';
 import { ImageProcessor } from '~/effect/image';
 import { ObjectStorage } from '~/effect/storage';
 import { dbRun } from '~/effect/database';
@@ -30,32 +31,34 @@ export const makeUploadImageAsset = Effect.fn('makeUploadImageAsset')(function* 
   const lang = get_lang_from_id(input.lang_id);
   const word_script = get_script_from_id(input.word_script_id);
 
-  const { file_name, description, image_prompt } = input.existing_image_prompt
-    ? yield* ai.generatePromptMetadata({
-        existingImagePrompt: input.existing_image_prompt
-      })
-    : yield* ai.generatePromptMetadata({
+  const description = buildWordImageDescription({
+    word: input.word,
+    textEn: input.text_en
+  });
+  const image_prompt = input.existing_image_prompt
+    ? input.existing_image_prompt.trim()
+    : buildWordImagePrompt({
         word: input.word,
         textEn: input.text_en,
         lang,
         wordScript: word_script
       });
 
-  if (!image_prompt.trim()) {
+  if (!image_prompt) {
     return yield* Effect.fail(
       BadRequestError.make({ message: 'Image prompt is empty; cannot generate image' })
     );
   }
-  yield* Effect.logInfo('image prompt generated');
+  yield* Effect.logInfo('image prompt built');
 
-  const s3_image_key =
-    `${PROJECT_S3_ALIAS}/image_assets/${file_name}_${crypto.randomUUID()}.webp` as const;
+  const s3_image_key = `${PROJECT_S3_ALIAS}/image_assets/${crypto.randomUUID()}.webp` as const;
 
   const generated_image = yield* ai.generateImage({
     prompt: image_prompt,
     size: '1024x1024',
-    aspectRatio: '1:1',
-    quality: 'medium'
+    quality: 'medium',
+    background: 'transparent',
+    outputFormat: 'png'
   });
   yield* Effect.logInfo('image generated');
 
@@ -63,7 +66,9 @@ export const makeUploadImageAsset = Effect.fn('makeUploadImageAsset')(function* 
   const resized_image_buffer = yield* images.resizeImage(
     image_buffer,
     WORD_IMAGE_SIZE,
-    WORD_IMAGE_SIZE
+    WORD_IMAGE_SIZE,
+    undefined,
+    { trimTransparent: true }
   );
   yield* Effect.logInfo('image resized/compressed');
 

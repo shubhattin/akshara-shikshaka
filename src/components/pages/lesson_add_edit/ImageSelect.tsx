@@ -1,4 +1,5 @@
 'use client';
+import { WORD_IMAGE_SIZE } from '~/constants';
 import { useTRPC } from '~/api/client';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '~/components/ui/tabs';
 import { useEffect, useMemo, useState } from 'react';
@@ -154,8 +155,8 @@ const ImageList = () => {
                           id: item.id,
                           description: item.description,
                           s3_key: item.s3_key,
-                          height: 256,
-                          width: 256
+                          height: item.height,
+                          width: item.width
                         });
                       }
                     }}
@@ -240,8 +241,8 @@ const ImageCreation = ({ wordItem }: Props) => {
             id: data.id,
             description: data.description,
             s3_key: data.s3_key,
-            height: 256,
-            width: 256
+            height: WORD_IMAGE_SIZE,
+            width: WORD_IMAGE_SIZE
           });
           setImagePrompt(data.image_prompt);
           queryClient.invalidateQueries(trpc.image_assets.list_image_assets.queryFilter());

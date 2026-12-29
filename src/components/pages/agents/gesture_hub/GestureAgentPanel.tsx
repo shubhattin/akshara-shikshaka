@@ -7,6 +7,8 @@ import type { AgentModelId } from '~/agents/models';
 import { Button } from '~/components/ui/button';
 import { Skeleton } from '~/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '~/components/ui/tabs';
+import type { FontFamily } from '~/state/font_families';
+import { fontLabel } from '~/state/font_scripts';
 import { ChatComposer } from '../chat/ChatComposer';
 import { ModelPicker } from '../chat/ModelPicker';
 import { ChatPage } from '../ChatPage';
@@ -23,9 +25,11 @@ export const panelChatId = (view: AgentPanelView) =>
 
 function NewFocusedChat({
   gestureId,
+  fontFamily,
   onCreated
 }: {
   gestureId: number;
+  fontFamily: FontFamily;
   onCreated: (chatId: string) => void;
 }) {
   const [model, setModel] = useState<AgentModelId>(AGENT_KIND_META.gesture_creator.defaultModel);
@@ -35,7 +39,13 @@ function NewFocusedChat({
       busy={pending}
       mentions={false}
       onSend={(message) =>
-        start({ agentKind: 'gesture_creator', model, focusGestureId: gestureId, message })
+        start({
+          agentKind: 'gesture_creator',
+          model,
+          focusGestureId: gestureId,
+          focusFontFamily: fontFamily,
+          message
+        })
       }
       placeholder="New focused chat: say how to draw it, or “Trace it”…"
       toolbar={<ModelPicker value={model} onChange={setModel} />}
@@ -44,17 +54,21 @@ function NewFocusedChat({
 }
 
 /**
- * The agents beside the gesture editor: this gesture's chats, version history, and agent notes.
+ * The agents beside the gesture editor: this gesture's chats, the version history of the font in
+ * the editor (new chats draw it too), and agent notes.
  * Saves made here reload the editor (`onGestureSaved`); saves made in the editor refresh the panel.
  */
 export function GestureAgentPanel({
   gestureId,
+  fontFamily,
   view,
   onViewChange,
   onClose,
   onGestureSaved
 }: {
   gestureId: number;
+  /** The font in the editor; left out, the gesture's current one */
+  fontFamily?: FontFamily;
   view: AgentPanelView;
   onViewChange: (view: AgentPanelView) => void;
   onClose: () => void;
@@ -64,7 +78,7 @@ export function GestureAgentPanel({
   const chatId = panelChatId(view);
   const review_q = useQuery(
     trpc.agents.gesture_review.queryOptions(
-      { gesture_id: gestureId },
+      { gesture_id: gestureId, font_family: fontFamily },
       {
         refetchInterval: (query) =>
           query.state.data?.chats.some((c) => c.streaming) ? 3000 : false
@@ -104,7 +118,8 @@ export function GestureAgentPanel({
           Agents
           {gesture ? (
             <span className="ml-1.5 font-normal text-muted-foreground">
-              {gesture.text} · v{gesture.revision}
+              {gesture.text} · {fontLabel(gesture.font_family)} ·{' '}
+              {gesture.variant_exists ? `v${gesture.revision}` : 'new'}
             </span>
           ) : null}
         </h2>
@@ -135,6 +150,7 @@ export function GestureAgentPanel({
               <TabsContent value="list" className="flex flex-col gap-3">
                 <NewFocusedChat
                   gestureId={gestureId}
+                  fontFamily={gesture.font_family}
                   onCreated={(id) => onViewChange(`chat:${id}`)}
                 />
                 <GestureChats
@@ -153,6 +169,7 @@ export function GestureAgentPanel({
               <TabsContent value="history">
                 <GestureHistory
                   gestureId={gestureId}
+                  fontFamily={gesture.font_family}
                   text={gesture.text}
                   externalLinks
                   onRestored={onGestureSaved}

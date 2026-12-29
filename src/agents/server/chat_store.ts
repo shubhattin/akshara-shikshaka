@@ -1,12 +1,25 @@
 import { Effect } from 'effect';
-import { and, asc, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
-import { agent_chat_gestures, agent_chats, agent_messages, text_gestures } from '~/db/schema';
+import { and, asc, desc, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
+import {
+  agent_chat_gestures,
+  agent_chats,
+  agent_messages,
+  text_gesture_variants,
+  text_gestures
+} from '~/db/schema';
 import { dbRun, dbTransaction, type DbTransaction } from '~/effect/database';
 import { BadRequestError, NotFoundError } from '~/effect/errors';
 import type { AgentKind } from '~/agents/agent_kinds';
 import type { AgentModelId } from '~/agents/models';
 import type { AgentUIMessage } from '~/agents/ui_message';
 import { collectImageKeys, isAgentImageKey, keysNoLongerUsed } from '~/agents/image_attachments';
+import type { FontFamily } from '~/state/font_families';
+import {
+  fontAllowedForScript,
+  fontForScript,
+  fontLabel,
+  pickDisplayVariant
+} from '~/state/font_scripts';
 import { followNewChatProposal } from './batch_settle';
 import { chatGestureLinks, type ChatGestureLink } from './chat_gestures';
 import { savedStrokeCount } from './stroke_count';
@@ -82,12 +95,43 @@ async function linkChatGestures(tx: DbTransaction, chatId: string, links: ChatGe
  */
 const chatById = (id: string) => eq(agent_chats.id, id);
 
+/** The font a new focused chat works in: the one asked for, else the one the gesture is shown in. */
+async function resolveFocusFont(
+  tx: DbTransaction,
+  focus: { gestureId: number; fontFamily: FontFamily | null | undefined }
+) {
+  const [gesture] = await tx
+    .select({ script_id: text_gestures.script_id })
+    .from(text_gestures)
+    .where(eq(text_gestures.id, focus.gestureId))
+    .limit(1);
+  if (!gesture) return { ok: false as const, reason: 'missing' as const };
+  if (focus.fontFamily) {
+    // its variant may not exist yet: applying the chat's proposal creates it
+    return fontAllowedForScript(focus.fontFamily, gesture.script_id)
+      ? { ok: true as const, font: focus.fontFamily }
+      : { ok: false as const, reason: 'font' as const };
+  }
+  const variants = await tx
+    .select({
+      id: text_gesture_variants.id,
+      font_family: text_gesture_variants.font_family,
+      is_current: text_gesture_variants.is_current
+    })
+    .from(text_gesture_variants)
+    .where(eq(text_gesture_variants.text_gesture_id, focus.gestureId));
+  const shown = pickDisplayVariant(variants, gesture.script_id);
+  return { ok: true as const, font: shown?.font_family ?? fontForScript(gesture.script_id) };
+}
+
 export const createAgentChat = Effect.fn('agents.create_chat')(function* (input: {
   id: string;
   model: AgentModelId;
   agent_kind: AgentKind;
   user_id: string;
   focus_gesture_id?: number | null;
+  /** The font a focused chat draws; the gesture's shown font when left out */
+  focus_font_family?: FontFamily | null;
   title?: string;
 }) {
   const focus = input.focus_gesture_id ?? null;
@@ -96,18 +140,24 @@ export const createAgentChat = Effect.fn('agents.create_chat')(function* (input:
       BadRequestError.make({ message: 'Only Gesture Creator chats can focus on a gesture' })
     );
   }
-  const chat = yield* dbTransaction('agents.insert_chat', async (tx) => {
+  if (focus === null && input.focus_font_family) {
+    return yield* Effect.fail(
+      BadRequestError.make({ message: 'Only a chat focused on a gesture has a font' })
+    );
+  }
+  const outcome = yield* dbTransaction('agents.insert_chat', async (tx) => {
+    let focusFont: FontFamily | null = null;
     if (focus !== null) {
-      const [gesture] = await tx
-        .select({ id: text_gestures.id })
-        .from(text_gestures)
-        .where(eq(text_gestures.id, focus))
-        .limit(1);
-      if (!gesture) return null;
+      const resolved = await resolveFocusFont(tx, {
+        gestureId: focus,
+        fontFamily: input.focus_font_family
+      });
+      if (!resolved.ok) return resolved;
+      focusFont = resolved.font;
     }
     const [inserted] = await tx
       .insert(agent_chats)
-      .values({ ...input, focus_gesture_id: focus })
+      .values({ ...input, focus_gesture_id: focus, focus_font_family: focusFont })
       .returning();
     if (focus !== null) {
       await tx
@@ -115,14 +165,16 @@ export const createAgentChat = Effect.fn('agents.create_chat')(function* (input:
         .values({ chat_id: inserted!.id, text_gesture_id: focus })
         .onConflictDoNothing();
     }
-    return inserted!;
+    return { ok: true as const, chat: inserted! };
   });
-  if (!chat) {
-    return yield* Effect.fail(
-      NotFoundError.make({ resource: 'text_gesture', message: 'Gesture not found' })
-    );
-  }
-  return chat;
+  if (outcome.ok) return outcome.chat;
+  return yield* Effect.fail(
+    outcome.reason === 'missing'
+      ? NotFoundError.make({ resource: 'text_gesture', message: 'Gesture not found' })
+      : BadRequestError.make({
+          message: `${fontLabel(input.focus_font_family ?? '')} is not one of the fonts of this gesture's script`
+        })
+  );
 });
 
 /** Sidebar rows: every chat, newest first, with its focus gesture (if any). */
@@ -137,16 +189,24 @@ export const listAgentChats = Effect.fn('agents.list_chats')(function* () {
         streaming: liveStreaming,
         user_id: agent_chats.user_id,
         focus_gesture_id: agent_chats.focus_gesture_id,
+        focus_font_family: agent_chats.focus_font_family,
         focus_text: text_gestures.text,
         focus_text_key: text_gestures.text_key,
         focus_script_id: text_gestures.script_id,
-        // null for free chats (no focus gesture joined)
+        // saved in the chat's font (0 before its variant exists); null for free chats
         focus_strokes: sql<
           number | null
         >`case when ${text_gestures.id} is null then null else ${savedStrokeCount} end`
       })
       .from(agent_chats)
       .leftJoin(text_gestures, eq(text_gestures.id, agent_chats.focus_gesture_id))
+      .leftJoin(
+        text_gesture_variants,
+        and(
+          eq(text_gesture_variants.text_gesture_id, agent_chats.focus_gesture_id),
+          eq(text_gesture_variants.font_family, agent_chats.focus_font_family)
+        )
+      )
       .orderBy(desc(agent_chats.updated_at))
       .limit(500)
   );
@@ -154,10 +214,12 @@ export const listAgentChats = Effect.fn('agents.list_chats')(function* () {
 
 /**
  * Chats about one gesture: those focused on it and the free chats that mentioned or proposed
- * it, newest first, with when a proposal from each was last applied.
+ * it, newest first, with when a proposal from each was last applied. With a font, only the focused
+ * chats working in it (free chats can be about any font, so they all stay).
  */
 export const listChatsForGesture = Effect.fn('agents.list_chats_for_gesture')(function* (
-  gestureId: number
+  gestureId: number,
+  fontFamily?: FontFamily
 ) {
   return yield* dbRun('agents.list_chats_for_gesture', (client) =>
     client
@@ -169,12 +231,23 @@ export const listChatsForGesture = Effect.fn('agents.list_chats_for_gesture')(fu
         streaming: liveStreaming,
         user_id: agent_chats.user_id,
         focused: sql<boolean>`${agent_chats.focus_gesture_id} is not null`.mapWith(Boolean),
+        focus_font_family: agent_chats.focus_font_family,
         last_proposal_at: agent_chat_gestures.last_proposal_at,
         applied_at: agent_chat_gestures.applied_at
       })
       .from(agent_chat_gestures)
       .innerJoin(agent_chats, eq(agent_chats.id, agent_chat_gestures.chat_id))
-      .where(eq(agent_chat_gestures.text_gesture_id, gestureId))
+      .where(
+        and(
+          eq(agent_chat_gestures.text_gesture_id, gestureId),
+          fontFamily
+            ? or(
+                isNull(agent_chats.focus_gesture_id),
+                eq(agent_chats.focus_font_family, fontFamily)
+              )
+            : undefined
+        )
+      )
       .orderBy(desc(agent_chats.updated_at))
       .limit(200)
   );

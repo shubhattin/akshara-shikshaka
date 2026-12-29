@@ -35,6 +35,7 @@ import {
   type GestureIssue
 } from '~/tools/stroke_data/gesture_scoring';
 import { sessionGlyphStrokes, unflattenPoints } from './attempt_glyph';
+import { currentDumpGlyphs, DUMP_GLYPH_TABLES } from './dump_glyphs';
 import { scoreGlyphStroke as scoreGlyphStroke2026_10 } from './scorers/gesture_scoring_2026_10';
 
 /** Scorers attempts can be re-scored with (both pass at `GESTURE_PASS_THRESHOLD`) */
@@ -86,13 +87,7 @@ const OUT_DIR = fileURLToPath(new URL('./out/', import.meta.url));
 const CHART_DIR = `${OUT_DIR}rescore_${mode.toLowerCase()}/`;
 
 const DumpSchema = z.object({
-  text_gestures: z.array(
-    z.object({
-      text: z.string(),
-      script_id: z.number(),
-      gestures: z.array(z.object({ points: z.array(z.tuple([z.number(), z.number()])) }))
-    })
-  ),
+  ...DUMP_GLYPH_TABLES,
   user_gesture_recordings: z.array(
     z.object({ id: z.number(), text: z.string(), script_id: z.number(), created_at: z.string() })
   ),
@@ -135,7 +130,7 @@ const groupBy = <T, K>(items: T[], key: (item: T) => K) => {
 const rescore = (dump: Dump): Row[] => {
   const recordings = new Map(dump.user_gesture_recordings.map((r) => [r.id, r]));
   const currentGlyphs = new Map(
-    dump.text_gestures.map((g) => [`${g.text}|${g.script_id}`, g.gestures.map((s) => s.points)])
+    currentDumpGlyphs(dump).map((g) => [`${g.text}|${g.script_id}`, g.strokes])
   );
   const vectorsByRecording = groupBy(
     dump.user_gesture_recording_vectors,

@@ -39,7 +39,14 @@ const stroke_label_schema = z
 // ---------------------------------------------------------------- inspect_glyph
 
 export const inspect_glyph_input_schema = z.object({
-  gesture_id: z.int().positive().describe('text_gestures id of the mentioned gesture')
+  gesture_id: z.int().positive().describe('text_gestures id of the mentioned gesture'),
+  font_family: z
+    .string()
+    .max(60)
+    .optional()
+    .describe(
+      'Only when the admin asks for another font than the mention\'s glyph: one of its `fonts`, e.g. "Noto_Serif_Devanagari". A focused chat always works in its own font.'
+    )
 });
 export type InspectGlyphInput = z.infer<typeof inspect_glyph_input_schema>;
 
@@ -168,6 +175,11 @@ export type StrokeSpec = z.infer<typeof stroke_spec_schema>;
 
 export const trace_strokes_input_schema = z.object({
   gesture_id: z.int().positive(),
+  font_family: z
+    .string()
+    .max(60)
+    .optional()
+    .describe('Leave it out: the trace uses the font the gesture was last inspected in'),
   strokes: z.array(stroke_spec_schema).min(1).max(12).describe('Strokes in writing order'),
   note: z.string().max(300).optional().describe('What changed from the previous attempt')
 });
@@ -351,6 +363,8 @@ export const saved_view_schema = z.object({
   revision: z.int().optional(),
   text: z.string().optional(),
   script_id: z.int().optional(),
+  /** The font whose strokes are shown */
+  font_family: z.string().optional(),
   error: z.string().optional(),
   context: z.string().optional()
 });

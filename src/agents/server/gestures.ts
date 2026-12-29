@@ -3,31 +3,46 @@ import { and, asc, eq, inArray, ne, sql } from 'drizzle-orm';
 import {
   lesson_categories,
   gesture_text_key_lesson_category_join,
+  text_gesture_variants,
   text_gestures,
   text_lessons
 } from '~/db/schema';
 import { dbRun } from '~/effect/database';
-import { BadRequestError, NotFoundError } from '~/effect/errors';
+import { BadRequestError, ConflictError, NotFoundError } from '~/effect/errors';
 import { transliterateTexts } from '~/lib/transliterateTexts.server';
+import type { FontFamily } from '~/state/font_families';
+import {
+  fontAllowedForScript,
+  fontLabel,
+  parseFontFamily,
+  pickDisplayVariant,
+  sortGestureVariants
+} from '~/state/font_scripts';
 import { DEFAULT_GESTURE_CATEGORY_LANG_ID, get_script_from_id } from '~/state/lang_list';
+import type { Gesture } from '~/tools/stroke_data/types';
 import { baseTexts } from '~/agents/gesture_creator/base_strokes';
 import type { HarnessBaseGesture } from '~/agents/gesture_creator/harness';
 import { proposed_gesture_schema, type ProposedGesture } from '~/agents/gesture_creator/schemas';
-import { editTextGestureData } from '~/api/routers/text_gestures';
+import { saveGestureVariant } from '~/api/routers/text_gestures';
 import { findAgentChat, loadAgentMessages } from './chat_store';
-import { savedStrokeCount } from './stroke_count';
+import {
+  glyphForNewVariant,
+  loadVariantSummaries,
+  summarizeVariants,
+  type VariantSummary
+} from './gesture_variants';
+import { isTrustedVariant, savedStrokeCount } from './stroke_count';
 
 /** Gestures for the composer's `@` picker: every one, with a romanized form for search. */
 export const listMentionableGestures = Effect.fn('agents.list_mentionable_gestures')(function* () {
-  const rows = yield* dbRun('agents.list_mentionable_gestures', (client) =>
+  const listRows = dbRun('agents.list_mentionable_gestures', (client) =>
     client
       .select({
         id: text_gestures.id,
         text: text_gestures.text,
         script_id: text_gestures.script_id,
         category_id: lesson_categories.id,
-        category: lesson_categories.name,
-        strokes: savedStrokeCount
+        category: lesson_categories.name
       })
       .from(text_gestures)
       // agents see the categories of the default language
@@ -57,6 +72,9 @@ export const listMentionableGestures = Effect.fn('agents.list_mentionable_gestur
         asc(text_gestures.id)
       )
   );
+  const [rows, variants] = yield* Effect.all([listRows, loadVariantSummaries()], {
+    concurrency: 2
+  });
   // Romanize per script in one batch each, so "ka" finds क, క and ಕ.
   const byScript = new Map<number, number[]>();
   rows.forEach((row, index) =>
@@ -78,98 +96,272 @@ export const listMentionableGestures = Effect.fn('agents.list_mentionable_gestur
       }),
     { concurrency: 'unbounded' }
   );
-  return rows.map((row, index) => ({ ...row, roman: roman[index]! }));
+  return rows.map((row, index) => ({
+    ...row,
+    /** Strokes of the font it is shown in */
+    strokes: summarizeVariants(variants.get(row.id) ?? [], row.script_id).strokes,
+    roman: roman[index]!
+  }));
 });
 
-/** One gesture with everything the harness and the apply dialog need. */
-export const getGestureForAgent = Effect.fn('agents.get_gesture')(function* (id: number) {
-  const [row] = yield* dbRun('agents.get_gesture', (client) =>
-    client
-      .select({
-        id: text_gestures.id,
-        uuid: text_gestures.uuid,
-        text: text_gestures.text,
-        script_id: text_gestures.script_id,
-        font_family: text_gestures.font_family,
-        font_size: text_gestures.font_size,
-        text_center_offset: text_gestures.text_center_offset,
-        gestures: text_gestures.gestures,
-        text_key: text_gestures.text_key,
-        revision: text_gestures.revision,
-        agent_notes: text_gestures.agent_notes,
-        updated_at: text_gestures.updated_at,
-        category: lesson_categories.name
-      })
-      .from(text_gestures)
-      // agents see the categories of the default language
-      .leftJoin(
-        gesture_text_key_lesson_category_join,
-        and(
-          eq(gesture_text_key_lesson_category_join.gesture_text_key, text_gestures.text_key),
-          eq(gesture_text_key_lesson_category_join.lang_id, DEFAULT_GESTURE_CATEGORY_LANG_ID)
-        )
+/** Rows of a gesture's own data (its category in the default language) with all its variants. */
+const loadGesturesWithVariants = Effect.fn('agents.load_gestures')(function* (
+  ids: readonly number[]
+) {
+  if (ids.length === 0) return [];
+  const [gestures, variants] = yield* Effect.all(
+    [
+      dbRun('agents.load_gestures', (client) =>
+        client
+          .select({
+            id: text_gestures.id,
+            uuid: text_gestures.uuid,
+            text: text_gestures.text,
+            script_id: text_gestures.script_id,
+            text_key: text_gestures.text_key,
+            agent_notes: text_gestures.agent_notes,
+            updated_at: text_gestures.updated_at,
+            category: lesson_categories.name
+          })
+          .from(text_gestures)
+          // agents see the categories of the default language
+          .leftJoin(
+            gesture_text_key_lesson_category_join,
+            and(
+              eq(gesture_text_key_lesson_category_join.gesture_text_key, text_gestures.text_key),
+              eq(gesture_text_key_lesson_category_join.lang_id, DEFAULT_GESTURE_CATEGORY_LANG_ID)
+            )
+          )
+          .leftJoin(
+            lesson_categories,
+            eq(lesson_categories.id, gesture_text_key_lesson_category_join.lesson_category_id)
+          )
+          .where(inArray(text_gestures.id, [...ids]))
+      ),
+      dbRun('agents.load_gesture_variants', (client) =>
+        client
+          .select({
+            id: text_gesture_variants.id,
+            text_gesture_id: text_gesture_variants.text_gesture_id,
+            font_family: text_gesture_variants.font_family,
+            font_size: text_gesture_variants.font_size,
+            text_center_offset: text_gesture_variants.text_center_offset,
+            gestures: text_gesture_variants.gestures,
+            revision: text_gesture_variants.revision,
+            is_current: text_gesture_variants.is_current
+          })
+          .from(text_gesture_variants)
+          .where(inArray(text_gesture_variants.text_gesture_id, [...ids]))
       )
-      .leftJoin(
-        lesson_categories,
-        eq(lesson_categories.id, gesture_text_key_lesson_category_join.lesson_category_id)
-      )
-      .where(eq(text_gestures.id, id))
-      .limit(1)
+    ],
+    { concurrency: 2 }
   );
-  if (!row) {
+  return gestures.map((gesture) => ({
+    gesture,
+    variants: sortGestureVariants(
+      variants.filter((variant) => variant.text_gesture_id === gesture.id),
+      gesture.script_id
+    )
+  }));
+});
+
+type LoadedGesture = Effect.Success<ReturnType<typeof loadGesturesWithVariants>>[number];
+
+/** A gesture in one of its fonts, with everything the harness and the apply dialog need. */
+export type GestureForAgent = LoadedGesture['gesture'] & {
+  /** False when the gesture has no variant in this font yet: the glyph is where it would start */
+  variant_exists: boolean;
+  variant_id: number | null;
+  /** Learners practice this font */
+  is_current: boolean;
+  font_family: FontFamily;
+  font_size: number;
+  text_center_offset: [number, number];
+  gestures: Gesture[];
+  /** The variant's saved version; 0 when it does not exist yet */
+  revision: number;
+  /** No font of the gesture is current: learners do not see it */
+  is_draft: boolean;
+  /** Every font it has, in the order of its script's fonts */
+  variants: VariantSummary[];
+};
+
+/** The gesture in `fontFamily`, or in the font it is shown in when none is asked. */
+const gestureInFont = Effect.fn('agents.gesture_in_font')(function* (
+  { gesture, variants }: LoadedGesture,
+  fontFamily: FontFamily | null | undefined
+) {
+  const shown = pickDisplayVariant(variants, gesture.script_id);
+  if (!shown) {
+    return yield* Effect.fail(
+      NotFoundError.make({
+        resource: 'text_gesture_variant',
+        message: `${gesture.text} (#${gesture.id}) has no font variant`
+      })
+    );
+  }
+  const base = {
+    ...gesture,
+    is_draft: !variants.some((variant) => variant.is_current),
+    variants: variants.map((variant) => ({
+      id: variant.id,
+      font_family: variant.font_family,
+      is_current: variant.is_current,
+      strokes: variant.gestures.filter((stroke) => stroke.points.length > 0).length,
+      revision: variant.revision
+    }))
+  };
+  const variant = fontFamily
+    ? variants.find((candidate) => candidate.font_family === fontFamily)
+    : shown;
+  if (variant) {
+    const found: GestureForAgent = {
+      ...base,
+      variant_exists: true,
+      variant_id: variant.id,
+      is_current: variant.is_current,
+      font_family: variant.font_family,
+      font_size: variant.font_size,
+      text_center_offset: variant.text_center_offset,
+      gestures: variant.gestures,
+      revision: variant.revision
+    };
+    return found;
+  }
+  if (!fontFamily || !fontAllowedForScript(fontFamily, gesture.script_id)) {
+    return yield* Effect.fail(
+      BadRequestError.make({
+        message: `${fontLabel(fontFamily ?? '')} is not one of the fonts of ${gesture.text}'s script`
+      })
+    );
+  }
+  const virtual: GestureForAgent = {
+    ...base,
+    ...(yield* glyphForNewVariant({
+      text: gesture.text,
+      script_id: gesture.script_id,
+      font_family: fontFamily,
+      shown
+    })),
+    variant_exists: false,
+    variant_id: null,
+    is_current: false,
+    gestures: [],
+    revision: 0
+  };
+  return virtual;
+});
+
+/**
+ * One gesture in `fontFamily`, or without one in the font it is shown in (`pickDisplayVariant`).
+ * A font its script allows but the gesture does not have yet comes back without strokes and with
+ * the glyph a new variant would start with (`variant_exists: false`); nothing is created.
+ */
+export const getGestureForAgent = Effect.fn('agents.get_gesture')(function* (
+  id: number,
+  fontFamily?: FontFamily | null
+) {
+  const [loaded] = yield* loadGesturesWithVariants([id]);
+  if (!loaded) {
     return yield* Effect.fail(
       NotFoundError.make({ resource: 'text_gesture', message: 'Gesture not found' })
     );
   }
-  return row;
+  return yield* gestureInFont(loaded, fontFamily);
 });
+
+/** Like `getGestureForAgent` for several gestures; the ones that no longer exist are left out. */
+export const getGesturesForAgent = Effect.fn('agents.get_gestures')(function* (
+  ids: readonly number[],
+  fontFamily?: FontFamily | null
+) {
+  const loaded = yield* loadGesturesWithVariants(ids);
+  return yield* Effect.forEach(loaded, (gesture) => gestureInFont(gesture, fontFamily));
+});
+
+/** The saved version a gesture's variant is at, or null while it does not exist. */
+export const savedRevision = (gesture: Pick<GestureForAgent, 'variant_exists' | 'revision'>) =>
+  gesture.variant_exists ? gesture.revision : null;
+
+/** A drawn variant of an akṣara another one may build on. */
+type BaseVariant = {
+  id: number;
+  gesture_id: number;
+  text: string;
+  font_family: FontFamily;
+  is_current: boolean;
+};
+
+/**
+ * The strokes to build on: of the longest of `texts` that is drawn at all, its variant in the
+ * gesture's own font, else the one it is shown in (the harness scales those).
+ */
+export function pickBaseVariant<T extends BaseVariant>(
+  drawn: readonly T[],
+  texts: readonly string[],
+  gesture: { script_id: number; font_family: string }
+): T | null {
+  const text = texts.find((candidate) => drawn.some((variant) => variant.text === candidate));
+  const variants = drawn.filter((variant) => variant.text === text);
+  return (
+    variants.find((variant) => variant.font_family === gesture.font_family) ??
+    pickDisplayVariant(variants, gesture.script_id)
+  );
+}
 
 /**
  * The base akṣara a gesture builds on: the same script's gesture for its text without the
  * trailing vowel sign, anusvāra, visarga or nukta (का → क, క్షి → క్ష), longest first, with saved
- * strokes.
+ * strokes (never an unedited copy from another font); in the gesture's font when it is drawn in it.
  */
 export const findBaseGesture = Effect.fn('agents.find_base_gesture')(function* (gesture: {
   id: number;
   text: string;
   script_id: number;
+  font_family: string;
 }) {
   const texts = baseTexts(gesture.text);
   if (texts.length === 0) return null;
-  const rows = yield* dbRun('agents.find_base_gesture', (client) =>
+  const drawn = yield* dbRun('agents.find_base_gesture', (client) =>
     client
       .select({
-        id: text_gestures.id,
+        id: text_gesture_variants.id,
+        gesture_id: text_gestures.id,
         uuid: text_gestures.uuid,
         text: text_gestures.text,
         script_id: text_gestures.script_id,
-        font_family: text_gestures.font_family,
-        font_size: text_gestures.font_size,
-        text_center_offset: text_gestures.text_center_offset,
-        gestures: text_gestures.gestures
+        font_family: text_gesture_variants.font_family,
+        font_size: text_gesture_variants.font_size,
+        text_center_offset: text_gesture_variants.text_center_offset,
+        gestures: text_gesture_variants.gestures,
+        is_current: text_gesture_variants.is_current
       })
       .from(text_gestures)
+      .innerJoin(text_gesture_variants, eq(text_gesture_variants.text_gesture_id, text_gestures.id))
       .where(
         and(
           eq(text_gestures.script_id, gesture.script_id),
           inArray(text_gestures.text, texts),
-          ne(text_gestures.id, gesture.id)
+          ne(text_gestures.id, gesture.id),
+          sql`${savedStrokeCount} > 0`,
+          isTrustedVariant
         )
       )
   );
-  const usable = rows
-    .filter((row) => row.gestures.some((g) => g.points.length > 0))
-    .sort((a, b) => texts.indexOf(a.text) - texts.indexOf(b.text) || a.id - b.id);
-  const base: HarnessBaseGesture | null = usable[0] ?? null;
-  return base;
+  const picked = pickBaseVariant(drawn, texts, gesture);
+  if (!picked) return null;
+  const { gesture_id, is_current: _current, ...base } = picked;
+  const found: HarnessBaseGesture = { ...base, id: gesture_id };
+  return found;
 });
 
 /**
  * How many of these gestures will build on a base akṣara with saved strokes (for the batch
- * dialog), and the bases still missing strokes.
+ * dialog), and the bases still missing strokes. With a font, only bases drawn in it count.
  */
 export const countGesturesWithBase = Effect.fn('agents.count_gestures_with_base')(function* (
-  ids: readonly number[]
+  ids: readonly number[],
+  fontFamily?: FontFamily
 ) {
   const none: string[] = [];
   if (ids.length === 0) return { with_base: 0, needs_base: 0, missing: none };
@@ -188,7 +380,18 @@ export const countGesturesWithBase = Effect.fn('agents.count_gestures_with_base'
           client
             .select({ text: text_gestures.text, script_id: text_gestures.script_id })
             .from(text_gestures)
-            .where(and(inArray(text_gestures.text, allTexts), sql`${savedStrokeCount} > 0`))
+            .innerJoin(
+              text_gesture_variants,
+              eq(text_gesture_variants.text_gesture_id, text_gestures.id)
+            )
+            .where(
+              and(
+                inArray(text_gestures.text, allTexts),
+                fontFamily ? eq(text_gesture_variants.font_family, fontFamily) : undefined,
+                sql`${savedStrokeCount} > 0`,
+                isTrustedVariant
+              )
+            )
         );
   const ready = new Set(bases.map((b) => `${b.script_id}|${b.text}`));
   const needing = wanted.filter((g) => g.texts.length > 0);
@@ -206,8 +409,13 @@ export const applyProposedGesture = Effect.fn('agents.apply_gesture')(function* 
   toolCallId: string;
   userId: string;
   replaceExisting: boolean;
-  /** The saved version the admin compared the proposal with. */
-  expectedRevision: number;
+  /**
+   * The saved version of the proposal's font the admin compared it with; null when the gesture
+   * had no variant in that font (applying creates it).
+   */
+  expectedRevision: number | null;
+  /** Show the gesture to learners in this font if it is still a draft */
+  setCurrentIfNone?: boolean;
 }) {
   const chat = yield* findAgentChat(input.chatId);
   if (chat.agent_kind !== 'gesture_creator') {
@@ -234,10 +442,15 @@ export const applyProposedGesture = Effect.fn('agents.apply_gesture')(function* 
     return yield* Effect.fail(BadRequestError.make({ message: 'The proposal is malformed' }));
   }
   const proposal = parsed.data;
-  // A focused chat's proposals are for its gesture only (the tools refuse others, checked again).
+  // A focused chat's proposals are for its gesture and font only (checked again on apply).
   if (chat.focus_gesture_id !== null && proposal.gesture_id !== chat.focus_gesture_id) {
     return yield* Effect.fail(
       BadRequestError.make({ message: 'That proposal is not for this chat’s gesture' })
+    );
+  }
+  if (chat.focus_font_family !== null && proposal.font_family !== chat.focus_font_family) {
+    return yield* Effect.fail(
+      BadRequestError.make({ message: 'That proposal is not for this chat’s font' })
     );
   }
   return yield* saveProposal({
@@ -246,14 +459,24 @@ export const applyProposedGesture = Effect.fn('agents.apply_gesture')(function* 
     toolCallId: input.toolCallId,
     userId: input.userId,
     replaceExisting: input.replaceExisting,
-    expectedRevision: input.expectedRevision
+    expectedRevision: input.expectedRevision,
+    setCurrentIfNone: input.setCurrentIfNone
   });
 });
 
+const sameGlyph = (
+  a: Pick<GestureForAgent, 'font_size' | 'text_center_offset'>,
+  b: Pick<ProposedGesture, 'font_size' | 'text_center_offset'>
+) =>
+  a.font_size === b.font_size &&
+  a.text_center_offset[0] === b.text_center_offset[0] &&
+  a.text_center_offset[1] === b.text_center_offset[1];
+
 /**
- * Save a proposal's strokes to its gesture, as the agent drew them: refused when the gesture was
- * replaced or its glyph moved since (the strokes would no longer fit), and when it has strokes
- * the admin did not agree to replace.
+ * Save a proposal's strokes to its gesture's variant in the font they were drawn in, as the agent
+ * drew them. A variant that exists must still have the glyph they were drawn over (they would no
+ * longer fit), and its strokes are only replaced when the admin agreed to. One that does not exist
+ * yet is created with the proposal's own glyph.
  */
 export const saveProposal = Effect.fn('agents.save_proposal')(function* (input: {
   proposal: ProposedGesture;
@@ -261,43 +484,61 @@ export const saveProposal = Effect.fn('agents.save_proposal')(function* (input: 
   toolCallId: string | null;
   userId: string;
   replaceExisting: boolean;
-  expectedRevision: number;
+  /** The variant's version the proposal replaces; null to create the variant */
+  expectedRevision: number | null;
+  setCurrentIfNone?: boolean;
   batchItemId?: number;
 }) {
   const { proposal } = input;
-  const current = yield* getGestureForAgent(proposal.gesture_id);
+  const fontFamily = parseFontFamily(proposal.font_family);
+  if (!fontFamily) {
+    return yield* Effect.fail(
+      BadRequestError.make({
+        message: `${fontLabel(proposal.font_family)} is no longer a gesture font. Ask the agent to retrace it.`
+      })
+    );
+  }
+  const current = yield* getGestureForAgent(proposal.gesture_id, fontFamily);
   if (current.uuid !== proposal.uuid) {
     return yield* Effect.fail(
       BadRequestError.make({ message: 'The gesture was replaced since the proposal' })
     );
   }
-  const sameGlyph =
-    current.font_family === proposal.font_family &&
-    current.font_size === proposal.font_size &&
-    current.text_center_offset[0] === proposal.text_center_offset[0] &&
-    current.text_center_offset[1] === proposal.text_center_offset[1];
-  if (!sameGlyph) {
-    return yield* Effect.fail(
-      BadRequestError.make({
-        message:
-          'The glyph font, size or position changed since this was drawn. Ask the agent to retrace it.'
-      })
-    );
+  if (current.variant_exists) {
+    if (input.expectedRevision === null) {
+      return yield* Effect.fail(
+        ConflictError.make({
+          message: `${current.text} got a ${fontLabel(fontFamily)} variant meanwhile (now v${current.revision}). Compare it before applying.`
+        })
+      );
+    }
+    if (!sameGlyph(current, proposal)) {
+      return yield* Effect.fail(
+        BadRequestError.make({
+          message:
+            'The glyph size or position changed since this was drawn. Ask the agent to retrace it.'
+        })
+      );
+    }
+    const hasSaved = current.gestures.some((g) => g.points.length > 0);
+    if (hasSaved && !input.replaceExisting) {
+      return yield* Effect.fail(
+        BadRequestError.make({
+          message: 'This gesture already has strokes; confirm replacing them'
+        })
+      );
+    }
   }
-  const hasSaved = current.gestures.some((g) => g.points.length > 0);
-  if (hasSaved && !input.replaceExisting) {
-    return yield* Effect.fail(
-      BadRequestError.make({ message: 'This gesture already has strokes; confirm replacing them' })
-    );
-  }
-  const saved = yield* editTextGestureData({
+  const saved = yield* saveGestureVariant({
     id: current.id,
     uuid: current.uuid,
     gestures: proposal.gestures,
-    fontFamily: current.font_family,
-    fontSize: current.font_size,
-    textCenterOffset: current.text_center_offset,
+    fontFamily,
+    fontSize: proposal.font_size,
+    textCenterOffset: proposal.text_center_offset,
+    // a version that is gone (its variant was deleted) fails there instead of coming back
     expectedRevision: input.expectedRevision,
+    setCurrentIfNone: input.setCurrentIfNone,
     provenance: {
       source: 'agent',
       userId: input.userId,
@@ -306,5 +547,12 @@ export const saveProposal = Effect.fn('agents.save_proposal')(function* (input: 
       batchItemId: input.batchItemId
     }
   });
-  return { applied: true as const, gesture_id: current.id, revision: saved.revision };
+  return {
+    applied: true as const,
+    gesture_id: current.id,
+    font_family: fontFamily,
+    revision: saved.revision,
+    /** The proposal added this font to the gesture */
+    created: saved.created
+  };
 });

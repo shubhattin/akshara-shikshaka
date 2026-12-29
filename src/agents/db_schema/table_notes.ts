@@ -9,7 +9,11 @@ import { zodTypeText } from './zod_type_text';
 export const TABLE_NOTES = new Map<string, string>([
   [
     'text_gestures',
-    'How to write one akṣara (text) in one script (script_id): ordered strokes in gestures. text_key = the akṣara in a script-neutral key, shared by the same akṣara across scripts and by its text_lessons. font_family/font_size/text_center_offset = how the reference glyph is drawn behind the strokes on the 400×400 canvas. Its category and order come from the lesson with its key in each language (see gesture_text_key_lesson_category_join). revision = how many times it was saved (see text_gesture_revisions). agent_notes = admin notes on how to draw it.'
+    'One akṣara (text) in one script (script_id). Its strokes are in text_gesture_variants, one row per font; it is live for learners when one of them is current, else a draft. text_key = the akṣara in a script-neutral key, shared by the same akṣara across scripts and by its text_lessons. Its category and order come from the lesson with its key in each language (see gesture_text_key_lesson_category_join). agent_notes = admin notes on how to draw it, in any font.'
+  ],
+  [
+    'text_gesture_variants',
+    'How a gesture (text_gesture_id) is written in one font (font_family): ordered strokes in gestures. At most one row per gesture and font. font_family/font_size/text_center_offset = how the reference glyph is drawn behind the strokes on the 400×400 canvas. is_current = the variant learners practice, at most one per gesture; a gesture with no current variant is a draft that learners do not see. A variant with no drawn strokes was added but not drawn yet. revision = how many times this variant was saved (see text_gesture_revisions).'
   ],
   [
     'gesture_text_key_lesson_category_join',
@@ -43,11 +47,11 @@ export const TABLE_NOTES = new Map<string, string>([
   ],
   [
     'text_gesture_revisions',
-    "Every saved version of a gesture: revision_no matches text_gestures.revision when it was saved (the highest is the current one). source = initial (state before history was kept) | manual (saved in the editor) | agent (a Gesture Creator proposal applied; chat_id) | revert (an older version restored; reverted_from = that revision's id) | font (only the glyph font / size changed, by the bulk font tools)"
+    "Every saved version of a gesture's font variant (text_gesture_variant_id; text_gesture_id = its gesture): revision_no is counted per variant and matches text_gesture_variants.revision when it was saved (the highest is the saved one). font_family = the font it was saved in; versions from before variants existed may differ from their variant's font. source = initial (state before history was kept) | manual (saved in the editor) | agent (a Gesture Creator proposal applied; chat_id) | revert (an older version restored; reverted_from = that revision's id) | font (only the glyph font / size changed, by the bulk font tools) | copy (strokes copied from another font by \"+ Add font\", not yet adjusted for this glyph; such a variant is not trusted as a base or donor until saved again)"
   ],
   [
     'agent_chats',
-    'One admin agent chat. agent_kind = general | gesture_creator. focus_gesture_id = the one gesture a focused Gesture Creator chat works on (null for free chats); batch runs are focused chats. Their messages (agent_messages) are not described here: do not query them'
+    'One admin agent chat. agent_kind = general | gesture_creator. focus_gesture_id = the one gesture a focused Gesture Creator chat works on (null for free chats), focus_font_family = in which font; batch runs are focused chats. Their messages (agent_messages) are not described here: do not query them'
   ],
   [
     'agent_chat_gestures',
@@ -55,11 +59,11 @@ export const TABLE_NOTES = new Map<string, string>([
   ],
   [
     'agent_batches',
-    "A mass Gesture Creator run: one focused chat per gesture (its agent_batch_items). prompt = the first message of every run; reference = none | saved (each run was shown the gesture's saved strokes to critique); budget_usd = no run starts past this total cost; cancelled_at = the batch was cancelled"
+    "A mass Gesture Creator run: one focused chat per gesture (its agent_batch_items). prompt = the first message of every run; font_family = the font every run draws (null for old batches that mixed fonts); reference = none | saved (each run was shown the gesture's strokes saved in that font to critique); budget_usd = no run starts past this total cost; cancelled_at = the batch was cancelled"
   ],
   [
     'agent_batch_items',
-    "One gesture of a batch, its run and its review. status = queued | running | proposed (waits for review) | no_proposal | failed | applied | rejected | superseded (the gesture was saved another way) | cancelled. based_on_revision = the text_gestures.revision the proposal replaces (set when the run starts, reset when a newer chat proposal arrives); applied_revision = the revision it was saved as. reviewed_by (Better Auth user id) / reviewed_at = who accepted or rejected it, or saved the gesture another way (superseded), and when. cost = USD the run cost; error = why it failed or ended without a proposal; chat_id = the run's chat (null for sign-transfer items, whose tool_call_id is sign-transfer:<id> and cost 0)"
+    "One gesture of a batch in one font (font_family), its run and its review. status = queued | running | proposed (waits for review) | no_proposal | failed | applied | rejected | superseded (the gesture was saved another way in this font) | cancelled. based_on_revision = the text_gesture_variants.revision the proposal replaces (set when the run starts, reset when a newer chat proposal arrives; null when the gesture had no variant in this font); applied_revision = the revision it was saved as. reviewed_by (Better Auth user id) / reviewed_at = who accepted or rejected it, or saved the gesture another way (superseded), and when. cost = USD the run cost; error = why it failed or ended without a proposal; chat_id = the run's chat (null for sign-transfer items, whose tool_call_id is sign-transfer:<id> and cost 0)"
   ]
 ]);
 
@@ -69,17 +73,17 @@ export const HIDDEN_TABLES = new Set(['agent_messages']);
 /** `table.column` → type of the JSON stored in it. */
 export const JSONB_COLUMN_TYPES = new Map<string, string>([
   [
-    'text_gestures.gestures',
+    'text_gesture_variants.gestures',
     `${zodTypeText(GestureSchema.array())} — points are raw [x, y] on a 400×400 canvas, width in canvas px, duration in ms. Never select this column to show strokes; embed a gesture preview instead`
   ],
-  ['text_gestures.text_center_offset', '[dx, dy] canvas px offset of the reference glyph'],
+  ['text_gesture_variants.text_center_offset', '[dx, dy] canvas px offset of the reference glyph'],
   [
     'text_gesture_revisions.gestures',
-    'Same as text_gestures.gestures, as saved in that version. Never select it to show strokes'
+    'Same as text_gesture_variants.gestures, as saved in that version. Never select it to show strokes'
   ],
-  ['text_gesture_revisions.text_center_offset', 'Same as text_gestures.text_center_offset'],
+  ['text_gesture_revisions.text_center_offset', 'Same as text_gesture_variants.text_center_offset'],
   [
     'agent_batch_items.proposal',
-    "{ gesture_id, uuid, text, script_id, font_family, font_size, text_center_offset, gestures (same shape as text_gestures.gestures), summary } — the proposed gesture. proposal->>'summary' is the agent's summary; never select proposal->'gestures' to show strokes"
+    "{ gesture_id, uuid, text, script_id, font_family, font_size, text_center_offset, gestures (same shape as text_gesture_variants.gestures), summary } — the proposed gesture. proposal->>'summary' is the agent's summary; never select proposal->'gestures' to show strokes"
   ]
 ]);

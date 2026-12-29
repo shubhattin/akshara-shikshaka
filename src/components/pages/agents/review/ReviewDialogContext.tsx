@@ -8,6 +8,7 @@ import {
   type SetStateAction
 } from 'react';
 import { deferredComponent, usePreloadWhenIdle } from '~/lib/deferred_component';
+import type { FontFamily } from '~/state/font_families';
 
 // Not needed to show an agents page: downloaded right after it.
 const StartBatchDialog = deferredComponent(
@@ -24,13 +25,20 @@ export type ReviewSession = {
   index: number;
   /** When opened from a batch board, prefer that batch's proposals. */
   batchId?: number;
+  /**
+   * The font each gesture is reviewed in, by gesture id (a batch can mix scripts, and older ones
+   * mix fonts). A gesture without one opens in its current font.
+   */
+  fonts?: Readonly<Record<number, FontFamily>>;
 };
+
+type OpenReviewInput = Omit<ReviewSession, 'index'> & { index?: number };
 
 export type SetReviewSession = Dispatch<SetStateAction<ReviewSession | null>>;
 
 type ReviewDialogContextValue = {
-  openReview: (session: { gestureIds: number[]; index?: number; batchId?: number }) => void;
-  openSingleReview: (gestureId: number, batchId?: number) => void;
+  openReview: (session: OpenReviewInput) => void;
+  openSingleReview: (gestureId: number, fontFamily?: FontFamily | null) => void;
   openNewBatch: (initialGestureIds?: number[]) => void;
   activeGestureId: number | null;
 };
@@ -58,17 +66,18 @@ export function ReviewDialogProvider({ children }: { children: React.ReactNode }
     open: false
   });
 
-  const openReview = useCallback(
-    (session: { gestureIds: number[]; index?: number; batchId?: number }) => {
-      if (session.gestureIds.length === 0) return;
-      const idx = Math.max(0, Math.min(session.index ?? 0, session.gestureIds.length - 1));
-      setReview({ gestureIds: session.gestureIds, index: idx, batchId: session.batchId });
-    },
-    []
-  );
+  const openReview = useCallback((session: OpenReviewInput) => {
+    if (session.gestureIds.length === 0) return;
+    const index = Math.max(0, Math.min(session.index ?? 0, session.gestureIds.length - 1));
+    setReview({ ...session, index });
+  }, []);
 
-  const openSingleReview = useCallback((gestureId: number, batchId?: number) => {
-    setReview({ gestureIds: [gestureId], index: 0, batchId });
+  const openSingleReview = useCallback((gestureId: number, fontFamily?: FontFamily | null) => {
+    setReview({
+      gestureIds: [gestureId],
+      index: 0,
+      fonts: fontFamily ? { [gestureId]: fontFamily } : undefined
+    });
   }, []);
 
   const openNewBatch = useCallback((initialGestureIds?: number[]) => {

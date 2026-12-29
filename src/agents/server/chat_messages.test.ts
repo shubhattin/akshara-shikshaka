@@ -26,7 +26,8 @@ const assistant = (parts: Part[], id = 'a1'): AgentUIMessage => ({ id, role: 'as
 const inspect = (
   toolCallId: string,
   gestureId: number,
-  state: 'input-available' | 'output-available' = 'output-available'
+  state: 'input-available' | 'output-available' = 'output-available',
+  font_family = 'sans'
 ): Part =>
   state === 'input-available'
     ? {
@@ -44,7 +45,7 @@ const inspect = (
           gesture_id: gestureId,
           text: 'a',
           script: 'Latn',
-          font_family: 'sans',
+          font_family,
           font_size: 16,
           text_center_offset: [0, 0],
           glyph_box: [0, 0, 10, 10],
@@ -108,6 +109,16 @@ describe('pruneHarnessImages', () => {
       return Object.keys(found.output.images).length;
     throw new Error(`missing images for ${id}`);
   };
+
+  it('keeps the latest inspect of every font a gesture was inspected in', () => {
+    const pruned = pruneHarnessImages([
+      assistant([inspect('i-sans', 1), inspect('i-serif', 1, 'output-available', 'serif')], 'a1'),
+      assistant([inspect('i-sans-2', 1)], 'a2')
+    ]);
+    expect(imagesOf(pruned, 'i-sans')).toBe(0);
+    expect(imagesOf(pruned, 'i-serif')).toBe(1);
+    expect(imagesOf(pruned, 'i-sans-2')).toBe(1);
+  });
 
   it('keeps images of the latest inspect per gesture and of recent traces', () => {
     const pruned = pruneHarnessImages([

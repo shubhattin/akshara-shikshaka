@@ -69,7 +69,7 @@ export const createAgent = Effect.fn('agents.create_agent')(function* (
   kind: AgentKind,
   /** The conversation so far (the Gesture Creator's proposals refer back to its traces). */
   history: () => readonly AgentUIMessage[] = () => [],
-  /** A focused chat's gesture: the tools refuse every other one. */
+  /** A focused chat's gesture and font: the tools refuse every other one. */
   focus: FocusContext | null = null,
   /**
    * End the reply once a proposal succeeds (batch runs: the card shows the proposal's summary,
@@ -94,7 +94,7 @@ export const createAgent = Effect.fn('agents.create_agent')(function* (
   if (kind === 'gesture_creator') {
     Object.assign(
       tools,
-      createGestureCreatorTools(history, focus?.gesture.id ?? null, AGENT_MODELS[modelId].imageView)
+      createGestureCreatorTools(history, focus?.gesture ?? null, AGENT_MODELS[modelId].imageView)
     );
   }
   const activeTools = activeToolsForAgent(tools, kind, endAtProposal);

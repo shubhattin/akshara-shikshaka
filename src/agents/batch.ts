@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { FONT_FAMILIES } from '~/state/font_families';
 
 /**
  * Agent batches: one Gesture Creator run per gesture, each in its own focused chat, queued
@@ -88,6 +89,8 @@ export const batch_title_schema = z.string().trim().min(1, 'Title is required').
 
 export const create_batch_input_schema = z.object({
   gesture_ids: z.array(z.int().positive()).min(1).max(MAX_BATCH_GESTURES),
+  /** The one font every run draws; each selected gesture's script must allow it. */
+  font_family: z.enum(FONT_FAMILIES),
   model: z.string(),
   prompt: z.string().trim().min(1).max(2000),
   reference: batch_reference_schema,

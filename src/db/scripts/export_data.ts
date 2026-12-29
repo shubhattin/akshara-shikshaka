@@ -7,6 +7,7 @@ import {
   image_assets,
   lesson_categories,
   lesson_gestures,
+  text_gesture_variants,
   text_gestures,
   text_lesson_words,
   text_lessons,
@@ -20,6 +21,7 @@ import {
   ImageAssetsSchemaZod,
   LessonGesturesSchemaZod,
   TextGesturesSchemaZod,
+  TextGestureVariantsSchemaZod,
   TextLessonsSchemaZod,
   TextLessonWordsSchemaZod,
   GestureTextKeyLessonCategoryJoinSchemaZod,
@@ -32,6 +34,35 @@ import {
 import { z } from 'zod';
 import { type InferInsertModel, sql } from 'drizzle-orm';
 import chalk from 'chalk';
+
+/** A backup written before gestures had font variants: strokes and glyph on `text_gestures`. */
+const PreVariantsBackupSchema = z.looseObject({
+  text_gestures: z.array(
+    z.looseObject({
+      id: z.number(),
+      gestures: z.array(z.looseObject({ points: z.array(z.unknown()) }))
+    })
+  ),
+  text_gesture_variants: z.undefined().optional()
+});
+
+/**
+ * Gives an older backup its variants: each gesture's strokes and glyph become its one variant,
+ * current when it has strokes (as `migrate_gesture_variants.ts` does).
+ */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- parsed JSON, validated by the caller
+const withVariants = (backup: unknown) => {
+  const old = PreVariantsBackupSchema.safeParse(backup);
+  if (!old.success) return backup;
+  return {
+    ...old.data,
+    text_gesture_variants: old.data.text_gestures.map((gesture) => ({
+      ...gesture,
+      text_gesture_id: gesture.id,
+      is_current: gesture.gestures.some((stroke) => stroke.points.length > 0)
+    }))
+  };
+};
 
 const main = async () => {
   /*
@@ -48,6 +79,7 @@ const main = async () => {
   const data = z
     .object({
       text_gestures: TextGesturesSchemaZod.array(),
+      text_gesture_variants: TextGestureVariantsSchemaZod.array(),
       // Optional so backups written before gestures used lesson categories still restore.
       gesture_text_key_lesson_category_join: GestureTextKeyLessonCategoryJoinSchemaZod.array()
         .optional()
@@ -61,15 +93,22 @@ const main = async () => {
       user_gesture_recordings: UserGestureRecordingsSchemaZod.array(),
       user_gesture_recording_vectors: UserGestureRecordingVectorsSchemaZod.array(),
       // Optional so backups written before agent chats existed still restore.
-      agent_chats: AgentChatsSchemaZod.array().optional().default([]),
+      agent_chats: AgentChatsSchemaZod.extend({
+        // missing in backups written before focused chats had a font
+        focus_font_family: z.string().nullish()
+      })
+        .array()
+        .optional()
+        .default([]),
       agent_messages: AgentMessagesSchemaZod.array().optional().default([])
     })
-    .parse(JSON.parse((await readFile(`./out/${in_file_name}`)).toString()));
+    .parse(withVariants(JSON.parse((await readFile(`./out/${in_file_name}`)).toString())));
 
   dbClient_ext.transaction(async (tx) => {
     // deleting all the tables initially
     try {
       await tx.delete(agent_messages);
+      await tx.delete(text_gesture_variants);
       await tx.delete(text_gestures);
       await tx.delete(text_lessons);
       await tx.delete(gesture_text_key_lesson_category_join);
@@ -122,7 +161,27 @@ const main = async () => {
         chalk.blue('`text_gestures`')
       );
     } catch (e) {
-      console.log(chalk.red('✗ Error while inserting word_puzzles:'), chalk.yellow(e));
+      console.log(chalk.red('✗ Error while inserting text gestures:'), chalk.yellow(e));
+    }
+
+    // inserting text gesture variants (after text gestures: FK text_gesture_id)
+    try {
+      for (let i = 0; i < data.text_gesture_variants.length; i += 1000) {
+        await tx
+          .insert(text_gesture_variants)
+          .values(
+            /* SAFETY: validated at boundary - type assertion is safe based on prior schema check */ data.text_gesture_variants.slice(
+              i,
+              i + 1000
+            ) as InferInsertModel<typeof text_gesture_variants>[]
+          );
+      }
+      console.log(
+        chalk.green('✓ Successfully added values into table'),
+        chalk.blue('`text_gesture_variants`')
+      );
+    } catch (e) {
+      console.log(chalk.red('✗ Error while inserting text gesture variants:'), chalk.yellow(e));
     }
 
     // inserting lesson categories
@@ -214,7 +273,13 @@ const main = async () => {
 
     // inserting agent chats (before agent_messages: FK chat_id)
     try {
-      await tx.insert(agent_chats).values(data.agent_chats);
+      await tx
+        .insert(agent_chats)
+        .values(
+          /* SAFETY: validated at boundary - type assertion is safe based on prior schema check */ data.agent_chats as InferInsertModel<
+            typeof agent_chats
+          >[]
+        );
       console.log(
         chalk.green('✓ Successfully added values into table'),
         chalk.blue('`agent_chats`')
@@ -238,6 +303,9 @@ const main = async () => {
     try {
       await tx.execute(
         sql`SELECT setval('"text_gestures_id_seq"', (select MAX(id) from "text_gestures"))`
+      );
+      await tx.execute(
+        sql`SELECT setval('"text_gesture_variants_id_seq"', (select MAX(id) from "text_gesture_variants"))`
       );
       await tx.execute(
         sql`SELECT setval('"lesson_categories_id_seq"', (select MAX(id) from "lesson_categories"))`

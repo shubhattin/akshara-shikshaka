@@ -3,18 +3,27 @@ import { Link } from '@tanstack/react-router';
 import { AlertCircleIcon } from 'lucide-react';
 import { useTRPC } from '~/api/client';
 import { Skeleton } from '~/components/ui/skeleton';
+import type { FontFamily } from '~/state/font_families';
 import { get_script_from_id } from '~/state/lang_list';
 import { GesturePreview } from './GesturePreview';
+import { shortFontLabel } from './short_font_label';
 
 /**
  * Gesture previews by id: strokes are loaded from the database here, so callers (e.g. agent
- * replies) only ever store the ids.
+ * replies) only ever store the ids. Each shows its current font, or `fontFamily` when it has it;
+ * the caption names the font when the gesture has several.
  */
-export function GesturePreviewList({ ids }: { ids: number[] }) {
+export function GesturePreviewList({
+  ids,
+  fontFamily
+}: {
+  ids: number[];
+  fontFamily?: FontFamily;
+}) {
   const trpc = useTRPC();
   const previews_q = useQuery(
     trpc.text_gestures.get_gesture_previews.queryOptions(
-      { ids },
+      { ids, fontFamily },
       { enabled: ids.length > 0, staleTime: 5 * 60_000 }
     )
   );
@@ -62,12 +71,15 @@ export function GesturePreviewList({ ids }: { ids: number[] }) {
               <Link
                 to="/gestures/edit/$id"
                 params={{ id: String(row.id) }}
+                search={row.variant_count > 1 ? { font: row.font_family } : {}}
                 className="truncate text-base font-semibold text-foreground no-underline hover:underline"
               >
                 {row.text}
               </Link>
               <span className="truncate text-muted-foreground">
-                {get_script_from_id(row.script_id)} · {row.gestures.length} stroke
+                {get_script_from_id(row.script_id)}
+                {row.variant_count > 1 ? ` · ${shortFontLabel(row.font_family)}` : ''} ·{' '}
+                {row.gestures.length} stroke
                 {row.gestures.length === 1 ? '' : 's'} · #{row.id}
               </span>
             </figcaption>

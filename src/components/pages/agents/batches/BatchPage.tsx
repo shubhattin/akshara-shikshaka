@@ -33,6 +33,7 @@ import { Skeleton } from '~/components/ui/skeleton';
 import { Spinner } from '~/components/ui/spinner';
 import { Tabs, TabsList, TabsTrigger } from '~/components/ui/tabs';
 import { cn } from '~/lib/utils';
+import { fontLabel } from '~/state/font_scripts';
 import { get_script_from_id } from '~/state/lang_list';
 import type { inferRouterOutputs } from '@trpc/server';
 import { MobileHistoryButton } from '../sidebar/AgentsSidebar';
@@ -41,6 +42,7 @@ import { useReviewDialog } from '../review/ReviewDialogContext';
 import { BatchProgress } from './BatchProgress';
 import { BatchReviewGrid } from './BatchReviewGrid';
 import { FilterSelect, type FilterOption } from '../gesture_hub/FilterSelect';
+import { FontPill } from '../gesture_hub/FontPill';
 import { BatchStatusBadge } from './BatchStatusBadge';
 import { formatDuration, formatEta, formatUsd, runSeconds } from './batch_format';
 import { invalidateBatch } from './batch_invalidate';
@@ -98,6 +100,11 @@ function ItemInfo({ item }: { item: BatchItem }) {
       label={`Details of ${item.text}`}
       rows={[
         { label: 'Gesture', value: `#${item.text_gesture_id}` },
+        { label: 'Font', value: fontLabel(item.font_family) },
+        {
+          label: 'Saved now',
+          value: item.variant_exists ? `v${item.current_revision}` : 'New font variant'
+        },
         { label: 'Attempts', value: item.attempts },
         duration && { label: 'Run time', value: duration },
         { label: 'Cost', value: formatUsd(item.cost) },
@@ -132,8 +139,17 @@ function ItemInfo({ item }: { item: BatchItem }) {
         }
       ]}
       footer={
-        <span className="text-xs text-muted-foreground">
+        <span className="flex gap-3 text-xs text-muted-foreground">
           <ItemChatLink item={item} />
+          <Link
+            to="/gestures/edit/$id"
+            params={{ id: String(item.text_gesture_id) }}
+            search={{ font: item.font_family }}
+            target="_blank"
+            className="underline decoration-dotted underline-offset-2 hover:text-primary"
+          >
+            Open in editor
+          </Link>
         </span>
       }
     />
@@ -143,11 +159,14 @@ function ItemInfo({ item }: { item: BatchItem }) {
 /** A run that is going, or ended without a proposal: its state, error and Re-run. */
 function BatchItemRow({
   item,
+  showFont,
   rerunPending,
   onRerun,
   onOpenReview
 }: {
   item: BatchItem;
+  /** The batch mixes fonts, so each row names its own */
+  showFont: boolean;
   rerunPending: boolean;
   onRerun: () => void;
   onOpenReview: () => void;
@@ -176,6 +195,17 @@ function BatchItemRow({
           >
             {get_script_from_id(item.script_id) ?? item.script_id}
           </button>
+          <span
+            title={
+              item.variant_exists
+                ? 'Saved version of this font'
+                : 'Accepting a proposal adds this font to the gesture'
+            }
+            className="text-xs text-muted-foreground tabular-nums"
+          >
+            {item.variant_exists ? `v${item.current_revision}` : 'new'}
+          </span>
+          {showFont ? <FontPill font={item.font_family} short /> : null}
           <BatchStatusBadge status={item.status} stuck={item.stuck} />
           {item.category ? (
             <span className="text-xs text-muted-foreground">{item.category}</span>
@@ -201,11 +231,13 @@ function BatchItemRow({
 /** A settled item (applied, rejected, superseded) as a card with its saved strokes. */
 function DoneItemCard({
   item,
+  showFont,
   onOpenReview,
   restoring,
   onRestore
 }: {
   item: BatchItem;
+  showFont: boolean;
   onOpenReview: () => void;
   restoring: boolean;
   onRestore: () => void;
@@ -218,6 +250,7 @@ function DoneItemCard({
         text={item.text}
         strokes={item.strokes}
         version={item.gesture_updated_at}
+        fontFamily={item.font_family}
         onInspect={onOpenReview}
         className="w-full"
       />
@@ -237,12 +270,17 @@ function DoneItemCard({
       </div>
       <div className="flex flex-wrap items-center gap-1.5">
         <BatchStatusBadge status={item.status} stuck={item.stuck} />
+        {showFont ? <FontPill font={item.font_family} short /> : null}
         {item.current_revision !== item.applied_revision && item.applied_revision !== null ? (
           <span
             className="text-[11px] text-muted-foreground"
-            title={`Saved again since: now v${item.current_revision}`}
+            title={
+              item.variant_exists
+                ? `Saved again since: now v${item.current_revision}`
+                : 'This font was deleted from the gesture since'
+            }
           >
-            edited since
+            {item.variant_exists ? 'edited since' : 'deleted since'}
           </span>
         ) : null}
         {restorable ? (
@@ -267,12 +305,14 @@ function DoneItemCard({
 function ItemList({
   tab,
   rows,
+  showFont,
   rerunPending,
   onRerun,
   onOpenReview
 }: {
   tab: 'runs' | 'done';
   rows: BatchItem[];
+  showFont: boolean;
   rerunPending: boolean;
   onRerun: (item: BatchItem) => void;
   onOpenReview: (index: number) => void;
@@ -288,6 +328,7 @@ function ItemList({
           <DoneItemCard
             key={item.id}
             item={item}
+            showFont={showFont}
             onOpenReview={() => onOpenReview(index)}
             restoring={restore.pending && restore.pendingId === item.id}
             onRestore={() => restore.restore(item.id, item.text)}
@@ -302,6 +343,7 @@ function ItemList({
         <BatchItemRow
           key={item.id}
           item={item}
+          showFont={showFont}
           rerunPending={rerunPending}
           onRerun={() => onRerun(item)}
           onOpenReview={() => onOpenReview(index)}
@@ -462,6 +504,9 @@ function BatchSummary({
         <span>
           {modelLabel(batch.model)} · {batch.parallelism} at once
         </span>
+        {batch.font_family ? (
+          <span className="sm:hidden">{fontLabel(batch.font_family)}</span>
+        ) : null}
         <span>
           {formatUsd(counts.cost)} spent
           {batch.budget_usd === null ? '' : ` of ${formatUsd(batch.budget_usd)} budget`}
@@ -619,6 +664,7 @@ export function BatchPage({ batchId }: { batchId: number }) {
       <header className="flex items-center gap-2 border-b border-border/70 px-3 py-2">
         <MobileHistoryButton />
         <BatchTitleEditor batchId={batch.id} title={batch.title} />
+        {batch.font_family ? <FontPill font={batch.font_family} className="max-sm:hidden" /> : null}
         <Button
           size="icon-sm"
           variant="outline"
@@ -712,13 +758,17 @@ export function BatchPage({ batchId }: { batchId: number }) {
             <ItemList
               tab={tab}
               rows={listRows}
+              showFont={batch.font_family === null}
               rerunPending={rerun_mut.isPending}
               onRerun={(item) => rerun_mut.mutate({ batch_id: batchId, item_ids: [item.id] })}
               onOpenReview={(index) =>
                 openReview({
                   gestureIds: listRows.map((row) => row.text_gesture_id),
                   index,
-                  batchId
+                  batchId,
+                  fonts: Object.fromEntries(
+                    listRows.map((row) => [row.text_gesture_id, row.font_family])
+                  )
                 })
               }
             />

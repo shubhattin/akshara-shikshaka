@@ -6,6 +6,7 @@ import { lastProposalIn } from './batch_settle';
 import {
   extractLatestProposal,
   findProposalDraft,
+  pendingChatCandidates,
   pickPendingChatCandidate,
   resolveLatestReviewProposal,
   type ChatProposalCandidate,
@@ -197,6 +198,19 @@ describe('pickPendingChatCandidate & resolveLatestReviewProposal', () => {
     });
     expect(candidate?.id).toBe('chat-1');
   });
+
+  it('lists every chat that may hold the proposal, so one about another font can be skipped', () => {
+    const candidates = pendingChatCandidates({
+      chats: [
+        chat({ id: 'free', focused: false, last_proposal_at: t('2026-12-20T10:20:00Z') }),
+        chat({ id: 'applied', applied_at: t('2026-12-20T10:01:00Z') }),
+        chat({ id: 'focused', last_proposal_at: t('2026-12-20T10:10:00Z') })
+      ],
+      lastSavedAt: t('2026-12-20T09:00:00Z'),
+      batchItem: null
+    });
+    expect(candidates.map((c) => c.id)).toEqual(['free', 'focused']);
+  });
 });
 
 describe('extractLatestProposal', () => {
@@ -247,6 +261,27 @@ describe('extractLatestProposal', () => {
     );
     expect(found?.toolCallId).toBe('tc-2');
     expect(found?.proposal.summary).toBe('second');
+  });
+
+  it('does not take a proposal in another font for the asked one', () => {
+    const propose = (toolCallId: string, font_family: string) => ({
+      parts: [
+        {
+          type: 'tool-propose_gesture' as const,
+          toolCallId,
+          state: 'output-available' as const,
+          input: { trace_id: 't', pace_ms: 600, anim_fn: 'linear' as const, summary: '' },
+          output: { ok: true as const, proposal: { ...makeProposal(10, ''), font_family } }
+        }
+      ]
+    });
+    const messages = [
+      propose('sans', 'Noto_Sans_Devanagari'),
+      propose('adobe', 'Adobe_Devanagari')
+    ];
+    expect(extractLatestProposal(messages, 10)?.toolCallId).toBe('adobe');
+    expect(extractLatestProposal(messages, 10, 'Noto_Sans_Devanagari')?.toolCallId).toBe('sans');
+    expect(extractLatestProposal(messages, 10, 'Nirmala_UI')).toBeNull();
   });
 });
 

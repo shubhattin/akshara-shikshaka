@@ -32,7 +32,9 @@ import { Tabs, TabsList, TabsTrigger } from '~/components/ui/tabs';
 import type { AgentKind } from '~/agents/agent_kinds';
 import { useStoredValue } from '~/hooks/use_stored_value';
 import { cn } from '~/lib/utils';
+import { fontLabel } from '~/state/font_scripts';
 import { get_script_from_id } from '~/state/lang_list';
+import { FontPill } from '../gesture_hub/FontPill';
 import { useReviewDialog } from '../review/ReviewDialogContext';
 import { DeleteChatDialog, RenameChatDialog } from './ChatActionsDialogs';
 import { groupChatsByDate } from './chat_groups';
@@ -79,6 +81,9 @@ function ChatRow({
       >
         {showKind ? <AgentKindIcon kind={chat.agent_kind} /> : null}
         <span className="min-w-0 flex-1 truncate">{chat.title || 'New chat'}</span>
+        {chat.focus_font_family ? (
+          <FontPill font={chat.focus_font_family} short className="px-1 text-[10px]" />
+        ) : null}
         {chat.streaming ? (
           <span
             title="Replying in the background"
@@ -119,7 +124,8 @@ function matchesSearch(chat: ListedChat, needle: string) {
   if (!needle) return true;
   const script =
     chat.focus_script_id === null ? '' : (get_script_from_id(chat.focus_script_id) ?? '');
-  return [chat.title || 'new chat', chat.focus_text ?? '', chat.focus_text_key ?? '', script]
+  const font = chat.focus_font_family ? fontLabel(chat.focus_font_family) : '';
+  return [chat.title || 'new chat', chat.focus_text ?? '', chat.focus_text_key ?? '', script, font]
     .join(' ')
     .toLowerCase()
     .includes(needle);

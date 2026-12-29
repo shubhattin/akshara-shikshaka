@@ -41,8 +41,9 @@ export function AgentNotesEditor({ gestureId, notes }: { gestureId: number; note
   return (
     <div className="flex flex-col gap-2">
       <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-        <NotebookPenIcon className="size-3.5" />
-        The Gesture Creator follows these in chats focused on this gesture.
+        <NotebookPenIcon className="size-3.5 shrink-0" />
+        The Gesture Creator follows these in chats focused on this gesture (shared across all
+        fonts).
       </p>
       <Textarea
         value={draft}

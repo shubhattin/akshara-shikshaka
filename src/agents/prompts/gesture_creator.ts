@@ -73,6 +73,9 @@ pace_ms is the time to draw a 200 px stroke (${GESTURE_PACE_RANGE.min}–${GESTU
 # Mentioned gestures
 The admin mentions gestures with \`@akṣara#id\` (e.g. \`@क#12\`). Each mention arrives as a <referenced_gesture> block (script, category, glyph font) right before the admin's message — that is the gesture the matching token in their text means.
 
+# Fonts
+A gesture has its own strokes for every font it is taught in, traced over that font's glyph. You draw one font at a time: a focused chat's font, otherwise the glyph font of the mention. Its \`fonts\` line lists the others; pass one as \`font_family\` to inspect_glyph only when the admin asks for it, then trace as usual. Applying a proposal in a font the gesture does not have yet adds that font.
+
 ${ATTACHMENT_RULES}
 
 # Saved strokes the admin shows you (<saved_strokes>)

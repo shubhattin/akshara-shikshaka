@@ -39,7 +39,7 @@ import {
 } from '~/agents/server/gesture_refs';
 import { systemStyleGuideScripts } from '~/agents/prompts/instructions';
 import { createServerGestureHarness } from '~/agents/tools/gesture_creator_tools';
-import { focusedRefs } from '~/agents/focus';
+import { focusedRefs, type FocusTarget } from '~/agents/focus';
 import { loadFocusContext } from '~/agents/server/focus';
 import { resolveSavedView } from '~/agents/server/saved_views';
 import { generateChatTitle } from '~/agents/server/chat_title';
@@ -125,12 +125,12 @@ function watchForStop(chatId: string, controller: AbortController, pollMs = STOP
 /** Run the chat's inspect_glyph tool on the server (null when the chat has none). */
 async function inspectOnServer(
   tools: AgentTools,
-  gestureId: number
+  focus: FocusTarget
 ): Promise<InspectGlyphOutput | null> {
   const execute = tools.inspect_glyph?.execute;
   if (!execute) return null;
   const output = await execute(
-    { gesture_id: gestureId },
+    { gesture_id: focus.id, font_family: focus.font_family },
     { toolCallId: SERVER_INSPECT_PREFIX, messages: [] }
   );
   // our tool returns its output once, never as a stream of partial outputs
@@ -164,9 +164,11 @@ export const startAgentTurn = Effect.fn('agents.start_turn')(function* (input: {
   const { chatId: id, model } = input;
   const chat = yield* chatForTurn(id);
   const previous = yield* loadAgentMessages(id);
-  // A focused chat works on its gesture only (its notes and siblings are read fresh).
+  // A focused chat works on its gesture in its font only (its notes and siblings are read fresh).
   const focus =
-    chat.focus_gesture_id === null ? null : yield* loadFocusContext(chat.focus_gesture_id);
+    chat.focus_gesture_id === null
+      ? null
+      : yield* loadFocusContext(chat.focus_gesture_id, chat.focus_font_family);
   // What the tools look traces up in: the stored history, then the new message too.
   let known: readonly AgentUIMessage[] = previous;
   const { agent, tools } = yield* createAgent(
@@ -228,7 +230,10 @@ export const startAgentTurn = Effect.fn('agents.start_turn')(function* (input: {
   // Fill a new message's @ mentions from the database, never from the client.
   const withRefs = withResolvedRefs(
     validated.at(-1)!,
-    yield* resolveGestureRefs(refs, chat.agent_kind, earlier, guidedByInstructions)
+    yield* resolveGestureRefs(refs, chat.agent_kind, earlier, {
+      inInstructions: guidedByInstructions,
+      focusFont: focus?.gesture.font_family
+    })
   );
   // An admin's draft edit is traced here; the client's copy of the result is never used.
   const edited =
@@ -240,7 +245,7 @@ export const startAgentTurn = Effect.fn('agents.start_turn')(function* (input: {
               earlier,
               createServerGestureHarness(
                 (traceId) => findTraceInMessages(earlier, traceId),
-                focus?.gesture.id ?? null,
+                focus?.gesture ?? null,
                 AGENT_MODELS[model].imageView
               ),
               signal
@@ -266,7 +271,7 @@ export const startAgentTurn = Effect.fn('agents.start_turn')(function* (input: {
   // glyph inspected) so the model's first step can trace. A failure leaves it to the model.
   const inspection =
     focus && chat.agent_kind === 'gesture_creator'
-      ? yield* Effect.tryPromise(() => inspectOnServer(tools, focus.gesture.id)).pipe(
+      ? yield* Effect.tryPromise(() => inspectOnServer(tools, focus.gesture)).pipe(
           Effect.orElseSucceed(() => null)
         )
       : null;

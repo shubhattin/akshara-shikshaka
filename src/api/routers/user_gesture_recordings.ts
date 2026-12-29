@@ -51,20 +51,29 @@ const submit_user_gesture_recording_route = publicProcedure
               id: true,
               uuid: true,
               text: true,
-              script_id: true,
-              gestures: true
+              script_id: true
+            },
+            // the font learners practice (at most one is current)
+            with: {
+              variants: {
+                where: (variant, { eq }) => eq(variant.is_current, true),
+                columns: { gestures: true },
+                limit: 1
+              }
             }
           })
         );
+        const current = gesture?.variants[0];
 
-        // gestures of scripts not shown to learners can't be practiced (admins see every script)
-        if (!gesture || !isScriptDisplayed(gesture.script_id, ctx.user)) {
+        // drafts (no current font) and gestures of scripts not shown to learners can't be
+        // practiced (admins see every script)
+        if (!gesture || !current || !isScriptDisplayed(gesture.script_id, ctx.user)) {
           return yield* Effect.fail(
             NotFoundError.make({ resource: 'text_gesture', message: 'Text gesture not found' })
           );
         }
 
-        const storedGestures = gesture.gestures ?? [];
+        const storedGestures = current.gestures;
         // Match by `g.index`, not array position: the client sends `currentGesture.index`
         // and indexes are only equal to positions while every writer keeps them sequential.
         const posByIndex = new Map(storedGestures.map((g, pos) => [g.index, pos]));

@@ -1,6 +1,6 @@
 /*
- * Accuracy eval of the stroke scorer (`gesture_scoring.ts`) on a DB dump: every glyph's strokes
- * drawn correctly and wrongly (`gesture_scoring_eval.ts`), plus every stored learner attempt
+ * Accuracy eval of the stroke scorer (`gesture_scoring.ts`) on a DB dump: the strokes of every
+ * glyph in its current font (the one learners practice), drawn correctly and wrongly (`gesture_scoring_eval.ts`), plus every stored learner attempt
  * re-scored. Run it before and after changing the scorer to see what moved.
  *
  * Reads the JSON dump written by `import_data.ts`. Run from this folder:
@@ -22,6 +22,7 @@ import { make_dir } from '~/tools/kry.server';
 import { GESTURE_PASS_THRESHOLD, scoreGlyphStroke } from '~/tools/stroke_data/gesture_scoring';
 import { evaluateScorer, type EvalGlyph } from '~/tools/stroke_data/gesture_scoring_eval';
 import { sessionGlyphStrokes, unflattenPoints } from './attempt_glyph';
+import { currentDumpGlyphs, DUMP_GLYPH_TABLES } from './dump_glyphs';
 
 const args = process.argv.slice(2);
 const mode = args.includes('--prod') ? 'PROD' : args.includes('--preview') ? 'PREVIEW' : 'LOCAL';
@@ -53,14 +54,7 @@ const FIXTURE_GLYPH_IDS = [
 ];
 
 const DumpSchema = z.object({
-  text_gestures: z.array(
-    z.object({
-      id: z.number(),
-      text: z.string(),
-      script_id: z.number(),
-      gestures: z.array(z.object({ points: z.array(z.tuple([z.number(), z.number()])) })).nullable()
-    })
-  ),
+  ...DUMP_GLYPH_TABLES,
   user_gesture_recordings: z.array(
     z.object({ id: z.number(), text: z.string(), script_id: z.number() })
   ),
@@ -90,10 +84,7 @@ const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
 const rescoreAttempts = (dump: Dump) => {
   const recordings = new Map(dump.user_gesture_recordings.map((r) => [r.id, r]));
   const currentGlyphs = new Map(
-    dump.text_gestures.map((g) => [
-      `${g.text}|${g.script_id}`,
-      (g.gestures ?? []).map((s) => s.points)
-    ])
+    currentDumpGlyphs(dump).map((g) => [`${g.text}|${g.script_id}`, g.strokes])
   );
   const byRecording = new Map<number, Dump['user_gesture_recording_vectors']>();
   for (const v of dump.user_gesture_recording_vectors) {
@@ -119,13 +110,9 @@ const rescoreAttempts = (dump: Dump) => {
 
 const main = async () => {
   const dump = DumpSchema.parse(JSON.parse(await readFile(`${OUT_DIR}${DATA_FILE}`, 'utf8')));
-  const glyphs: EvalGlyph[] = dump.text_gestures
-    .filter((g) => g.gestures?.length)
-    .map((g) => ({
-      id: g.id,
-      text: g.text,
-      strokes: (g.gestures ?? []).map((s) => s.points)
-    }));
+  const glyphs: EvalGlyph[] = currentDumpGlyphs(dump)
+    .filter((g) => g.strokes.length > 0)
+    .map(({ id, text, strokes }) => ({ id, text, strokes }));
 
   if (args.includes('--fixture')) {
     const round = (x: number) => Math.round(x * 10) / 10;

@@ -4,6 +4,7 @@ import { Effect } from 'effect';
 import {
   lesson_categories,
   lesson_gestures,
+  text_gesture_variants,
   text_gestures,
   text_lesson_words,
   text_lessons
@@ -12,6 +13,7 @@ import { dbRun, dbTransaction, type DbTransaction } from '~/effect/database';
 import { CACHE, invalidateAndRefreshCache } from '~/util/cache.server/cache_loaders';
 import { t, protectedAdminProcedure, publicProcedure } from '~/api/trpc_init';
 import { runTrpcEffect } from '~/effect/run';
+import { savedStrokeCount } from '~/agents/server/stroke_count';
 import { set_text_key_lesson_category } from './gesture_categories';
 import { LessonCategoriesSchemaZod, TextLessonsSchemaZod } from '~/db/schema_zod';
 
@@ -237,7 +239,7 @@ export const getCategoryTextLessonList = Effect.fn('getCategoryTextLessonList')(
 
 /**
  * What each lesson already has, for the admin lessons list: words (with images/audio), its own
- * audio, and the gesture linked for each script with its stroke count.
+ * audio, and the gesture linked for each script with the strokes learners see (0 for a draft).
  */
 export const getTextLessonsOverview = Effect.fn('getTextLessonsOverview')(function* (input: {
   lesson_ids: number[];
@@ -262,10 +264,17 @@ export const getTextLessonsOverview = Effect.fn('getTextLessonsOverview')(functi
           lesson_id: lesson_gestures.text_lesson_id,
           gesture_id: text_gestures.id,
           script_id: text_gestures.script_id,
-          stroke_count: sql<number>`jsonb_array_length(${text_gestures.gestures})`.mapWith(Number)
+          stroke_count: savedStrokeCount
         })
         .from(lesson_gestures)
         .innerJoin(text_gestures, eq(text_gestures.id, lesson_gestures.text_gesture_id))
+        .leftJoin(
+          text_gesture_variants,
+          and(
+            eq(text_gesture_variants.text_gesture_id, text_gestures.id),
+            eq(text_gesture_variants.is_current, true)
+          )
+        )
         .where(inArray(lesson_gestures.text_lesson_id, input.lesson_ids))
     ]);
     return lessons.map((lesson) => {

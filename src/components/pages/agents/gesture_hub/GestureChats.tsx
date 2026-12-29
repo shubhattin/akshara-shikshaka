@@ -1,5 +1,7 @@
 import { CheckCircle2Icon, CrosshairIcon, MessagesSquareIcon } from 'lucide-react';
 import { cn } from '~/lib/utils';
+import type { FontFamily } from '~/state/font_families';
+import { FontPill } from './FontPill';
 import { timeAgo } from './time';
 
 export type GestureChatRow = {
@@ -8,6 +10,8 @@ export type GestureChatRow = {
   updated_at: Date | string;
   streaming: boolean;
   focused: boolean;
+  /** The font a focused chat draws */
+  focus_font_family: FontFamily | null;
   applied_at: Date | string | null;
   user_name: string | null;
 };
@@ -53,6 +57,9 @@ export function GestureChats({
                       <MessagesSquareIcon className="size-3.5 shrink-0 text-muted-foreground" />
                     )}
                     <span className="min-w-0 flex-1 truncate">{chat.title || 'New chat'}</span>
+                    {chat.focus_font_family ? (
+                      <FontPill font={chat.focus_font_family} short />
+                    ) : null}
                     {chat.streaming ? (
                       <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-primary" />
                     ) : null}

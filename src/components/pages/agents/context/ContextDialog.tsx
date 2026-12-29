@@ -25,6 +25,7 @@ import {
 } from '~/components/ui/dialog';
 import { Skeleton } from '~/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '~/components/ui/tabs';
+import type { FontFamily } from '~/state/font_families';
 import { AgentMarkdown } from '../chat/AgentMarkdown';
 
 const approxTokens = (text: string) => Math.round(text.length / 3.5);
@@ -67,18 +68,25 @@ export function ContextDialog({
   open,
   onOpenChange,
   agentKind,
-  focusGestureId
+  focusGestureId,
+  focusFontFamily
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   agentKind: AgentKind;
   /** A focused chat's gesture: its section (notes, sibling scripts) is shown too */
   focusGestureId?: number | null;
+  /** The font that chat draws */
+  focusFontFamily?: FontFamily | null;
 }) {
   const trpc = useTRPC();
   const context_q = useQuery(
     trpc.agents.get_context.queryOptions(
-      { agent_kind: agentKind, focus_gesture_id: focusGestureId ?? undefined },
+      {
+        agent_kind: agentKind,
+        focus_gesture_id: focusGestureId ?? undefined,
+        focus_font_family: focusFontFamily ?? undefined
+      },
       { enabled: open }
     )
   );

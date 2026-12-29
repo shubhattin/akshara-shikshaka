@@ -8,6 +8,7 @@ export const import_data = async (confirm_env = true) => {
   console.log(`Fetching Data from ${dbMode} Database...`);
 
   const text_gestures = await db.query.text_gestures.findMany();
+  const text_gesture_variants = await db.query.text_gesture_variants.findMany();
   const gesture_text_key_lesson_category_join =
     await db.query.gesture_text_key_lesson_category_join.findMany();
   const text_lessons = await db.query.text_lessons.findMany();
@@ -23,6 +24,7 @@ export const import_data = async (confirm_env = true) => {
 
   const json_data = {
     text_gestures,
+    text_gesture_variants,
     gesture_text_key_lesson_category_join,
     text_lessons,
     lesson_categories,

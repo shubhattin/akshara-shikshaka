@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildSidebarTree,
   matchesStatus,
+  reviewFont,
   statusCounts,
   type SidebarCategory,
   type SidebarGesture
@@ -14,6 +15,9 @@ const g = (over: Partial<SidebarGesture> & { id: number }): SidebarGesture => ({
   revision: 1,
   updated_at: '2026-10-01T00:00:00Z',
   strokes: 3,
+  current_font: 'Noto_Sans_Devanagari',
+  is_draft: false,
+  variant_count: 1,
   category_id: null,
   lesson_order: null,
   chats: 1,
@@ -33,6 +37,7 @@ const ids = (entries: { gesture: { id: number } }[]) => entries.map((e) => e.ges
 
 const batch = (batch_id: number, status: SidebarGesture['batches'][number]['status']) => ({
   batch_id,
+  font_family: 'Noto_Sans_Devanagari' as const,
   status,
   chat_id: null,
   batch_title: '',
@@ -210,4 +215,47 @@ describe('status chips', () => {
     expect(matchesStatus(g({ id: 1, batches: [batch(1, 'proposed')] }), 'running')).toBe(false);
     expect(matchesStatus(g({ id: 1 }), 'running')).toBe(false);
   });
+});
+
+describe('reviewFont', () => {
+  const adobe = { ...batch(2, 'proposed'), font_family: 'Adobe_Devanagari' as const };
+  const chats = [{ focus_font_family: 'Nirmala_UI' as const }, { focus_font_family: null }];
+
+  it('opens a batch row in the font of that batch', () => {
+    const gesture = g({ id: 1, batches: [adobe, batch(1, 'applied')] });
+    expect(reviewFont(gesture, chats, 1)).toBe('Noto_Sans_Devanagari');
+    expect(reviewFont(gesture, chats, 2)).toBe('Adobe_Devanagari');
+  });
+
+  it('opens elsewhere in the font a proposal waits in, so it is not missed', () => {
+    expect(reviewFont(g({ id: 1, batches: [adobe] }), chats)).toBe('Adobe_Devanagari');
+    expect(
+      reviewFont(
+        g({
+          id: 1,
+          has_pending_chat_proposal: true,
+          pending_chat_proposal_font: 'Noto_Serif_Devanagari'
+        }),
+        chats
+      )
+    ).toBe('Noto_Serif_Devanagari');
+    expect(reviewFont(g({ id: 1, has_pending_chat_proposal: true }), chats)).toBe('Nirmala_UI');
+  });
+
+  it('leaves a gesture with nothing waiting to its current font', () => {
+    expect(reviewFont(g({ id: 1, batches: [batch(1, 'applied')] }), chats)).toBeUndefined();
+    expect(reviewFont(g({ id: 1, has_pending_chat_proposal: true }), [])).toBeUndefined();
+  });
+});
+
+it('batch rows count saved strokes only in the font the batch drew', () => {
+  const other = { ...batch(9, 'proposed'), font_family: 'Adobe_Devanagari' as const };
+  const [adobe, noto] = buildSidebarTree(
+    [g({ id: 1, strokes: 5, batches: [other, batch(8, 'proposed')] })],
+    categories,
+    { mode: 'batch', script: 'all', statuses: [] },
+    name
+  );
+  expect(adobe!.entries[0]!.savedStrokes).toBeNull();
+  expect(noto!.entries[0]!.savedStrokes).toBe(5);
 });

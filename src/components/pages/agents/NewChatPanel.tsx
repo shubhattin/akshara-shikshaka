@@ -1,17 +1,23 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { CrosshairIcon, MessagesSquareIcon, XIcon } from 'lucide-react';
-import { useTRPC } from '~/api/client';
+import type { inferRouterOutputs } from '@trpc/server';
+import type { AppRouter } from '~/api/trpc_router';
 import { AGENT_KIND_META, AGENT_KINDS, type AgentKind } from '~/agents/agent_kinds';
 import type { AgentModelId } from '~/agents/models';
+import { shortFontLabel } from '~/components/gesture/short_font_label';
 import { Button } from '~/components/ui/button';
 import { cn } from '~/lib/utils';
+import type { FontFamily } from '~/state/font_families';
+import { fontsForScript, parseFontFamily } from '~/state/font_scripts';
 import { get_script_from_id } from '~/state/lang_list';
 import { AGENT_SUGGESTIONS } from './agent_meta';
 import { AgentKindIcon } from './AgentKindIcon';
 import { ChatComposer } from './chat/ChatComposer';
 import { ModelPicker } from './chat/ModelPicker';
+import { useGestureInFont } from './gesture/use_gesture_in_font';
+import { FilterSelect } from './gesture_hub/FilterSelect';
+import { DraftPill } from './gesture_hub/FontPill';
 import { GesturePicker } from './mentions/GesturePicker';
 import { MobileHistoryButton } from './sidebar/AgentsSidebar';
 import { useStartChat } from './use_start_chat';
@@ -31,28 +37,61 @@ const FOCUS_PLACEHOLDER = 'Say how to draw it, or just send “Trace it”…';
 
 type ChatMode = 'free' | 'focused';
 
-/** The gesture a focused chat will work on, with a way to pick another. */
-function FocusedGestureCard({ gestureId, onClear }: { gestureId: number; onClear: () => void }) {
-  const trpc = useTRPC();
-  const gesture_q = useQuery(trpc.agents.get_gesture.queryOptions({ id: gestureId }));
-  const gesture = gesture_q.data;
+type FocusGesture = inferRouterOutputs<AppRouter>['agents']['get_gesture'];
+
+/** The script's fonts, each saying what the gesture has in it. */
+const fontOptions = (gesture: FocusGesture) =>
+  fontsForScript(gesture.script_id).map((font) => {
+    const variant = gesture.variants.find((v) => v.font_family === font);
+    const state = !variant ? 'new' : variant.strokes > 0 ? `${variant.strokes} str` : 'empty';
+    return {
+      value: font,
+      label: `${shortFontLabel(font)} · ${state}${variant?.is_current ? ' ★' : ''}`
+    };
+  });
+
+/** The gesture and font a focused chat will work on, with a way to pick another. */
+function FocusedGestureCard({
+  gestureId,
+  gesture,
+  onFontChange,
+  onClear
+}: {
+  gestureId: number;
+  gesture: FocusGesture | undefined;
+  onFontChange: (font: FontFamily) => void;
+  onClear: () => void;
+}) {
   const strokes = gesture?.gestures.filter((g) => g.points.length > 0).length ?? 0;
+  const status = !gesture
+    ? ''
+    : strokes > 0
+      ? `${strokes} saved strokes · v${gesture.revision}`
+      : gesture.variant_exists
+        ? 'No strokes yet'
+        : 'New font variant: added when you apply a proposal';
   return (
-    <div className="flex items-center gap-3 rounded-xl border border-primary/40 bg-primary/5 px-3 py-2.5">
+    <div className="flex flex-wrap items-center gap-3 rounded-xl border border-primary/40 bg-primary/5 px-3 py-2.5">
       <span className="w-10 text-center text-3xl leading-none">{gesture?.text ?? '…'}</span>
-      <div className="flex min-w-0 flex-1 flex-col">
-        <span className="text-sm font-semibold">
-          {gesture ? (get_script_from_id(gesture.script_id) ?? gesture.script_id) : 'Loading…'}{' '}
+      <div className="flex min-w-40 flex-1 flex-col">
+        <span className="flex items-center gap-1.5 text-sm font-semibold">
+          {gesture ? (get_script_from_id(gesture.script_id) ?? gesture.script_id) : 'Loading…'}
           <span className="font-normal text-muted-foreground">#{gestureId}</span>
+          {gesture?.is_draft ? <DraftPill /> : null}
         </span>
-        <span className="text-xs text-muted-foreground">
-          {gesture
-            ? strokes > 0
-              ? `${strokes} saved strokes · v${gesture.revision}`
-              : 'No strokes yet'
-            : ''}
-        </span>
+        <span className="text-xs text-muted-foreground">{status}</span>
       </div>
+      {gesture ? (
+        <FilterSelect
+          label="Font to draw"
+          value={gesture.font_family}
+          options={fontOptions(gesture)}
+          onChange={(value) => {
+            const font = parseFontFamily(value);
+            if (font) onFontChange(font);
+          }}
+        />
+      ) : null}
       <Button variant="ghost" size="icon-sm" aria-label="Pick another gesture" onClick={onClear}>
         <XIcon />
       </Button>
@@ -60,10 +99,23 @@ function FocusedGestureCard({ gestureId, onClear }: { gestureId: number; onClear
   );
 }
 
-export function NewChatPanel({ initialFocusId }: { initialFocusId?: number }) {
+export function NewChatPanel({
+  initialFocusId,
+  initialFocusFont
+}: {
+  initialFocusId?: number;
+  initialFocusFont?: FontFamily;
+}) {
   const navigate = useNavigate();
   const [mode, setMode] = useState<ChatMode>(initialFocusId === undefined ? 'free' : 'focused');
   const [focusId, setFocusId] = useState<number | null>(initialFocusId ?? null);
+  /** The font picked for it; null takes the one it is shown in */
+  const [focusFont, setFocusFont] = useState<FontFamily | null>(initialFocusFont ?? null);
+  const pickFocus = (id: number | null) => {
+    setFocusId(id);
+    setFocusFont(null);
+  };
+  const focus_q = useGestureInFont(focusId, focusFont);
   const [freeKind, setAgentKind] = useState<AgentKind>('gesture_creator');
   const agentKind: AgentKind = mode === 'focused' ? 'gesture_creator' : freeKind;
   const [pickedModel, setPickedModel] = useState<AgentModelId | null>(null);
@@ -79,6 +131,7 @@ export function NewChatPanel({ initialFocusId }: { initialFocusId?: number }) {
       agentKind,
       model,
       focusGestureId: mode === 'focused' ? (focusId ?? undefined) : undefined,
+      focusFontFamily: focusFont ?? undefined,
       message
     });
   };
@@ -108,7 +161,7 @@ export function NewChatPanel({ initialFocusId }: { initialFocusId?: number }) {
                 {
                   value: 'focused',
                   label: 'Focus on one gesture',
-                  hint: 'One gesture of one script; grouped under it',
+                  hint: 'One gesture in one font; grouped under it',
                   Icon: CrosshairIcon
                 }
               ] as const
@@ -143,9 +196,14 @@ export function NewChatPanel({ initialFocusId }: { initialFocusId?: number }) {
 
           {mode === 'focused' ? (
             focusId === null ? (
-              <GesturePicker onPick={(gesture) => setFocusId(gesture.id)} />
+              <GesturePicker onPick={(gesture) => pickFocus(gesture.id)} />
             ) : (
-              <FocusedGestureCard gestureId={focusId} onClear={() => setFocusId(null)} />
+              <FocusedGestureCard
+                gestureId={focusId}
+                gesture={focus_q.data}
+                onFontChange={setFocusFont}
+                onClear={() => pickFocus(null)}
+              />
             )
           ) : null}
 

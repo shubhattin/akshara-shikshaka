@@ -4,7 +4,10 @@ import { createGestureHarness, findTraceInMessages } from '~/agents/gesture_crea
 import type { ImageView } from '~/agents/gesture_creator/render_images';
 import { serverCanvasEnv } from '~/agents/gesture_creator/server_canvas.server';
 import { findBaseGesture, getGestureForAgent } from '~/agents/server/gestures';
+import type { FocusTarget } from '~/agents/focus';
 import type { AgentUIMessage } from '~/agents/ui_message';
+import type { FontFamily } from '~/state/font_families';
+import { parseFontFamily } from '~/state/font_scripts';
 import { appRuntime } from '~/effect/runtime';
 import {
   imageParts,
@@ -89,25 +92,72 @@ const proposeGestureTool = tool<ProposeGestureInput, ProposeGestureOutput>({
 });
 
 /** A focused chat's tools work on its gesture only. */
-function assertFocus(focusId: number | null, id: number) {
-  if (focusId !== null && id !== focusId) {
+function assertFocus(focus: FocusTarget | null, id: number) {
+  if (focus && id !== focus.id) {
     throw new Error(
-      `This chat is focused on gesture #${focusId}; it cannot work on #${id}. Ask the admin to start a free chat for that gesture.`
+      `This chat is focused on gesture #${focus.id}; it cannot work on #${id}. Ask the admin to start a free chat for that gesture.`
     );
   }
 }
 
-/** The harness on the server, reading gestures from the database. */
+/**
+ * The font a tool call names, if any ("Noto Serif Telugu" is read as its key). Throws, for the
+ * model to read, on an unknown font and in a focused chat on any but its own.
+ */
+export function requestedFont(
+  focus: FocusTarget | null,
+  requested: string | undefined
+): FontFamily | undefined {
+  const name = requested?.trim().replaceAll(' ', '_');
+  if (!name) return focus?.font_family;
+  const font = parseFontFamily(name);
+  if (!font) {
+    throw new Error(
+      `There is no font "${requested}". Use a name from the gesture's \`fonts\` line, or leave font_family out.`
+    );
+  }
+  if (focus && font !== focus.font_family) {
+    throw new Error(
+      `This chat draws gesture #${focus.id} in ${focus.font_family}; it cannot work in ${font}. Ask the admin to start a chat for that font.`
+    );
+  }
+  return font;
+}
+
+/** The font a chat last inspected a gesture in: the skeleton ids of a later trace are that glyph's. */
+export function lastInspectedFont(
+  messages: readonly AgentUIMessage[],
+  gestureId: number
+): FontFamily | undefined {
+  for (const message of [...messages].reverse()) {
+    for (const part of [...message.parts].reverse()) {
+      if (
+        part.type === 'tool-inspect_glyph' &&
+        part.state === 'output-available' &&
+        part.output.gesture_id === gestureId
+      ) {
+        return parseFontFamily(part.output.font_family);
+      }
+    }
+  }
+  return undefined;
+}
+
+/**
+ * The harness on the server, reading gestures from the database: in a focused chat always in its
+ * font, else in the one asked for (or the one the gesture is shown in).
+ */
 export const createServerGestureHarness = (
   findTrace: (traceId: string) => TraceStrokesOutput | undefined,
-  focusId: number | null = null,
+  focus: FocusTarget | null = null,
   imageView: ImageView = 'crop'
 ) =>
   createGestureHarness({
     env: serverCanvasEnv,
-    loadGesture: (id) => {
-      assertFocus(focusId, id);
-      return appRuntime.runPromise(getGestureForAgent(id));
+    loadGesture: async (id, fontFamily) => {
+      assertFocus(focus, id);
+      const font = focus?.font_family ?? (fontFamily ? parseFontFamily(fontFamily) : undefined);
+      return appRuntime.runPromise(getGestureForAgent(id, font));
     },
     loadBase: (gesture) => appRuntime.runPromise(findBaseGesture(gesture)),
     findTrace,
@@ -134,27 +184,38 @@ const suggestGestureNoteTool = tool<SuggestGestureNoteInput, SuggestGestureNoteO
  */
 export function createGestureCreatorTools(
   history: () => readonly AgentUIMessage[],
-  /** A focused chat's gesture (null in free chats) */
-  focusId: number | null = null,
+  /** A focused chat's gesture and font (null in free chats) */
+  focus: FocusTarget | null = null,
   /** How the images frame the glyph for the chat's model */
   imageView: ImageView = 'crop'
 ) {
   const traces = new Map<string, TraceStrokesOutput>();
+  /** Fonts inspected in this request, by gesture (`history` holds the earlier ones) */
+  const inspectedFonts = new Map<number, FontFamily | undefined>();
   const harness = createServerGestureHarness(
     (traceId) => traces.get(traceId) ?? findTraceInMessages(history(), traceId),
-    focusId,
+    focus,
     imageView
   );
   const signalOf = (signal: AbortSignal | undefined) => signal ?? new AbortController().signal;
   return {
     inspect_glyph: tool<InspectGlyphInput, InspectGlyphOutput>({
       ...inspectGlyphTool,
-      execute: (input, { abortSignal }) => harness.inspect(input, signalOf(abortSignal))
+      execute: async (input, { abortSignal }) => {
+        const font_family = requestedFont(focus, input.font_family);
+        const output = await harness.inspect({ ...input, font_family }, signalOf(abortSignal));
+        inspectedFonts.set(output.gesture_id, parseFontFamily(output.font_family));
+        return output;
+      }
     }),
     trace_strokes: tool<TraceStrokesInput, TraceStrokesOutput>({
       ...traceStrokesTool,
       execute: async (input, { toolCallId, abortSignal }) => {
-        const output = await harness.trace(input, signalOf(abortSignal));
+        const font_family =
+          requestedFont(focus, input.font_family) ??
+          inspectedFonts.get(input.gesture_id) ??
+          lastInspectedFont(history(), input.gesture_id);
+        const output = await harness.trace({ ...input, font_family }, signalOf(abortSignal));
         traces.set(toolCallId, output);
         return output;
       }
@@ -166,8 +227,8 @@ export function createGestureCreatorTools(
     suggest_gesture_note: tool<SuggestGestureNoteInput, SuggestGestureNoteOutput>({
       ...suggestGestureNoteTool,
       execute: async (input): Promise<SuggestGestureNoteOutput> => {
-        if (focusId !== null && input.gesture_id !== focusId) {
-          return { ok: false, error: `This chat is focused on gesture #${focusId}.` };
+        if (focus && input.gesture_id !== focus.id) {
+          return { ok: false, error: `This chat is focused on gesture #${focus.id}.` };
         }
         const gesture = await appRuntime
           .runPromise(getGestureForAgent(input.gesture_id))

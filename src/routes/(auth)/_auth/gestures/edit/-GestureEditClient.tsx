@@ -1,24 +1,42 @@
 'use client';
 
-import { useCallback, useRef, useState, type PointerEvent } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useRouter } from '@tanstack/react-router';
 import { IoMdArrowRoundBack } from 'react-icons/io';
 import { Provider as JotaiProvider } from 'jotai';
 import { BotIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTRPC } from '~/api/client';
+import { shortFontLabel } from '~/components/gesture/short_font_label';
 import AddEditTextDataWrapper, {
-  type text_data_type
+  DeleteGestureButton,
+  GestureMetadataBar,
+  type GestureEditData,
+  type GestureSave
 } from '~/components/pages/gesture_add_edit/AddEditTextGesture';
+import { FontVariantBar } from '~/components/pages/gesture_add_edit/FontVariantBar';
+import { useEditorSession } from '~/components/pages/gesture_add_edit/use_editor_session';
 import type { AgentPanelView } from '~/components/pages/agents/gesture_hub/GestureAgentPanel';
 import { useRefreshGesture } from '~/components/pages/agents/gesture_hub/use_refresh_gesture';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle
+} from '~/components/ui/alert-dialog';
 import { Button } from '~/components/ui/button';
 import { Skeleton } from '~/components/ui/skeleton';
 import { Drawer, DrawerContent, DrawerTitle } from '~/components/ui/drawer';
 import { useMediaQuery } from '~/hooks/use_media_query';
 import { useStoredValue } from '~/hooks/use_stored_value';
 import { deferredComponent, usePreloadWhenIdle } from '~/lib/deferred_component';
+import { cn } from '~/lib/utils';
+import type { FontFamily } from '~/state/font_families';
 
 // The chat (AI SDK, markdown) weighs more than the editor: downloaded once the editor is up.
 const GestureAgentPanel = deferredComponent(
@@ -65,60 +83,131 @@ function usePanelWidth() {
 }
 
 export default function GestureEditClient({
-  id,
   text_data,
+  font,
   agent
 }: {
-  id: number;
-  text_data: text_data_type & { id: number; uuid: string };
+  text_data: GestureEditData;
+  /** The font tab asked for in the URL */
+  font: FontFamily | undefined;
   /** The agent panel's view (from the URL), or closed */
   agent: AgentPanelView | undefined;
 }) {
+  const { id, uuid, variants } = text_data;
   const trpc = useTRPC();
+  const queryClient = useQueryClient();
   const router = useRouter();
   const navigate = useNavigate();
   const refreshGesture = useRefreshGesture();
   const docked = useMediaQuery('(min-width: 1024px)');
   const { width, handle } = usePanelWidth();
   usePreloadWhenIdle(GestureAgentPanel);
-  const dirty = useRef(false);
-  const onDirtyChange = useCallback((value: boolean) => {
-    dirty.current = value;
-  }, []);
+  const { variant, key, dirty, isDirty, onDirtyChange, outdated, markSaved, restart } =
+    useEditorSession(text_data, font);
   const chats_q = useQuery(trpc.agents.chats_for_gesture.queryOptions({ gesture_id: id }));
+  const focusedChats = chats_q.data?.filter((chat) => chat.focused).length ?? 0;
 
-  const setAgent = (next: AgentPanelView | undefined) =>
-    void navigate({
+  const setSearch = (search: { agent?: AgentPanelView; font?: FontFamily }) =>
+    navigate({
       to: '/gestures/edit/$id',
       params: { id: String(id) },
-      search: next ? { agent: next } : {},
-      replace: true
+      search,
+      replace: true,
+      resetScroll: false
     });
+  const setAgent = (next: AgentPanelView | undefined) =>
+    void setSearch({ font: variant.font_family, agent: next });
+  const openFont = (next: FontFamily) =>
+    // an open chat may work on the font being left: back to the list
+    setSearch({ font: next, agent: agent?.startsWith('chat:') ? 'list' : agent });
 
-  /** Saved from the panel (a proposal applied, a version restored): reload the editor with it. */
-  const onPanelSave = (gestureId: number) => {
-    if (gestureId !== id) return;
-    if (dirty.current) {
-      toast.warning(
-        'A new version was saved from the agent panel. The editor still has your unsaved changes.',
-        {
-          duration: 20_000,
-          action: { label: 'Load the new version', onClick: () => void router.invalidate() }
-        }
-      );
+  /** Reload the editor's data and the lists' cards. */
+  const reloadEditor = async () => {
+    void queryClient.invalidateQueries(trpc.text_gestures.categories.get_gestures.pathFilter());
+    void queryClient.invalidateQueries(trpc.text_gestures.get_gesture_previews.pathFilter());
+    await router.invalidate();
+  };
+  /** After a change made here: the agent panel's views of the gesture refresh too. */
+  const reload = () => {
+    refreshGesture(id);
+    return reloadEditor();
+  };
+
+  const loadLatest = useCallback(async () => {
+    await router.invalidate();
+    restart();
+  }, [router, restart]);
+  useEffect(() => {
+    if (!outdated) return;
+    toast.warning('A newer version was saved. The editor still has your unsaved changes.', {
+      id: 'gesture_newer_version',
+      duration: 20_000,
+      action: { label: 'Load it', onClick: () => void loadLatest() }
+    });
+  }, [outdated, loadLatest]);
+
+  /** The font to open once discarding the unsaved changes is confirmed */
+  const [nextFont, setNextFont] = useState<FontFamily | null>(null);
+  const [confirmingSwitch, setConfirmingSwitch] = useState(false);
+  const selectFont = (next: FontFamily) => {
+    if (!isDirty()) {
+      void openFont(next);
       return;
     }
-    void router.invalidate();
+    setNextFont(next);
+    setConfirmingSwitch(true);
+  };
+
+  const set_current_mut = useMutation(
+    trpc.text_gestures.set_current_gesture_variant.mutationOptions({
+      async onSuccess({ currentVariantId }) {
+        const previous = variants.find((v) => v.is_current);
+        const current = variants.find((v) => v.id === currentVariantId);
+        if (currentVariantId === null) {
+          toast.success('Moved to draft — hidden from learners', {
+            action: previous && { label: 'Undo', onClick: () => setCurrent(previous.id) }
+          });
+        } else {
+          toast.success(
+            current ? `${shortFontLabel(current.font_family)} is now current` : 'Set as current'
+          );
+        }
+        await reload();
+      },
+      onError(error) {
+        toast.error(error.message || 'Could not change the current font');
+      }
+    })
+  );
+  const setCurrent = (variantId: number | null) =>
+    set_current_mut.mutate({ gestureId: id, uuid, variantId });
+
+  const onSaved = (save: GestureSave) => {
+    markSaved(save);
+    const isDraft = !variants.some((v) => v.is_current);
+    if (isDraft && save.strokes > 0) {
+      toast.success(`Saved as v${save.revision} (draft)`, {
+        duration: 10_000,
+        action: { label: 'Set as current', onClick: () => setCurrent(save.variantId) }
+      });
+    } else {
+      toast.success(`Saved as v${save.revision}`);
+    }
+    void reload();
   };
 
   const panel = agent ? (
     <GestureAgentPanel
       fallback={panelFallback}
       gestureId={id}
+      fontFamily={variant.font_family}
       view={agent}
       onViewChange={setAgent}
       onClose={() => setAgent(undefined)}
-      onGestureSaved={onPanelSave}
+      onGestureSaved={(gestureId) => {
+        // a proposal applied or a version restored
+        if (gestureId === id) void reloadEditor();
+      }}
     />
   ) : null;
 
@@ -140,50 +229,89 @@ export default function GestureEditClient({
         )}
       </div>
 
-      {/* A new saved version (loaded after a save in the panel) starts a fresh editor. */}
-      <JotaiProvider key={`edit_akdhara_page-${id}-${text_data.revision}`}>
+      <GestureMetadataBar text_data={text_data} />
+
+      <FontVariantBar
+        gesture={text_data}
+        active={variant}
+        dirty={dirty}
+        onSelectFont={selectFont}
+        onAdded={async (added) => {
+          await reload();
+          selectFont(added);
+        }}
+        onDeleted={async (next) => {
+          await openFont(next);
+          await reload();
+        }}
+        onSetCurrent={setCurrent}
+        settingCurrent={set_current_mut.isPending}
+      />
+      <AlertDialog open={confirmingSwitch} onOpenChange={setConfirmingSwitch}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Unsaved changes in {shortFontLabel(variant.font_family)}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              Opening {nextFont ? shortFontLabel(nextFont) : 'another font'} discards them.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => nextFont && void openFont(nextFont)}
+            >
+              Discard & switch
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Another font or a new saved version starts a fresh editor, history included. */}
+      <JotaiProvider key={`edit_akshara_page-${id}-${key}`}>
         <AddEditTextDataWrapper
           text_data={text_data}
+          variant={variant}
           onDirtyChange={onDirtyChange}
-          onSaved={refreshGesture}
+          onSaved={onSaved}
+          onReload={() => void loadLatest()}
         />
       </JotaiProvider>
+
+      <DeleteGestureButton text_data={text_data} focusedChats={focusedChats} />
     </div>
   );
 
-  if (!agent) return editor;
-
-  if (!docked) {
-    return (
-      <>
-        {editor}
+  // One tree for every layout: moving the editor in it would remount it and lose unsaved changes.
+  const beside = !!agent && docked;
+  return (
+    // docked: break out of the page container so the editor and the panel share the viewport
+    <div className={cn(beside && 'relative left-1/2 flex w-screen -translate-x-1/2 items-start')}>
+      <div className={cn(beside && 'min-w-0 flex-1 px-4')}>{editor}</div>
+      {beside ? (
+        <aside
+          className="sticky top-0 flex h-dvh shrink-0 border-l border-border/70 bg-background"
+          style={{ width }}
+        >
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize the agent panel"
+            className="w-1.5 shrink-0 cursor-col-resize touch-none bg-transparent transition-colors hover:bg-primary/30"
+            {...handle}
+          />
+          <div className="min-w-0 flex-1">{panel}</div>
+        </aside>
+      ) : agent ? (
         <Drawer direction="right" open onOpenChange={(open) => !open && setAgent(undefined)}>
           <DrawerContent className="h-dvh w-full p-0 sm:max-w-lg">
             <DrawerTitle className="sr-only">Agents</DrawerTitle>
             {panel}
           </DrawerContent>
         </Drawer>
-      </>
-    );
-  }
-
-  // Docked: break out of the page container so the editor and the panel share the viewport.
-  return (
-    <div className="relative left-1/2 flex w-screen -translate-x-1/2 items-start">
-      <div className="min-w-0 flex-1 px-4">{editor}</div>
-      <aside
-        className="sticky top-0 flex h-dvh shrink-0 border-l border-border/70 bg-background"
-        style={{ width }}
-      >
-        <div
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="Resize the agent panel"
-          className="w-1.5 shrink-0 cursor-col-resize touch-none bg-transparent transition-colors hover:bg-primary/30"
-          {...handle}
-        />
-        <div className="min-w-0 flex-1">{panel}</div>
-      </aside>
+      ) : null}
     </div>
   );
 }

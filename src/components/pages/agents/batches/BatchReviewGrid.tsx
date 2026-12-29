@@ -33,10 +33,14 @@ import { Skeleton } from '~/components/ui/skeleton';
 import { Spinner } from '~/components/ui/spinner';
 import { Tabs, TabsList, TabsTrigger } from '~/components/ui/tabs';
 import { cn } from '~/lib/utils';
+import { fontLabel } from '~/state/font_scripts';
 import { get_script_from_id } from '~/state/lang_list';
 import type { inferRouterOutputs } from '@trpc/server';
 import { useGlyphBackground } from '../gesture/use_glyph_background';
+import { DraftPill, FontPill } from '../gesture_hub/FontPill';
+import { PublishDraftsToggle, usePublishDrafts } from '../review/PublishDraftsToggle';
 import { useReviewDialog } from '../review/ReviewDialogContext';
+import { acceptEffect, isStaleProposal, staleProposalText } from '../review/variant_state';
 import { invalidateBatch } from './batch_invalidate';
 import {
   REVIEW_VIEWS,
@@ -62,7 +66,7 @@ type GroupedRow = {
 const scriptName = (scriptId: number) => get_script_from_id(scriptId) ?? String(scriptId);
 
 const isConflictedProposal = (row: ProposalRow) =>
-  row.based_on_revision !== null && row.current.revision !== row.based_on_revision;
+  isStaleProposal(row.based_on_revision, row.current);
 
 const replacesSavedStrokes = (row: ProposalRow) =>
   row.current.gestures.some((g) => g.points.length > 0);
@@ -95,8 +99,8 @@ function useProposalReview(row: ProposalRow, batchId: number) {
         }
       : null
   );
-  const changedSinceRun =
-    row.based_on_revision !== null && row.current.revision !== row.based_on_revision;
+  const changedSinceRun = isConflictedProposal(row);
+  const [publishDrafts] = usePublishDrafts();
   const isTransfer = isSignTransferToolCallId(row.tool_call_id);
   /** The run's chat is replying (steered): its newer proposal replaces this one when it lands */
   const working = row.replying;
@@ -127,7 +131,7 @@ function useProposalReview(row: ProposalRow, batchId: number) {
     currentBackground,
     changedSinceRun,
     isTransfer,
-    accept: () => accept_mut.mutate({ item_id: row.id }),
+    accept: () => accept_mut.mutate({ item_id: row.id, set_current: publishDrafts }),
     reject: () => reject_mut.mutate({ item_id: row.id }),
     working,
     acceptPending: accept_mut.isPending,
@@ -149,9 +153,15 @@ function WorkingBadge() {
   );
 }
 
-function changedSinceRunText(row: ProposalRow) {
-  return `Saved again since the run (now v${row.current.revision}, run saw v${row.based_on_revision}): compare before applying.`;
-}
+const changedSinceRunText = (row: ProposalRow) =>
+  staleProposalText(row.based_on_revision, row.current);
+
+/** What the run saw → what is saved now, on a stale tile. */
+const staleVersions = (row: ProposalRow) =>
+  [
+    row.based_on_revision === null ? 'new' : `v${row.based_on_revision}`,
+    row.current.variant_exists ? `v${row.current.revision}` : 'deleted'
+  ].join('→');
 
 /**
  * Full side-by-side proposal card for the Flat view. Clicking Review opens the Run-First Dialog.
@@ -191,8 +201,11 @@ function ReviewCard({
           onClick={onOpenDialog}
           className="min-w-0 flex-1 cursor-pointer truncate text-left text-sm font-medium text-foreground hover:text-primary"
         >
-          {scriptName(row.current.script_id)} #{row.text_gesture_id} · v{row.current.revision}
+          {scriptName(row.current.script_id)} #{row.text_gesture_id}
+          {row.current.variant_exists ? ` · v${row.current.revision}` : ''}
         </button>
+        {row.current.is_draft ? <DraftPill /> : null}
+        <FontPill font={row.font_family} short />
         {review.isTransfer ? (
           <span
             title="Zero-LLM deterministic sign transfer"
@@ -228,7 +241,7 @@ function ReviewCard({
             />
           ) : (
             <p className="flex aspect-square items-center justify-center rounded-lg border border-dashed text-xs text-muted-foreground">
-              No strokes yet
+              {row.current.variant_exists ? 'No strokes yet' : 'New font variant'}
             </p>
           )}
         </figure>
@@ -358,7 +371,7 @@ function ReviewTile({
           showStrokeOrder={prefs.numbers}
           className={cn('transition-opacity', review.working && 'opacity-50')}
         />
-        {replacing || review.changedSinceRun || review.working ? (
+        {replacing || review.changedSinceRun || review.working || row.current.is_draft ? (
           <div className="pointer-events-none absolute top-1 left-1 flex flex-col items-start gap-1">
             {review.working ? <WorkingBadge /> : null}
             {review.changedSinceRun ? (
@@ -366,8 +379,8 @@ function ReviewTile({
                 title={changedSinceRunText(row)}
                 className="pointer-events-auto inline-flex items-center gap-1 rounded-md border border-amber-500/50 bg-background/90 px-1 py-px text-[10px] leading-4 font-medium text-amber-700 dark:text-amber-300"
               >
-                <TriangleAlertIcon className="size-3" />v{row.based_on_revision}→v
-                {row.current.revision}
+                <TriangleAlertIcon className="size-3" />
+                {staleVersions(row)}
               </span>
             ) : null}
             {replacing ? (
@@ -377,6 +390,9 @@ function ReviewTile({
               >
                 Replaces {review.savedNow.length}
               </span>
+            ) : null}
+            {row.current.is_draft ? (
+              <DraftPill className="bg-background/90 px-1 text-[10px]" />
             ) : null}
           </div>
         ) : null}
@@ -469,6 +485,8 @@ function ReviewGroupSection({
   const transferred = group.items.filter((item) =>
     isSignTransferToolCallId(item.row.tool_call_id)
   ).length;
+  const adding = group.items.filter((item) => !item.row.current.variant_exists).length;
+  const fonts = [...new Set(group.items.map((item) => item.row.font_family))];
   const title = groupTitle(group);
   const acceptIds = picked.length > 0 ? pickedAcceptable : acceptableIds;
 
@@ -512,6 +530,17 @@ function ReviewGroupSection({
           <span className="inline-flex items-center gap-0.5 rounded-md border border-emerald-500/40 px-1.5 py-px text-[10px] leading-4 font-medium text-emerald-700 dark:text-emerald-400">
             <ZapIcon className="size-2.5" />
             {transferred} transferred
+          </span>
+        ) : null}
+        {fonts.map((font) => (
+          <FontPill key={font} font={font} short className="text-[10px]" />
+        ))}
+        {adding > 0 ? (
+          <span
+            title="Accepting these adds the font to gestures that don’t have it yet"
+            className="rounded-md border border-primary/40 px-1.5 py-px text-[10px] leading-4 font-medium text-primary"
+          >
+            {adding} new {adding === 1 ? 'variant' : 'variants'}
           </span>
         ) : null}
         {replacing > 0 ? (
@@ -571,12 +600,16 @@ type PendingConfirm =
       ids: number[];
       key: string;
       replacingCount: number;
+      /** How many learners see right away */
+      liveCount: number;
     }
   | {
       kind: 'single_accept';
       text: string;
       proposedCount: number;
       savedCount: number;
+      /** What it changes for the font, and for learners (see `acceptEffect`) */
+      effect: string;
       run: () => void;
     }
   | {
@@ -601,22 +634,32 @@ function confirmCopy(pending: PendingConfirm) {
       title: replacing
         ? `Replace saved strokes of ${pending.text}?`
         : `Accept proposal for ${pending.text}?`,
-      description: replacing
-        ? `The ${pending.savedCount} saved strokes are replaced by the ${pending.proposedCount} proposed ones and go live immediately. The previous version stays in history.`
-        : `Saves the ${pending.proposedCount} proposed strokes and makes them live immediately.`,
+      description: `${
+        replacing
+          ? `The ${pending.savedCount} saved strokes are replaced by the ${pending.proposedCount} proposed ones; the previous version stays in history.`
+          : `Saves the ${pending.proposedCount} proposed strokes.`
+      } ${pending.effect}`,
       action: replacing ? 'Replace & save' : 'Accept & save',
       destructive: replacing
     };
   }
-  const { ids, replacingCount } = pending;
+  const { ids, replacingCount, liveCount } = pending;
   const replacing = replacingCount > 0;
+  const live =
+    liveCount === ids.length
+      ? 'Learners see them right away.'
+      : liveCount === 0
+        ? 'Learners see no change: none of these is a current font.'
+        : `Learners see ${liveCount} right away; the others are not a current font.`;
   return {
     title: replacing
       ? `Replace saved strokes on ${replacingCount} ${replacingCount === 1 ? 'gesture' : 'gestures'}?`
       : `Accept ${ids.length} proposals?`,
-    description: replacing
-      ? `${ids.length} proposals will be saved immediately; ${replacingCount} overwrite existing saved strokes (previous versions stay in history).`
-      : `${ids.length} proposals will be saved and go live immediately.`,
+    description: `${ids.length} proposals will be saved${
+      replacing
+        ? `; ${replacingCount} overwrite saved strokes (previous versions stay in history)`
+        : ''
+    }. ${live}`,
     action: `Accept (${ids.length})`,
     destructive: replacing
   };
@@ -722,6 +765,7 @@ export function BatchReviewGrid({
   const [pickedView, setPickedView] = useState<ReviewView | null>(null);
   const [pendingKey, setPendingKey] = useState<string | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
+  const [publishDrafts] = usePublishDrafts();
 
   const bulk_mut = useMutation(trpc.agents.accept_batch_item.mutationOptions());
 
@@ -780,7 +824,7 @@ export function BatchReviewGrid({
     let firstError = '';
     for (const itemId of ids) {
       try {
-        await bulk_mut.mutateAsync({ item_id: itemId });
+        await bulk_mut.mutateAsync({ item_id: itemId, set_current: publishDrafts });
         ok += 1;
         accepted.push(itemId);
       } catch (error) {
@@ -803,16 +847,20 @@ export function BatchReviewGrid({
   const rowById = useMemo(() => new Map(rows.map((entry) => [entry.id, entry.row])), [rows]);
 
   const requestBulkAccept = (ids: number[], key: string) => {
-    const valid = ids.filter((id) => {
+    const valid = ids.flatMap((id) => {
       const row = rowById.get(id);
-      return row !== undefined && isAcceptable(row);
+      return row !== undefined && isAcceptable(row) ? [row] : [];
     });
     if (valid.length === 0) return;
-    const replacingCount = valid.filter((id) => {
-      const row = rowById.get(id);
-      return row !== undefined && replacesSavedStrokes(row);
-    }).length;
-    setPendingConfirm({ kind: 'bulk_accept', ids: valid, key, replacingCount });
+    setPendingConfirm({
+      kind: 'bulk_accept',
+      ids: valid.map((row) => row.id),
+      key,
+      replacingCount: valid.filter(replacesSavedStrokes).length,
+      liveCount: valid.filter(
+        ({ current }) => current.is_current || (publishDrafts && current.is_draft)
+      ).length
+    });
   };
 
   const requestSingleAccept = (row: ProposalRow, run: () => void) => {
@@ -823,6 +871,12 @@ export function BatchReviewGrid({
       text: row.current.text,
       proposedCount,
       savedCount,
+      effect: [
+        row.current.variant_exists ? '' : `Adds the ${fontLabel(row.font_family)} variant.`,
+        acceptEffect(row.current, publishDrafts)
+      ]
+        .filter(Boolean)
+        .join(' '),
       run
     });
   };
@@ -849,6 +903,13 @@ export function BatchReviewGrid({
   }
   const allSelected = selectedRows.length === rows.length;
   const bulkPending = pendingKey !== null;
+  const openDialog = (list: readonly GroupedRow[], index: number) =>
+    openReview({
+      gestureIds: list.map(({ row }) => row.text_gesture_id),
+      index,
+      batchId,
+      fonts: Object.fromEntries(list.map(({ row }) => [row.text_gesture_id, row.font_family]))
+    });
 
   return (
     <div className="flex flex-col gap-3">
@@ -879,6 +940,7 @@ export function BatchReviewGrid({
             ))}
           </TabsList>
         </Tabs>
+        {rows.some(({ row }) => row.current.is_draft) ? <PublishDraftsToggle /> : null}
         <BulkAcceptButton
           selectedIds={selectedRows.map((row) => row.id)}
           cleanIds={cleanRows.map((row) => row.id)}
@@ -896,13 +958,7 @@ export function BatchReviewGrid({
               batchId={batchId}
               selected={selected.has(id)}
               onToggle={() => setSelected([id], !selected.has(id))}
-              onOpenDialog={() =>
-                openReview({
-                  gestureIds: list.map((r) => r.row.text_gesture_id),
-                  index: idx,
-                  batchId
-                })
-              }
+              onOpenDialog={() => openDialog(list, idx)}
               onRequestAccept={requestSingleAccept}
               onRequestReject={requestSingleReject}
             />
@@ -917,13 +973,7 @@ export function BatchReviewGrid({
             selected={selected}
             setSelected={setSelected}
             onAccept={(ids) => requestBulkAccept(ids, group.key)}
-            onOpenGroupDialog={(startIndex) =>
-              openReview({
-                gestureIds: group.items.map((item) => item.row.text_gesture_id),
-                index: startIndex,
-                batchId
-              })
-            }
+            onOpenGroupDialog={(startIndex) => openDialog(group.items, startIndex)}
             onRequestAccept={requestSingleAccept}
             onRequestReject={requestSingleReject}
             pending={pendingKey === group.key}

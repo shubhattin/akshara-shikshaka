@@ -11,6 +11,7 @@ import {
   integer,
   primaryKey,
   unique,
+  uniqueIndex,
   varchar,
   pgEnum,
   foreignKey,
@@ -27,6 +28,7 @@ import type { RevisionSource } from '~/agents/gesture_review';
 import type { BatchItemStatus, BatchReference } from '~/agents/batch';
 import type { ProposedGesture } from '~/agents/gesture_creator/schemas';
 
+/** One akṣara of one script. Its strokes and glyph live in `text_gesture_variants`, one per font. */
 export const text_gestures = pgTable(
   'text_gestures',
   {
@@ -35,19 +37,12 @@ export const text_gestures = pgTable(
     text: text().notNull(),
     text_key: text().notNull(),
     // for searching across multiple scripts for the same akshara
-    gestures: jsonb().$type<Gesture[]>().notNull().default([]),
     created_at: timestamp().notNull().defaultNow(),
     updated_at: timestamp()
       .notNull()
       .$onUpdate(() => new Date()),
     script_id: smallint().notNull(),
-    /** One of the script's gesture fonts (`fontsForScript`); no default, as it depends on the script. */
-    font_family: text().notNull().$type<FontFamily>(),
-    font_size: smallint().notNull().default(DEFAULT_FONT_SIZE),
-    text_center_offset: jsonb().$type<[number, number]>().notNull().default([0, 0]),
     // no order of its own: a gesture takes the order of its key's lesson in each language
-    /** Bumped on every save; writers pass the revision they saw, so no save silently overwrites another. */
-    revision: integer().notNull().default(1),
     /** Admin-kept notes the Gesture Creator reads in chats focused on this gesture. */
     agent_notes: text().notNull().default('')
   },
@@ -57,7 +52,44 @@ export const text_gestures = pgTable(
   ]
 );
 
-/** Every saved version of a gesture's strokes and glyph, newest `revision_no` = current. */
+/** How a gesture is written in one font: its strokes and the glyph drawn behind them. */
+export const text_gesture_variants = pgTable(
+  'text_gesture_variants',
+  {
+    id: serial().primaryKey(),
+    text_gesture_id: integer()
+      .notNull()
+      .references(() => text_gestures.id, { onDelete: 'cascade' }),
+    /** One of the script's gesture fonts (`fontsForScript`); no default, as it depends on the script. */
+    font_family: text().notNull().$type<FontFamily>(),
+    font_size: smallint().notNull().default(DEFAULT_FONT_SIZE),
+    text_center_offset: jsonb().$type<[number, number]>().notNull().default([0, 0]),
+    gestures: jsonb().$type<Gesture[]>().notNull().default([]),
+    /** Bumped on every save; writers pass the revision they saw, so no save silently overwrites another. */
+    revision: integer().notNull().default(1),
+    /**
+     * The variant learners practice, at most one per gesture. A gesture with none is a draft:
+     * `/learn` shows it as if it did not exist. The current variant can't be deleted.
+     */
+    is_current: boolean().notNull().default(false),
+    created_at: timestamp().notNull().defaultNow(),
+    updated_at: timestamp()
+      .notNull()
+      .$onUpdate(() => new Date())
+  },
+  (table) => [
+    unique('text_gesture_variants_gesture_font_unique').on(
+      table.text_gesture_id,
+      table.font_family
+    ),
+    index('text_gesture_variants_gesture_id_idx').on(table.text_gesture_id),
+    uniqueIndex('text_gesture_variants_one_current_idx')
+      .on(table.text_gesture_id)
+      .where(sql`${table.is_current} = true`)
+  ]
+);
+
+/** Every saved version of a variant's strokes and glyph, newest `revision_no` = the saved one. */
 export const text_gesture_revisions = pgTable(
   'text_gesture_revisions',
   {
@@ -65,7 +97,9 @@ export const text_gesture_revisions = pgTable(
     text_gesture_id: integer()
       .notNull()
       .references(() => text_gestures.id, { onDelete: 'cascade' }),
-    /** `text_gestures.revision` this version was saved as. */
+    /** The variant this is a version of; versions are numbered per variant. */
+    text_gesture_variant_id: integer().notNull(),
+    /** `text_gesture_variants.revision` this version was saved as. */
     revision_no: integer().notNull(),
     gestures: jsonb().$type<Gesture[]>().notNull(),
     font_family: text().notNull().$type<FontFamily>(),
@@ -82,10 +116,18 @@ export const text_gesture_revisions = pgTable(
     created_at: timestamp({ withTimezone: true }).notNull().defaultNow()
   },
   (table) => [
-    unique('text_gesture_revisions_gesture_revision_unique').on(
-      table.text_gesture_id,
+    // named by hand: the generated name is over Postgres's 63 characters, so every push would
+    // find a differently named (truncated) constraint and recreate it
+    foreignKey({
+      name: 'text_gesture_revisions_variant_id_fk',
+      columns: [table.text_gesture_variant_id],
+      foreignColumns: [text_gesture_variants.id]
+    }).onDelete('cascade'),
+    unique('text_gesture_revisions_variant_revision_unique').on(
+      table.text_gesture_variant_id,
       table.revision_no
     ),
+    index('text_gesture_revisions_gesture_id_idx').on(table.text_gesture_id),
     index('text_gesture_revisions_chat_id_idx').on(table.chat_id)
   ]
 );
@@ -279,6 +321,8 @@ export const agent_chats = pgTable(
      * created. Null for free chats.
      */
     focus_gesture_id: integer().references(() => text_gestures.id, { onDelete: 'cascade' }),
+    /** The font of the focused gesture the chat works on (its variant may not exist yet). */
+    focus_font_family: text().$type<FontFamily>(),
     title: text().notNull().default(''),
     /** Better Auth user id of the admin who started the chat. */
     user_id: text().notNull(),
@@ -301,6 +345,10 @@ export const agent_chats = pgTable(
     check(
       'agent_chats_focus_only_creator',
       sql`${table.focus_gesture_id} is null or ${table.agent_kind} = 'gesture_creator'`
+    ),
+    check(
+      'agent_chats_focus_font_requires_gesture',
+      sql`${table.focus_font_family} is null or ${table.focus_gesture_id} is not null`
     )
   ]
 );
@@ -357,6 +405,8 @@ export const agent_batches = pgTable('agent_batches', {
   /** The first message of every run's chat. */
   prompt: text().notNull(),
   reference: text().notNull().default('none').$type<BatchReference>(),
+  /** The font every run draws; null only for older batches whose items mixed fonts. */
+  font_family: text().$type<FontFamily>(),
   parallelism: smallint().notNull(),
   /** No run starts once the batch has cost this much (USD). */
   budget_usd: real(),
@@ -365,7 +415,7 @@ export const agent_batches = pgTable('agent_batches', {
   created_at: timestamp({ withTimezone: true }).notNull().defaultNow()
 });
 
-/** One gesture of a batch: its run, its proposal (kept even if the chat is deleted), its review. */
+/** One gesture (in one font) of a batch: its run, its proposal (kept even if the chat is deleted), its review. */
 export const agent_batch_items = pgTable(
   'agent_batch_items',
   {
@@ -376,13 +426,18 @@ export const agent_batch_items = pgTable(
     text_gesture_id: integer()
       .notNull()
       .references(() => text_gestures.id, { onDelete: 'cascade' }),
+    /** The font the run draws: the proposal is saved to the gesture's variant in it. */
+    font_family: text().notNull().$type<FontFamily>(),
     status: text().notNull().default('queued').$type<BatchItemStatus>(),
     /** The run's focused chat (reused when a run is retried). */
     chat_id: text().references(() => agent_chats.id, { onDelete: 'set null' }),
     /** The `propose_gesture` call the proposal came from. */
     tool_call_id: text(),
     proposal: jsonb().$type<ProposedGesture>(),
-    /** `text_gestures.revision` when the run started: the version the proposal replaces. */
+    /**
+     * `text_gesture_variants.revision` when the run started: the version the proposal replaces.
+     * Null when the gesture had no variant in this font: the proposal creates it.
+     */
     based_on_revision: integer(),
     /** The revision the proposal was saved as (applied). */
     applied_revision: integer(),
@@ -402,6 +457,7 @@ export const agent_batch_items = pgTable(
   (table) => [
     unique('agent_batch_items_batch_gesture_unique').on(table.batch_id, table.text_gesture_id),
     index('agent_batch_items_gesture_idx').on(table.text_gesture_id),
+    index('agent_batch_items_gesture_font_idx').on(table.text_gesture_id, table.font_family),
     index('agent_batch_items_status_idx').on(table.batch_id, table.status)
   ]
 );
@@ -431,14 +487,27 @@ export const gestureTextKeyLessonCategoryJoinRelations = relations(
 
 export const textGesturesRelations = relations(text_gestures, ({ many, one: _one }) => ({
   lessons: many(lesson_gestures), // via join table
+  variants: many(text_gesture_variants),
   revisions: many(text_gesture_revisions),
   chats: many(agent_chat_gestures)
+}));
+
+export const textGestureVariantsRelations = relations(text_gesture_variants, ({ one, many }) => ({
+  gesture: one(text_gestures, {
+    fields: [text_gesture_variants.text_gesture_id],
+    references: [text_gestures.id]
+  }),
+  revisions: many(text_gesture_revisions)
 }));
 
 export const textGestureRevisionsRelations = relations(text_gesture_revisions, ({ one }) => ({
   gesture: one(text_gestures, {
     fields: [text_gesture_revisions.text_gesture_id],
     references: [text_gestures.id]
+  }),
+  variant: one(text_gesture_variants, {
+    fields: [text_gesture_revisions.text_gesture_variant_id],
+    references: [text_gesture_variants.id]
   })
 }));
 

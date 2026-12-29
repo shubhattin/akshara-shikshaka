@@ -2,8 +2,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useTRPC } from '~/api/client';
 
 /**
- * After a gesture is saved (a proposal applied, a version restored, a save in the editor, or a
- * notes change): refetch everything that shows it — focus bars, proposal cards, the review
+ * After a gesture is saved (a proposal applied, a version restored, a save in the editor, another
+ * font made current, or a notes change): refetch everything that shows it — focus bars, proposal cards, the review
  * dialog, history, sidebar badges, batch picker, and batches.
  */
 export function useRefreshGesture() {
@@ -25,5 +25,8 @@ export function useRefreshGesture() {
     void queryClient.invalidateQueries(trpc.agents.gesture_review.pathFilter());
     void queryClient.invalidateQueries(trpc.agents.get_batch.pathFilter());
     void queryClient.invalidateQueries(trpc.agents.batch_proposals.pathFilter());
+    // the gesture list, and previews embedded in replies
+    void queryClient.invalidateQueries(trpc.text_gestures.categories.get_gestures.pathFilter());
+    void queryClient.invalidateQueries(trpc.text_gestures.get_gesture_previews.pathFilter());
   };
 }

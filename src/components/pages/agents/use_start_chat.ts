@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { useTRPC } from '~/api/client';
 import type { AgentKind } from '~/agents/agent_kinds';
 import type { AgentModelId } from '~/agents/models';
+import type { FontFamily } from '~/state/font_families';
 import type { ComposerMessage } from './chat/ChatComposer';
 import { setPendingMessage } from './pending_message';
 
@@ -12,6 +13,8 @@ export type StartChatInput = {
   model: AgentModelId;
   /** A focused chat on this gesture */
   focusGestureId?: number;
+  /** The font a focused chat draws; left out, the gesture's current one */
+  focusFontFamily?: FontFamily;
   message: ComposerMessage;
 };
 
@@ -38,14 +41,21 @@ export function useStartChat(onCreated: (chatId: string) => void) {
     })
   );
 
-  const start = ({ agentKind, model, focusGestureId, message }: StartChatInput) => {
+  const start = ({
+    agentKind,
+    model,
+    focusGestureId,
+    focusFontFamily,
+    message
+  }: StartChatInput) => {
     const id = nanoid(16);
     setPendingMessage(id, message);
     create_mut.mutate({
       id,
       model,
       agent_kind: focusGestureId === undefined ? agentKind : 'gesture_creator',
-      focus_gesture_id: focusGestureId
+      focus_gesture_id: focusGestureId,
+      focus_font_family: focusGestureId === undefined ? undefined : focusFontFamily
     });
   };
 

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
 import {
   CheckCircle2Icon,
   CheckIcon,
@@ -7,8 +7,6 @@ import {
   PenToolIcon,
   TriangleAlertIcon
 } from 'lucide-react';
-import { toast } from 'sonner';
-import { useTRPC } from '~/api/client';
 import type { ProposedGesture } from '~/agents/gesture_creator/schemas';
 import { GesturePreview } from '~/components/gesture/GesturePreview';
 import {
@@ -23,13 +21,16 @@ import {
 } from '~/components/ui/alert-dialog';
 import { Button } from '~/components/ui/button';
 import { Spinner } from '~/components/ui/spinner';
+import { parseFontFamily } from '~/state/font_scripts';
 import { get_script_from_id } from '~/state/lang_list';
 import type { Gesture } from '~/tools/stroke_data/types';
 import { useAgentChatContext } from '../chat/agent_chat_context';
 import type { AgentToolPart } from '../chat/message_parts';
-import { useRefreshGesture } from '../gesture_hub/use_refresh_gesture';
+import { FontPill } from '../gesture_hub/FontPill';
+import { PublishDraftsToggle } from '../review/PublishDraftsToggle';
 import { ApplyGestureDialog } from './ApplyGestureDialog';
 import { useAppliedRevisions } from './FocusBar';
+import { useApplyProposal } from './use_apply_proposal';
 import { useGlyphBackground } from './use_glyph_background';
 
 /** Same strokes (points and timing) as what is saved now? Then the proposal was applied. */
@@ -79,30 +80,16 @@ export function GestureProposalCard({
 }
 
 function ProposalBody({ proposal, toolCallId }: { proposal: ProposedGesture; toolCallId: string }) {
-  const trpc = useTRPC();
-  const { chatId, replying, onGestureSaved } = useAgentChatContext();
-  const refreshGesture = useRefreshGesture();
+  const { replying } = useAgentChatContext();
   const [open, setOpen] = useState(false);
   const [confirmApply, setConfirmApply] = useState(false);
   const background = useGlyphBackground(proposal);
-  const current_q = useQuery(trpc.agents.get_gesture.queryOptions({ id: proposal.gesture_id }));
-  const current = current_q.data;
+  const review = useApplyProposal({ proposal, toolCallId });
+  const { current, hasSaved } = review;
   const savedNow = current ? sameStrokes(current.gestures, proposal.gestures) : false;
-  const hasSaved = current ? current.gestures.some((g) => g.points.length > 0) : false;
-  const appliedAs = useAppliedRevisions(proposal.gesture_id).get(toolCallId);
+  const appliedAs = useAppliedRevisions(proposal.gesture_id, proposal.font_family).get(toolCallId);
   const applied = savedNow || appliedAs !== undefined;
   const first = proposal.gestures[0];
-
-  const apply_mut = useMutation(
-    trpc.agents.apply_gesture.mutationOptions({
-      onSuccess: () => {
-        toast.success(`Saved ${proposal.text}`);
-        refreshGesture(proposal.gesture_id);
-        onGestureSaved?.(proposal.gesture_id);
-      },
-      onError: (error) => toast.error(error.message)
-    })
-  );
 
   return (
     <div className="flex flex-col gap-3 rounded-xl border border-primary/30 bg-card p-3 sm:flex-row">
@@ -117,17 +104,19 @@ function ProposalBody({ proposal, toolCallId }: { proposal: ProposedGesture; too
           <PenToolIcon className="size-4 text-primary" />
           <p className="min-w-0 flex-1 truncate text-sm font-semibold">
             Proposed gesture for <span className="text-base">{proposal.text}</span>{' '}
-            <a
-              href={`/gestures/edit/${proposal.gesture_id}`}
+            <Link
+              to="/gestures/edit/$id"
+              params={{ id: String(proposal.gesture_id) }}
+              search={{ font: parseFontFamily(proposal.font_family) }}
               target="_blank"
-              rel="noreferrer"
               title="Open this gesture in the editor"
               className="ml-1 font-normal text-muted-foreground underline decoration-dotted underline-offset-2 hover:text-primary"
             >
               {get_script_from_id(proposal.script_id)} #{proposal.gesture_id}
               <ExternalLinkIcon className="mb-0.5 ml-0.5 inline size-3" />
-            </a>
+            </Link>
           </p>
+          <FontPill font={proposal.font_family} short />
           {applied ? (
             <span className="flex items-center gap-1 rounded-md border border-emerald-500/40 px-1.5 py-px text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
               <CheckCircle2Icon className="size-3" />
@@ -143,15 +132,16 @@ function ProposalBody({ proposal, toolCallId }: { proposal: ProposedGesture; too
             ? ` · pace ${first.duration} ms per 200 px · ${first.anim_fn} · width ${first.width}`
             : ''}
         </p>
+        {review.addsFont ? <p className="text-xs text-primary">{review.addsFontText}</p> : null}
         <div className="mt-auto flex flex-wrap items-center gap-2">
           {!savedNow ? (
             <Button
               size="sm"
-              disabled={replying || !current || apply_mut.isPending}
+              disabled={replying || !current || review.pending}
               onClick={() => setConfirmApply(true)}
             >
-              {apply_mut.isPending ? <Spinner className="size-3.5" /> : <CheckIcon />}
-              {hasSaved ? 'Replace & save' : 'Accept & save'}
+              {review.pending ? <Spinner className="size-3.5" /> : <CheckIcon />}
+              {review.actionLabel}
             </Button>
           ) : null}
           <Button size="sm" variant="outline" onClick={() => setOpen(true)} disabled={replying}>
@@ -170,7 +160,6 @@ function ProposalBody({ proposal, toolCallId }: { proposal: ProposedGesture; too
           onOpenChange={setOpen}
           proposal={proposal}
           toolCallId={toolCallId}
-          background={background}
         />
       ) : null}
       <AlertDialog open={confirmApply} onOpenChange={setConfirmApply}>
@@ -183,26 +172,23 @@ function ProposalBody({ proposal, toolCallId }: { proposal: ProposedGesture; too
             </AlertDialogTitle>
             <AlertDialogDescription>
               {hasSaved
-                ? `Overwrites the saved strokes with the ${proposal.gestures.length} proposed ones and goes live immediately. The previous version stays in history.`
-                : `Saves the ${proposal.gestures.length} proposed strokes and makes them live immediately.`}
+                ? `Overwrites the saved strokes with the ${proposal.gestures.length} proposed ones; the previous version stays in history.`
+                : `Saves the ${proposal.gestures.length} proposed strokes.`}{' '}
+              {review.addsFont ? `${review.addsFontText}. ` : ''}
+              {review.effect}
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {review.isDraft ? <PublishDraftsToggle /> : null}
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
               variant={hasSaved ? 'destructive' : 'default'}
               onClick={() => {
                 setConfirmApply(false);
-                if (!current) return;
-                apply_mut.mutate({
-                  chat_id: chatId,
-                  tool_call_id: toolCallId,
-                  replace_existing: hasSaved,
-                  expected_revision: current.revision
-                });
+                review.apply();
               }}
             >
-              {hasSaved ? 'Replace & save' : 'Accept & save'}
+              {review.actionLabel}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

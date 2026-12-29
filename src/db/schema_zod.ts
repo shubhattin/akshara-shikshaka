@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { createSelectSchema } from 'drizzle-zod';
 import {
   text_gestures,
+  text_gesture_variants,
   lesson_categories,
   text_lesson_words,
   audio_assets,
@@ -19,6 +20,11 @@ import { agent_model_id_schema } from '~/agents/models';
 import { agent_kind_schema } from '~/agents/agent_kinds';
 
 export const TextGesturesSchemaZod = createSelectSchema(text_gestures, {
+  created_at: z.coerce.date(),
+  updated_at: z.coerce.date()
+});
+
+export const TextGestureVariantsSchemaZod = createSelectSchema(text_gesture_variants, {
   created_at: z.coerce.date(),
   updated_at: z.coerce.date(),
   gestures: GestureSchema.array(),

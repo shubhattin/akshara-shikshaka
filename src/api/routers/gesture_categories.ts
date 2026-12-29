@@ -1,12 +1,19 @@
 import { z } from 'zod';
 import { Effect } from 'effect';
-import { and, asc, eq, isNull, sql } from 'drizzle-orm';
-import { gesture_text_key_lesson_category_join, text_gestures, text_lessons } from '~/db/schema';
-import { dbRun, dbTransaction, type DbTransaction } from '~/effect/database';
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import {
+  gesture_text_key_lesson_category_join,
+  text_gesture_variants,
+  text_gestures,
+  text_lessons
+} from '~/db/schema';
+import { dbRun, dbTransaction, type DbClient, type DbTransaction } from '~/effect/database';
 import { BadRequestError } from '~/effect/errors';
 import { t, protectedAdminProcedure } from '~/api/trpc_init';
 import { runTrpcEffect } from '~/effect/run';
 import { CACHE } from '~/util/cache.server/cache_loaders';
+import { savedStrokeCount } from '~/agents/server/stroke_count';
+import { pickDisplayVariant, sortGestureVariants } from '~/state/font_scripts';
 
 // Gestures are grouped by the lesson categories of a language, matched by `text_key`. A key with
 // a lesson in that language follows the lesson: same category, and its gestures take the
@@ -65,10 +72,72 @@ export const getGestureCategories = Effect.fn('getGestureCategories')(function* 
   return yield* CACHE.lessons.category_list.get(input);
 });
 
+/**
+ * Adds to each listed gesture what the list shows of its font variants. With `font_family` the
+ * strokes counted are the ones drawn in that font (0 when the gesture does not have it), else the
+ * ones of the variant shown for the gesture (`pickDisplayVariant`).
+ */
+const withVariantInfo = async <G extends { id: number; updated_at: Date }>(
+  db: DbClient,
+  gestures: G[],
+  input: { script_id: number; font_family?: string }
+) => {
+  const variants =
+    gestures.length === 0
+      ? []
+      : await db
+          .select({
+            id: text_gesture_variants.id,
+            text_gesture_id: text_gesture_variants.text_gesture_id,
+            font_family: text_gesture_variants.font_family,
+            is_current: text_gesture_variants.is_current,
+            updated_at: text_gesture_variants.updated_at,
+            stroke_count: savedStrokeCount
+          })
+          .from(text_gesture_variants)
+          .where(
+            inArray(
+              text_gesture_variants.text_gesture_id,
+              gestures.map((gesture) => gesture.id)
+            )
+          );
+  const byGesture = new Map<number, typeof variants>();
+  for (const variant of variants) {
+    const list = byGesture.get(variant.text_gesture_id);
+    if (list) list.push(variant);
+    else byGesture.set(variant.text_gesture_id, [variant]);
+  }
+
+  return gestures.map((gesture) => {
+    const own = sortGestureVariants(byGesture.get(gesture.id) ?? [], input.script_id);
+    const selected = own.find((variant) => variant.font_family === input.font_family);
+    const display = selected ?? pickDisplayVariant(own, input.script_id);
+    const has_selected_font = input.font_family === undefined || selected !== undefined;
+    const current = own.find((variant) => variant.is_current);
+    return {
+      ...gesture,
+      // previews are cached by it, so it also moves when only the shown variant was saved
+      updated_at:
+        display && display.updated_at > gesture.updated_at
+          ? display.updated_at
+          : gesture.updated_at,
+      stroke_count: has_selected_font ? (display?.stroke_count ?? 0) : 0,
+      has_selected_font,
+      display_font: display?.font_family ?? null,
+      current_font: current?.font_family ?? null,
+      is_draft: !current,
+      variant_count: own.length,
+      variant_fonts: own.map((variant) => variant.font_family)
+    };
+  });
+};
+
 export const getGesturesByCategory = Effect.fn('getGesturesByCategory')(function* (input: {
   category_id: number;
   script_id: number;
   lang_id: number;
+  /** Count and show the strokes of this font instead of each gesture's current one. */
+  font_family?: string;
 }) {
   return yield* dbRun('get_gestures_by_category', async (db) => {
     // the key's lesson in this language, if any
@@ -81,8 +150,7 @@ export const getGesturesByCategory = Effect.fn('getGesturesByCategory')(function
       text: text_gestures.text,
       text_key: text_gestures.text_key,
       lesson_id: text_lessons.id,
-      updated_at: text_gestures.updated_at,
-      stroke_count: sql<number>`jsonb_array_length(${text_gestures.gestures})`.mapWith(Number)
+      updated_at: text_gestures.updated_at
     };
     if (input.category_id > 0) {
       // the lesson's position, while it sits in the same category
@@ -102,7 +170,10 @@ export const getGesturesByCategory = Effect.fn('getGesturesByCategory')(function
         .leftJoin(text_lessons, lessonJoin)
         .where(eq(text_gestures.script_id, input.script_id))
         .orderBy(sql`${order} ASC NULLS LAST`, asc(text_gestures.text));
-      return { gestures, type: 'categorized' as const };
+      return {
+        gestures: await withVariantInfo(db, gestures, input),
+        type: 'categorized' as const
+      };
     }
 
     const gestures = await db
@@ -123,7 +194,7 @@ export const getGesturesByCategory = Effect.fn('getGesturesByCategory')(function
         )
       )
       .orderBy(asc(text_gestures.text));
-    return { gestures, type: 'uncategorized' as const };
+    return { gestures: await withVariantInfo(db, gestures, input), type: 'uncategorized' as const };
   });
 });
 
@@ -174,7 +245,14 @@ const get_categories_route = protectedAdminProcedure
   .query(async ({ input }) => runTrpcEffect(getGestureCategories(input)));
 
 const get_gestures_route = protectedAdminProcedure
-  .input(z.object({ category_id: z.int().min(0), script_id: z.int(), lang_id: z.int() }))
+  .input(
+    z.object({
+      category_id: z.int().min(0),
+      script_id: z.int(),
+      lang_id: z.int(),
+      font_family: z.string().min(1).optional()
+    })
+  )
   .query(async ({ input }) => runTrpcEffect(getGesturesByCategory(input)));
 
 const add_update_gesture_category_route = protectedAdminProcedure

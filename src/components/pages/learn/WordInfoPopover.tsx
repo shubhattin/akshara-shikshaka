@@ -23,7 +23,10 @@ type Props = {
   audio?: { is_playing: boolean; toggle: () => void };
 };
 
-/** Info button of an example word: large picture, full meaning, sound and dictionary link. */
+/**
+ * The meaning of an example word, as a button that opens its large picture, full meaning, sound and
+ * dictionary link.
+ */
 export function WordInfoPopover({
   word,
   word_shown,
@@ -37,10 +40,12 @@ export function WordInfoPopover({
   return (
     <Popover>
       <PopoverTrigger
-        aria-label={`About ${word_shown}`}
-        className="inline-flex size-6.5 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        aria-label={`${text_en}: more about ${word_shown}`}
+        // the tap area reaches down over the picture, as the line itself is short
+        className="relative flex h-5 max-w-full items-center justify-center gap-1 rounded-sm px-1 text-xs text-muted-foreground transition-colors outline-none after:absolute after:-inset-x-1 after:top-0 after:-bottom-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
       >
-        <Info className="size-3.5" />
+        <span className="min-w-0 truncate">{text_en}</span>
+        <Info className="size-3.5 shrink-0" />
       </PopoverTrigger>
       <PopoverContent className="w-60 p-3">
         {image_url ? (

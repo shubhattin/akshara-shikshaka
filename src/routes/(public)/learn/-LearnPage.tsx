@@ -420,8 +420,8 @@ const LessonsList = (props: Props & { scriptSelect: React.ReactNode }) => {
               <div data-tour="script" className="shrink-0 sm:order-1">
                 {props.scriptSelect}
               </div>
-              <div className="flex shrink-0 items-center gap-2 sm:order-3">
-                <div data-tour="lessons-chart" className="shrink-0">
+              <div className="flex min-w-0 items-center gap-2 sm:order-3 sm:shrink-0">
+                <div data-tour="lessons-chart" className="min-w-0 sm:shrink-0">
                   {indexDialog}
                 </div>
                 {/* Desktop: Guide sits in the dock next to the Lessons chart */}
@@ -432,8 +432,15 @@ const LessonsList = (props: Props & { scriptSelect: React.ReactNode }) => {
                 />
               </div>
             </div>
-            {/* Compact chapter field: full width on mobile row 2, centered fixed width on desktop */}
-            <div className="w-full min-w-0 sm:order-2 sm:w-72 md:w-82">{chapterField}</div>
+            {/* Compact chapter field: mobile row 2 with the Guide, centered fixed width on desktop */}
+            <div className="flex w-full min-w-0 items-center gap-2 sm:order-2 sm:w-72 md:w-82">
+              <div className="min-w-0 flex-1">{chapterField}</div>
+              <LearnWalkthroughTrigger
+                variant="icon"
+                onStart={startWalkthrough}
+                className="sm:hidden"
+              />
+            </div>
           </div>
 
           {/* Hairline divider + Lessons strip */}
@@ -485,7 +492,7 @@ const LessonsList = (props: Props & { scriptSelect: React.ReactNode }) => {
         variant="floating"
         onStart={startWalkthrough}
         hidden={walkthroughOpen}
-        className="lg:hidden"
+        className="hidden sm:block lg:hidden"
       />
       <LearnWalkthrough open={walkthroughOpen} onOpenChange={setWalkthroughOpen} />
 
@@ -641,6 +648,12 @@ const LessonStepBar = ({
   </div>
 );
 
+/**
+ * As large as the word card's width and the screen's height allow: a taller card pushes the practice
+ * canvas down, so only tall screens get the largest. Shared with the loading skeleton.
+ */
+const WORD_PICTURE_CLASS = 'mx-auto mt-0.5 size-21 shrink-0 sm:size-25 sm:tall:size-32';
+
 /** Renders a lesson word's illustration and collapses if the CDN image fails. Keyed by imageKey at call site. */
 const WordIllustration = ({ src, alt }: { src: string; alt: string }) => {
   const [failed, setFailed] = useState(false);
@@ -659,7 +672,7 @@ const WordIllustration = ({ src, alt }: { src: string; alt: string }) => {
       alt={alt}
       loading="lazy"
       onError={() => setFailed(true)}
-      className="mx-auto mt-1.5 size-16 object-contain sm:size-20"
+      className={cn(WORD_PICTURE_CLASS, 'object-contain')}
     />
   );
 };
@@ -896,13 +909,13 @@ const Lesson = ({
                   <CarouselItem key={w.id} className={carouselBasicClassName_card}>
                     <div
                       className={cn(
-                        'flex h-full flex-col items-center justify-center rounded-xl border px-3 py-2.5 text-center shadow-xs transition-all duration-200',
+                        'flex h-full flex-col items-center justify-center rounded-xl border px-2 py-1.25 text-center shadow-xs transition-all duration-200',
                         isPlaying
                           ? 'border-amber-400 bg-amber-50/90 ring-1 ring-amber-400/40 dark:border-amber-400/80 dark:bg-card/90 dark:ring-amber-400/30'
                           : 'border-amber-200/80 bg-linear-to-b from-white to-amber-50/60 shadow-amber-950/5 hover:border-amber-400/80 hover:shadow-sm dark:border-border/70 dark:bg-card/90 dark:bg-none dark:hover:border-indigo-500/40'
                       )}
                     >
-                      <div className="flex items-center justify-center gap-1.5">
+                      <div className="flex min-h-6.5 items-center justify-center gap-1.5">
                         <div className={cn('text-base font-semibold', scriptFontClass)}>
                           <HighlightVarnaInWord
                             word={wordsTransliterated[idx] ?? w.word}
@@ -916,7 +929,8 @@ const Lesson = ({
                             data-tour={idx === firstWordAudioIndex ? 'word-audio' : undefined}
                             aria-label={`Play pronunciation of ${wordsTransliterated[idx] ?? w.word}`}
                             className={cn(
-                              'inline-flex size-6.5 items-center justify-center rounded-full transition-colors',
+                              // the tap area reaches past the icon, but not onto the meaning below
+                              'relative inline-flex size-6.5 shrink-0 items-center justify-center rounded-full transition-colors after:absolute after:-inset-x-2 after:-top-1.5 after:bottom-0',
                               isPlaying
                                 ? 'bg-amber-500/20 text-amber-700 dark:bg-amber-500/15 dark:text-amber-400'
                                 : 'bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 hover:text-amber-800 dark:bg-transparent dark:text-muted-foreground dark:hover:bg-accent dark:hover:text-foreground'
@@ -931,26 +945,20 @@ const Lesson = ({
                           </button>
                         ) : null}
                       </div>
-                      {/* not beside the word: on phones a long word leaves no room for a second button */}
-                      <div className="flex w-full min-w-0 items-center justify-center gap-0.5">
-                        <p title={w.text_en} className="truncate text-xs text-muted-foreground">
-                          {w.text_en}
-                        </p>
-                        <WordInfoPopover
-                          word={w.word}
-                          word_shown={wordsTransliterated[idx] ?? w.word}
-                          text_en={w.text_en}
-                          image_url={
-                            imageKey && cloudfrontUrl ? `${cloudfrontUrl}/${imageKey}` : null
-                          }
-                          script_font_class={scriptFontClass}
-                          audio={
-                            audioKey
-                              ? { is_playing: isPlaying, toggle: () => togglePlay(idx, audioKey) }
-                              : undefined
-                          }
-                        />
-                      </div>
+                      <WordInfoPopover
+                        word={w.word}
+                        word_shown={wordsTransliterated[idx] ?? w.word}
+                        text_en={w.text_en}
+                        image_url={
+                          imageKey && cloudfrontUrl ? `${cloudfrontUrl}/${imageKey}` : null
+                        }
+                        script_font_class={scriptFontClass}
+                        audio={
+                          audioKey
+                            ? { is_playing: isPlaying, toggle: () => togglePlay(idx, audioKey) }
+                            : undefined
+                        }
+                      />
                       {imageKey && import.meta.env.VITE_AWS_CLOUDFRONT_URL ? (
                         <WordIllustration
                           key={imageKey}
@@ -1123,13 +1131,15 @@ const LOADING_SKELETONS = {
   lesson_words: (carouselBasicClassName: string) =>
     [...Array(5)].map((_, i) => (
       <CarouselItem key={i} className={carouselBasicClassName}>
-        <div className="rounded-xl border border-border/70 p-3 shadow-2xs">
-          <div className="mb-2 flex items-center justify-center gap-2">
+        <div className="rounded-xl border border-border/70 px-2 py-1.25 shadow-2xs">
+          <div className="flex h-6.5 items-center justify-center gap-2">
             <Skeleton className="h-5 w-16" />
             <Skeleton className="size-5 rounded-full" />
           </div>
-          <Skeleton className="mx-auto mb-2 h-3 w-20" />
-          <Skeleton className="mx-auto size-16 rounded-lg sm:size-20" />
+          <div className="flex h-5 items-center justify-center">
+            <Skeleton className="h-3 w-20" />
+          </div>
+          <Skeleton className={cn(WORD_PICTURE_CLASS, 'rounded-lg')} />
         </div>
       </CarouselItem>
     )),

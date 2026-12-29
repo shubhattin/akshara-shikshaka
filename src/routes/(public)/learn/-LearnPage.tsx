@@ -1000,11 +1000,13 @@ const Lesson = ({
             !text_gesture_data_q.isLoading &&
             text_gesture_data_q.isSuccess &&
             text_gesture_data_q.data && (
+              // keyed by the version too: once it changes (an admin edit, or a new current font)
+              // practice starts over on it, so no attempt mixes strokes drawn on two versions
               <JotaiProvider
-                key={`lesson_learn_page-${lesson_id}-${selected_gesture.id}-${selected_gesture.uuid}`}
+                key={`lesson_learn_page-${lesson_id}-${selected_gesture.id}-${selected_gesture.uuid}-${text_gesture_data_q.data.variant_id}-${text_gesture_data_q.data.revision}`}
               >
                 <Practice
-                  key={`${selected_gesture.id}-${selected_gesture.uuid}`}
+                  key={`${selected_gesture.id}-${selected_gesture.uuid}-${text_gesture_data_q.data.variant_id}-${text_gesture_data_q.data.revision}`}
                   text_data={text_gesture_data_q.data}
                   play_gesture_on_mount={true}
                 >

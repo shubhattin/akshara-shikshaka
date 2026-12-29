@@ -46,7 +46,7 @@ import {
 import { missHaptic, SHAKE_DURATION_S, SHAKE_X, SKIP_AFTER_MISSES } from './miss_feedback';
 import { MissRing, SkipArrow } from './MissFeedback';
 import { useTRPC } from '~/api/client';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTurnstile } from 'react-turnstile';
 import TurnstileWidget, { TURNSTILE_ENABLED } from '~/components/Turnstile';
 import { deepCopy } from '~/tools/deep_copy';
@@ -137,6 +137,7 @@ function usePracticeContext(): PracticeContextValue {
 function Practice({ text_data, play_gesture_on_mount, sandbox, children }: Props) {
   const stageRef = useRef<Konva.Stage | null>(null);
   const trpc = useTRPC();
+  const queryClient = useQueryClient();
 
   const [turnstileToken, setTurnstileToken] = useAtom(turnstile_token_atom);
   const turnstile = useTurnstile();
@@ -206,6 +207,15 @@ function Practice({ text_data, play_gesture_on_mount, sandbox, children }: Props
         setTurnstileToken(null);
         resetTurnstile();
         toast.error(e.message || 'Failed to save practice');
+        // the version practised is gone: load the current one, so the next attempt is kept
+        if (e.data?.code === 'CONFLICT') {
+          void queryClient.invalidateQueries(
+            trpc.text_gestures.get_text_gesture_data.queryFilter({
+              id: text_data.id,
+              uuid: text_data.uuid
+            })
+          );
+        }
       }
     })
   );

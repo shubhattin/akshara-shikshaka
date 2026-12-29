@@ -13,6 +13,28 @@ import { sessionUserFields } from './user/session_user';
 import { CACHE, invalidateAndRefreshCache } from '~/util/cache.server/cache_loaders';
 import { isScriptDisplayed } from '~/state/font_scripts';
 
+/** `user_gesture_recordings.text_gesture_variant_id`'s foreign key (named in `schema.ts`). */
+const RECORDING_VARIANT_FK = 'user_gesture_recordings_variant_id_fk';
+
+/** A Postgres foreign-key violation, as either driver reports it. */
+const ForeignKeyViolationSchema = z.object({
+  code: z.literal('23503'),
+  // postgres.js names the constraint `constraint_name`, Neon `constraint`
+  constraint_name: z.string().optional(),
+  constraint: z.string().optional()
+});
+
+/** Whether `error` (or a `cause` it wraps, as Drizzle does) violates foreign key `constraint`. */
+const isForeignKeyViolation = (error: Error, constraint: string): boolean => {
+  for (let e: unknown = error; e instanceof Error; e = e.cause) {
+    const violation = ForeignKeyViolationSchema.safeParse(e);
+    if (violation.success) {
+      return [violation.data.constraint_name, violation.data.constraint].includes(constraint);
+    }
+  }
+  return false;
+};
+
 /** The strokes an attempt is scored against, and the variant + revision they come from. */
 type PracticedVersion = { variant_id: number; revision: number; gestures: Gesture[] };
 
@@ -201,17 +223,25 @@ const submit_user_gesture_recording_route = publicProcedure
         // The HTTP driver has no interactive transactions, so a failed vectors insert
         // would orphan the parent row — remove it before the error propagates.
         const { id } = yield* dbRunHttp('submit_user_gesture_recording', async (db) => {
-          const [{ id }] = await db
-            .insert(user_gesture_recordings)
-            .values({
-              text: gesture.text,
-              script_id: gesture.script_id,
-              completed: input.completed,
-              user_id: userFields.user_id,
-              text_gesture_variant_id: practiced.variant_id,
-              gesture_revision: practiced.revision
-            })
-            .returning();
+          const insertRecording = (version: { variant_id: number; revision: number } | null) =>
+            db
+              .insert(user_gesture_recordings)
+              .values({
+                text: gesture.text,
+                script_id: gesture.script_id,
+                completed: input.completed,
+                user_id: userFields.user_id,
+                text_gesture_variant_id: version?.variant_id ?? null,
+                gesture_revision: version?.revision ?? null
+              })
+              .returning();
+          // The practised variant can be deleted between reading it and this insert (no
+          // transaction spans both). Its strokes were already scored, so keep the attempt and
+          // drop the link, as deleting it a moment later would have (`on delete set null`).
+          const [{ id }] = await insertRecording(practiced).catch((error: Error) => {
+            if (isForeignKeyViolation(error, RECORDING_VARIANT_FK)) return insertRecording(null);
+            throw error;
+          });
 
           try {
             await db.insert(user_gesture_recording_vectors).values(

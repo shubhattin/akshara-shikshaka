@@ -9,7 +9,7 @@ export const import_data = async (confirm_env = true) => {
 
   const text_gestures = await db.query.text_gestures.findMany();
   const text_gesture_variants = await db.query.text_gesture_variants.findMany();
-  // read by the scoring scripts: the versions attempts were practised against (not restored)
+  // the versions practice attempts were scored against (read by the scoring scripts too)
   const text_gesture_revisions = await db.query.text_gesture_revisions.findMany();
   const gesture_text_key_lesson_category_join =
     await db.query.gesture_text_key_lesson_category_join.findMany();

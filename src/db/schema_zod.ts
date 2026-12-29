@@ -3,6 +3,7 @@ import { createSelectSchema } from 'drizzle-zod';
 import {
   text_gestures,
   text_gesture_variants,
+  text_gesture_revisions,
   lesson_categories,
   text_lesson_words,
   audio_assets,
@@ -29,6 +30,12 @@ export const TextGestureVariantsSchemaZod = createSelectSchema(text_gesture_vari
   updated_at: z.coerce.date(),
   gestures: GestureSchema.array(),
   text_center_offset: z.tuple([z.number(), z.number()]).prefault([0, 0])
+});
+
+export const TextGestureRevisionsSchemaZod = createSelectSchema(text_gesture_revisions, {
+  created_at: z.coerce.date(),
+  gestures: GestureSchema.array(),
+  text_center_offset: z.tuple([z.number(), z.number()])
 });
 
 export const TextLessonsSchemaZod = createSelectSchema(text_lessons, {

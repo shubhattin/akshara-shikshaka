@@ -293,26 +293,26 @@ type BaseVariant = {
 };
 
 /**
- * The strokes to build on: of the longest of `texts` that is drawn at all, its variant in the
- * gesture's own font, else the one it is shown in (the harness scales those).
+ * The strokes to build on: of the longest of `texts` that is drawn in the gesture's own font
+ * (same-font only so strokes never bleed across different typeface shapes).
  */
 export function pickBaseVariant<T extends BaseVariant>(
   drawn: readonly T[],
   texts: readonly string[],
   gesture: { script_id: number; font_family: string }
 ): T | null {
-  const text = texts.find((candidate) => drawn.some((variant) => variant.text === candidate));
-  const variants = drawn.filter((variant) => variant.text === text);
-  return (
-    variants.find((variant) => variant.font_family === gesture.font_family) ??
-    pickDisplayVariant(variants, gesture.script_id)
-  );
+  const sameFont = drawn.filter((variant) => variant.font_family === gesture.font_family);
+  for (const candidate of texts) {
+    const match = sameFont.find((variant) => variant.text.normalize('NFC') === candidate);
+    if (match) return match;
+  }
+  return null;
 }
 
 /**
  * The base akṣara a gesture builds on: the same script's gesture for its text without the
  * trailing vowel sign, anusvāra, visarga or nukta (का → क, క్షి → క్ష), longest first, with saved
- * strokes (never an unedited copy from another font); in the gesture's font when it is drawn in it.
+ * strokes in the gesture's own font (never an unedited copy or another font).
  */
 export const findBaseGesture = Effect.fn('agents.find_base_gesture')(function* (gesture: {
   id: number;
@@ -322,6 +322,8 @@ export const findBaseGesture = Effect.fn('agents.find_base_gesture')(function* (
 }) {
   const texts = baseTexts(gesture.text);
   if (texts.length === 0) return null;
+  const fontFamily = parseFontFamily(gesture.font_family);
+  if (!fontFamily) return null;
   const drawn = yield* dbRun('agents.find_base_gesture', (client) =>
     client
       .select({
@@ -341,6 +343,7 @@ export const findBaseGesture = Effect.fn('agents.find_base_gesture')(function* (
       .where(
         and(
           eq(text_gestures.script_id, gesture.script_id),
+          eq(text_gesture_variants.font_family, fontFamily),
           inArray(text_gestures.text, texts),
           ne(text_gestures.id, gesture.id),
           sql`${savedStrokeCount} > 0`,

@@ -22,6 +22,7 @@ export function useRefreshGesture() {
     ]) {
       void queryClient.invalidateQueries({ queryKey });
     }
+    void queryClient.invalidateQueries(trpc.agents.batch_reuse_preview.pathFilter());
     void queryClient.invalidateQueries(trpc.agents.gesture_review.pathFilter());
     void queryClient.invalidateQueries(trpc.agents.get_batch.pathFilter());
     void queryClient.invalidateQueries(trpc.agents.batch_proposals.pathFilter());

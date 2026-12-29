@@ -23,6 +23,7 @@ import { agent_model_id_schema, coerceAgentModelId, type AgentModelId } from '~/
 import {
   ACTIVE_ITEM_STATUSES,
   isSignTransferToolCallId,
+  normalizeBatchReuseConfig,
   SIGN_TRANSFER_TOOL_CALL_PREFIX
 } from '~/agents/batch';
 import {
@@ -930,9 +931,24 @@ export const prepareSteerGestureRun = Effect.fn('gesture_review.prepare_steer')(
     batchId: input.batchId
   });
 
+  const reuseBase =
+    input.batchId === undefined
+      ? true
+      : yield* dbRun('gesture_review.steer_batch_reuse', (client) =>
+          client
+            .select({ reuse_config: agent_batches.reuse_config })
+            .from(agent_batches)
+            .where(eq(agent_batches.id, input.batchId!))
+            .limit(1)
+        ).pipe(
+          Effect.map((rows) => normalizeBatchReuseConfig(rows[0]?.reuse_config).reuse_base),
+          Effect.orElseSucceed(() => true)
+        );
+
   return {
     chatId: targetChatId,
     model: targetModel,
+    reuseBase,
     message: {
       id: crypto.randomUUID(),
       role: 'user' as const,

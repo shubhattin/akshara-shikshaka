@@ -183,14 +183,16 @@ describe('pickBaseVariant', () => {
   const pick = (variants: ReturnType<typeof base>[], font_family: FontFamily) =>
     pickBaseVariant(variants, texts, { script_id: 1, font_family })?.id;
 
-  it('prefers the gesture’s own font, else the one shown to learners', () => {
+  it('only picks a base drawn in the gesture’s own font (never falls back across fonts)', () => {
     const variants = [base(1, 'क', SANS), base(2, 'क', ADOBE, true)];
     expect(pick(variants, SANS)).toBe(1);
-    expect(pick(variants, SERIF)).toBe(2);
+    expect(pick(variants, ADOBE)).toBe(2);
+    expect(pick(variants, SERIF)).toBeUndefined();
   });
 
-  it('takes the longest base first, even in another font', () => {
-    expect(pick([base(1, 'क', SANS, true), base(2, 'क़', ADOBE)], SANS)).toBe(2);
+  it('takes the longest base available in the same font, ignoring longer bases in other fonts', () => {
+    expect(pick([base(1, 'क', SANS, true), base(2, 'क़', ADOBE)], SANS)).toBe(1);
+    expect(pick([base(1, 'क', SANS, true), base(2, 'क़', SANS)], SANS)).toBe(2);
   });
 
   it('is null when no base is drawn', () => {

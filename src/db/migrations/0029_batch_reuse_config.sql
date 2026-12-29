@@ -1,0 +1,1 @@
+ALTER TABLE "agent_batches" ADD COLUMN "reuse_config" jsonb;

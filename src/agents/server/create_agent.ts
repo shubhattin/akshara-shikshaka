@@ -75,7 +75,9 @@ export const createAgent = Effect.fn('agents.create_agent')(function* (
    * End the reply once a proposal succeeds (batch runs: the card shows the proposal's summary,
    * so a closing message would only be paid for and never read).
    */
-  endAtProposal = false
+  endAtProposal = false,
+  /** Offer same-font base akṣara strokes on inspect_glyph (का on क). */
+  reuseBase = true
 ) {
   const model = yield* resolveAgentModel(modelId);
   const searchModel = yield* resolveAgentModel(AGENT_UTILITY_MODEL);
@@ -94,7 +96,12 @@ export const createAgent = Effect.fn('agents.create_agent')(function* (
   if (kind === 'gesture_creator') {
     Object.assign(
       tools,
-      createGestureCreatorTools(history, focus?.gesture ?? null, AGENT_MODELS[modelId].imageView)
+      createGestureCreatorTools(
+        history,
+        focus?.gesture ?? null,
+        AGENT_MODELS[modelId].imageView,
+        reuseBase
+      )
     );
   }
   const activeTools = activeToolsForAgent(tools, kind, endAtProposal);

@@ -248,7 +248,7 @@ describe('splitSignText', () => {
 });
 
 describe('canTrySignTransfer', () => {
-  it('only allows default-prompt, glyph-only, note-free, first-attempt runs', () => {
+  it('only allows default-prompt, glyph-only, note-free, first-attempt runs for legacy batches', () => {
     const ok = {
       prompt: DEFAULT_BATCH_PROMPT,
       reference: 'none' as const,
@@ -262,6 +262,35 @@ describe('canTrySignTransfer', () => {
     expect(canTrySignTransfer({ ...ok, agentNotes: '- Start at the top' })).toBe(false);
     expect(canTrySignTransfer({ ...ok, attempts: 2 })).toBe(false);
     expect(canTrySignTransfer({ ...ok, chatId: 'chat-1' })).toBe(false);
+  });
+
+  it('respects explicit reuseConfig toggle even with a custom prompt, while Reference=saved still disables transfer', () => {
+    const customPrompt = {
+      prompt: 'Prefer traditional curved loop',
+      reference: 'none' as const,
+      agentNotes: '',
+      attempts: 1,
+      chatId: null
+    };
+    expect(
+      canTrySignTransfer({
+        ...customPrompt,
+        reuseConfig: { reuse_base: true, sign_transfer: true }
+      })
+    ).toBe(true);
+    expect(
+      canTrySignTransfer({
+        ...customPrompt,
+        reuseConfig: { reuse_base: true, sign_transfer: false }
+      })
+    ).toBe(false);
+    expect(
+      canTrySignTransfer({
+        ...customPrompt,
+        reference: 'saved',
+        reuseConfig: { reuse_base: true, sign_transfer: true }
+      })
+    ).toBe(false);
   });
 
   it('recognizes explicit sign-transfer tool call ids and rejects regular or null ids', () => {

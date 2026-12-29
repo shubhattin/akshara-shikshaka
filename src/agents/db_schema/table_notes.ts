@@ -59,7 +59,7 @@ export const TABLE_NOTES = new Map<string, string>([
   ],
   [
     'agent_batches',
-    "A mass Gesture Creator run: one focused chat per gesture (its agent_batch_items). prompt = the first message of every run; font_family = the font every run draws (null for old batches that mixed fonts); reference = none | saved (each run was shown the gesture's strokes saved in that font to critique); budget_usd = no run starts past this total cost; cancelled_at = the batch was cancelled"
+    "A mass Gesture Creator run: one focused chat per gesture (its agent_batch_items). prompt = the first message of every run; font_family = the font every run draws (null for old batches that mixed fonts); reference = none | saved (each run was shown the gesture's strokes saved in that font to critique); reuse_config = optional JSON settings for base-stroke reuse, zero-LLM sign transfer, and donor preferences; budget_usd = no run starts past this total cost; cancelled_at = the batch was cancelled"
   ],
   [
     'agent_batch_items',
@@ -82,6 +82,10 @@ export const JSONB_COLUMN_TYPES = new Map<string, string>([
     'Same as text_gesture_variants.gestures, as saved in that version. Never select it to show strokes'
   ],
   ['text_gesture_revisions.text_center_offset', 'Same as text_gesture_variants.text_center_offset'],
+  [
+    'agent_batches.reuse_config',
+    '{ reuse_base: boolean, sign_transfer: boolean, preferred_donor_bases?: Record<scriptId, baseText>, sign_donors?: Record<`${scriptId}:${sign}`, donorGestureId | null> } — part-reuse settings chosen when starting the batch (null on legacy batches)'
+  ],
   [
     'agent_batch_items.proposal',
     "{ gesture_id, uuid, text, script_id, font_family, font_size, text_center_offset, gestures (same shape as text_gesture_variants.gestures), summary } — the proposed gesture. proposal->>'summary' is the agent's summary; never select proposal->'gestures' to show strokes"

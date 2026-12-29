@@ -40,6 +40,7 @@ import { MobileHistoryButton } from '../sidebar/AgentsSidebar';
 import { timeAgo } from '../gesture_hub/time';
 import { useReviewDialog } from '../review/ReviewDialogContext';
 import { BatchProgress } from './BatchProgress';
+import { formatBatchReuseSummary } from './BatchReusePanel';
 import { BatchReviewGrid } from './BatchReviewGrid';
 import { FilterSelect, type FilterOption } from '../gesture_hub/FilterSelect';
 import { FontPill } from '../gesture_hub/FontPill';
@@ -498,6 +499,7 @@ function BatchSummary({
   const doneCount = counts.total - counts.queued - counts.running;
   const avg = formatDuration(counts.avg_seconds);
   const eta = formatEta(etaSeconds);
+  const reuseSummary = formatBatchReuseSummary(batch.reuse_config);
   return (
     <section className="flex flex-col gap-2 rounded-xl border border-border/70 p-3">
       <p className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
@@ -514,6 +516,7 @@ function BatchSummary({
         <span>
           {batch.user_name ?? 'Admin'} · {timeAgo(batch.created_at)}
         </span>
+        {reuseSummary ? <span>{reuseSummary}</span> : null}
       </p>
       <BatchProgress counts={counts} />
       <p className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">

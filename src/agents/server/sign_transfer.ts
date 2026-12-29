@@ -5,7 +5,9 @@ import { dbRun } from '~/effect/database';
 import {
   DEFAULT_BATCH_PROMPT,
   SIGN_TRANSFER_TOOL_CALL_PREFIX,
-  type BatchReference
+  rankSignDonors,
+  type BatchReference,
+  type BatchReuseConfig
 } from '~/agents/batch';
 import { rasterizeGlyph } from '~/agents/gesture_creator/glyph_raster';
 import { serverCanvasEnv } from '~/agents/gesture_creator/server_canvas.server';
@@ -21,14 +23,20 @@ import {
 import type { FontFamily } from '~/state/font_families';
 import { isTrustedVariant, savedStrokeCount } from './stroke_count';
 
-/** Try at most this many approved donors (e.g. narrow + wide) before falling back to the LLM. */
-const MAX_DONORS = 3;
+/** Try at most this many extractable donors before falling back to the LLM. */
+const MAX_EXTRACTABLE_DONORS = 3;
+
+/** Fetch at most this many candidate donor pairs (so unextractable ligatures don't starve valid ones). */
+const MAX_CANDIDATE_DONORS = 12;
+
+/** Fetch full stroke rows in small chunks to avoid loading unused JSONB payloads. */
+const DONOR_FETCH_CHUNK = 3;
 
 /**
  * Bounded in-memory template cache keyed by donor+base variant ids & revisions (warm across a
  * batch). Variants, not gestures: every font of a gesture counts its own revisions.
  */
-const MAX_TEMPLATE_CACHE = 64;
+const MAX_TEMPLATE_CACHE = 256;
 const templateCache = new Map<string, SignTemplate | null>();
 
 function getCachedTemplate(key: string): SignTemplate | null | undefined {
@@ -81,8 +89,12 @@ export type ServerTransferResult = Extract<TransferOutcome, { ok: true }> & {
 };
 
 /**
- * Only attempt zero-LLM deterministic transfer when no custom instructions, critique reference,
- * per-gesture admin notes, or manual re-run are involved.
+ * Only attempt zero-LLM deterministic transfer when sign transfer is enabled, no critique
+ * reference, per-gesture admin notes, or manual re-run are involved.
+ *
+ * When `reuseConfig` is explicitly stored on the batch, its `sign_transfer` toggle controls
+ * whether transfer runs (custom prompts still apply to items that fall back to the LLM).
+ * Legacy batches without `reuseConfig` keep the original default-prompt-only guard.
  */
 export function canTrySignTransfer(input: {
   prompt: string;
@@ -90,9 +102,14 @@ export function canTrySignTransfer(input: {
   agentNotes: string;
   attempts: number;
   chatId: string | null;
+  reuseConfig?: BatchReuseConfig | null;
 }): boolean {
+  const transferEnabled =
+    input.reuseConfig !== undefined && input.reuseConfig !== null
+      ? input.reuseConfig.sign_transfer
+      : input.prompt.trim() === DEFAULT_BATCH_PROMPT.trim();
   return (
-    input.prompt.trim() === DEFAULT_BATCH_PROMPT.trim() &&
+    transferEnabled &&
     input.reference === 'none' &&
     input.agentNotes.trim() === '' &&
     input.attempts === 1 &&
@@ -111,11 +128,24 @@ const yieldEventLoop = () => new Promise<void>((resolve) => setImmediate(resolve
  * gates (caller falls back to the LLM Gesture Creator).
  */
 export const trySignTransferForGesture = Effect.fn('agents.try_sign_transfer')(function* (
-  target: TransferGestureInput & { agent_notes: string; font_family: FontFamily }
+  target: TransferGestureInput & { agent_notes: string; font_family: FontFamily },
+  reuseConfig?: BatchReuseConfig | null
 ) {
   if (target.agent_notes.trim() !== '') return null;
   const split = splitSignText(target.text);
   if (!split) return null;
+
+  // Respect per-sign explicit opt-out (`sign_donors[key] === null`) before touching the DB.
+  if (
+    rankSignDonors([], {
+      scriptId: target.script_id,
+      sign: split.sign,
+      config: reuseConfig
+    }).disabled
+  ) {
+    yield* Effect.annotateCurrentSpan('sign_transfer.outcome', 'skipped_sign_disabled');
+    return null;
+  }
 
   /** Gestures of the target's script drawn in the target's font (never an unedited copy) */
   const drawnInFont = and(
@@ -199,110 +229,155 @@ export const trySignTransferForGesture = Effect.fn('agents.try_sign_transfer')(f
   );
   const donorBaseMetaByText = new Map(donorBaseMeta.map((row) => [row.text.normalize('NFC'), row]));
 
-  const chosenMeta = matchingDonors
-    .flatMap(({ row, parts }) => {
-      const donorBase = donorBaseMetaByText.get(parts.base);
-      return donorBase ? [{ donorTarget: row, donorBase }] : [];
-    })
-    .sort(
-      (a, b) =>
-        Math.abs(a.donorTarget.font_size - target.font_size) -
-          Math.abs(b.donorTarget.font_size - target.font_size) ||
-        a.donorTarget.id - b.donorTarget.id
-    )
-    .slice(0, MAX_DONORS);
+  const candidatePairs = matchingDonors.flatMap(({ row, parts }) => {
+    const donorBase = donorBaseMetaByText.get(parts.base);
+    return donorBase
+      ? [
+          {
+            gesture_id: row.id,
+            base: parts.base,
+            font_size: row.font_size,
+            donorTarget: row,
+            donorBase
+          }
+        ]
+      : [];
+  });
+  const ranked = rankSignDonors(candidatePairs, {
+    scriptId: target.script_id,
+    sign: split.sign,
+    targetFontSize: target.font_size,
+    config: reuseConfig
+  });
+  if (ranked.disabled) return null;
+  const chosenMeta = ranked.ordered.slice(0, MAX_CANDIDATE_DONORS);
 
   if (chosenMeta.length === 0) return null;
 
-  // Fetch full stroke JSON only for the <= 3 chosen donor pairs (and skip pairs whose templates
-  // are already cached, though we still need nothing more when cached!).
-  const uncachedIds = new Set<number>();
-  for (const pair of chosenMeta) {
-    if (getCachedTemplate(templateKey(pair)) === undefined) {
-      uncachedIds.add(pair.donorTarget.variant_id);
-      uncachedIds.add(pair.donorBase.variant_id);
+  // Rasterize target + base once, then walk ranked donors in small chunks so unextractable
+  // ligatures don't starve later valid donors while still capping full-stroke DB reads.
+  const targetData = yield* Effect.tryPromise(async () => {
+    const [targetMask, targetBaseMask] = await Promise.all([
+      rasterizeGlyph(target, serverCanvasEnv),
+      rasterizeGlyph(baseRow, serverCanvasEnv)
+    ]);
+    await yieldEventLoop();
+    return { targetMask, targetBaseMask, targetGraph: buildSkeletonGraph(targetMask) };
+  });
+
+  const reasons: string[] = [];
+  let extractableTried = 0;
+  let matched: ServerTransferResult | null = null;
+
+  for (
+    let offset = 0;
+    offset < chosenMeta.length && extractableTried < MAX_EXTRACTABLE_DONORS && !matched;
+    offset += DONOR_FETCH_CHUNK
+  ) {
+    const chunk = chosenMeta.slice(offset, offset + DONOR_FETCH_CHUNK);
+    // Snapshot cached templates locally so concurrent eviction cannot turn a cache hit into missing_row.
+    const chunkTemplates = new Map<string, SignTemplate | null>();
+    const uncachedIds = new Set<number>();
+    for (const pair of chunk) {
+      const key = templateKey(pair);
+      const cached = getCachedTemplate(key);
+      if (cached !== undefined) {
+        chunkTemplates.set(key, cached);
+      } else {
+        uncachedIds.add(pair.donorTarget.variant_id);
+        uncachedIds.add(pair.donorBase.variant_id);
+      }
     }
-  }
-  const fullByVariant = new Map<number, typeof baseRow>();
-  if (uncachedIds.size > 0) {
-    const fullRows = yield* dbRun('agents.sign_transfer.donors_full', (client) =>
-      client
-        .select(gestureColumns)
-        .from(text_gestures)
-        .innerJoin(text_gesture_variants, variantOfGesture)
-        .where(inArray(text_gesture_variants.id, [...uncachedIds]))
-    );
-    for (const row of fullRows) fullByVariant.set(row.variant_id, row);
-  }
+    const fullByVariant = new Map<number, typeof baseRow>();
+    if (uncachedIds.size > 0) {
+      const fullRows = yield* dbRun('agents.sign_transfer.donors_full', (client) =>
+        client
+          .select(gestureColumns)
+          .from(text_gestures)
+          .innerJoin(text_gesture_variants, variantOfGesture)
+          .where(inArray(text_gesture_variants.id, [...uncachedIds]))
+      );
+      for (const row of fullRows) fullByVariant.set(row.variant_id, row);
+    }
 
-  // Geometry & grading runs purely on the server canvas; log reasons & fall back cleanly on error.
-  const outcome = yield* Effect.tryPromise(
-    async (): Promise<{ matched: ServerTransferResult | null; reasons: string[] }> => {
-      const [targetMask, targetBaseMask] = await Promise.all([
-        rasterizeGlyph(target, serverCanvasEnv),
-        rasterizeGlyph(baseRow, serverCanvasEnv)
-      ]);
-      await yieldEventLoop();
-      const targetGraph = buildSkeletonGraph(targetMask);
-      const reasons: string[] = [];
-
-      for (const pair of chosenMeta) {
-        await yieldEventLoop();
-        const { donorTarget: dtMeta, donorBase: dbMeta } = pair;
-        const cacheKey = templateKey(pair);
-        let template = getCachedTemplate(cacheKey);
-        if (template === undefined) {
-          const donorTarget = fullByVariant.get(dtMeta.variant_id);
-          const donorBase = fullByVariant.get(dbMeta.variant_id);
-          if (!donorTarget || !donorBase) {
-            reasons.push(`${dtMeta.id}:missing_row`);
+    const chunkOutcome = yield* Effect.tryPromise(
+      async (): Promise<{
+        matched: ServerTransferResult | null;
+        reasons: string[];
+        extractableTried: number;
+      }> => {
+        const chunkReasons: string[] = [];
+        let tried = 0;
+        for (const pair of chunk) {
+          if (extractableTried + tried >= MAX_EXTRACTABLE_DONORS) break;
+          await yieldEventLoop();
+          const { donorTarget: dtMeta, donorBase: dbMeta } = pair;
+          const cacheKey = templateKey(pair);
+          let template: SignTemplate | null | undefined = chunkTemplates.has(cacheKey)
+            ? chunkTemplates.get(cacheKey)
+            : getCachedTemplate(cacheKey);
+          if (template === undefined) {
+            const donorTarget = fullByVariant.get(dtMeta.variant_id);
+            const donorBase = fullByVariant.get(dbMeta.variant_id);
+            if (!donorTarget || !donorBase) {
+              chunkReasons.push(`${dtMeta.id}:missing_row`);
+              continue;
+            }
+            const [donorBaseMask, donorTargetMask] = await Promise.all([
+              rasterizeGlyph(donorBase, serverCanvasEnv),
+              rasterizeGlyph(donorTarget, serverCanvasEnv)
+            ]);
+            const donorTargetGraph = buildSkeletonGraph(donorTargetMask);
+            template = extractSignTemplate({
+              donorBase,
+              donorBaseMask,
+              donorTarget,
+              donorTargetMask,
+              donorTargetGraph
+            });
+            setCachedTemplate(cacheKey, template);
+          }
+          if (!template) {
+            chunkReasons.push(`${dtMeta.id}:donor_not_extractable`);
             continue;
           }
-          const [donorBaseMask, donorTargetMask] = await Promise.all([
-            rasterizeGlyph(donorBase, serverCanvasEnv),
-            rasterizeGlyph(donorTarget, serverCanvasEnv)
-          ]);
-          const donorTargetGraph = buildSkeletonGraph(donorTargetMask);
-          template = extractSignTemplate({
-            donorBase,
-            donorBaseMask,
-            donorTarget,
-            donorTargetMask,
-            donorTargetGraph
+          tried++;
+          const result = applySignTemplate({
+            template,
+            targetBase: baseRow,
+            targetBaseMask: targetData.targetBaseMask,
+            target,
+            targetMask: targetData.targetMask,
+            targetGraph: targetData.targetGraph
           });
-          setCachedTemplate(cacheKey, template);
+          if (result.ok) {
+            return {
+              matched: { ...result, donorId: dtMeta.id },
+              reasons: chunkReasons,
+              extractableTried: tried
+            };
+          }
+          chunkReasons.push(`${dtMeta.id}:${result.reason}`);
         }
-        if (!template) {
-          reasons.push(`${dtMeta.id}:donor_not_extractable`);
-          continue;
-        }
-        const result = applySignTemplate({
-          template,
-          targetBase: baseRow,
-          targetBaseMask,
-          target,
-          targetMask,
-          targetGraph
-        });
-        if (result.ok) {
-          return { matched: { ...result, donorId: dtMeta.id }, reasons };
-        }
-        reasons.push(`${dtMeta.id}:${result.reason}`);
+        return { matched: null, reasons: chunkReasons, extractableTried: tried };
       }
-      return { matched: null, reasons };
-    }
-  );
+    );
+
+    reasons.push(...chunkOutcome.reasons);
+    extractableTried += chunkOutcome.extractableTried;
+    matched = chunkOutcome.matched;
+  }
 
   yield* Effect.annotateCurrentSpan(
     'sign_transfer.outcome',
-    outcome.matched ? `transferred:${outcome.matched.donorId}` : 'fallback'
+    matched ? `transferred:${matched.donorId}` : 'fallback'
   );
-  if (!outcome.matched && outcome.reasons.length > 0) {
+  if (!matched && reasons.length > 0) {
     yield* Effect.logDebug('Sign transfer fell back to LLM', {
       gestureId: target.id,
       text: target.text,
-      reasons: outcome.reasons
+      reasons
     });
   }
-  return outcome.matched;
+  return matched;
 });

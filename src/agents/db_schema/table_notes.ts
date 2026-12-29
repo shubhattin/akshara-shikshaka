@@ -47,7 +47,7 @@ export const TABLE_NOTES = new Map<string, string>([
   ],
   [
     'text_gesture_revisions',
-    "Every saved version of a gesture's font variant (text_gesture_variant_id; text_gesture_id = its gesture): revision_no is counted per variant and matches text_gesture_variants.revision when it was saved (the highest is the saved one). font_family = the font it was saved in; versions from before variants existed may differ from their variant's font. source = initial (state before history was kept) | manual (saved in the editor) | agent (a Gesture Creator proposal applied; chat_id) | revert (an older version restored; reverted_from = that revision's id) | font (only the glyph font / size changed, by the bulk font tools)"
+    "Every saved version of a gesture's font variant (text_gesture_variant_id; text_gesture_id = its gesture): revision_no is counted per variant and matches text_gesture_variants.revision when it was saved (the highest is the saved one). font_family = the font it was saved in; versions from before variants existed may differ from their variant's font. source = initial (state before history was kept) | manual (saved in the editor) | agent (a Gesture Creator proposal applied; chat_id) | revert (an older version restored; reverted_from = that revision's id) | font (only the glyph font / size changed, by the bulk font tools) | copy (strokes copied from another font by \"+ Add font\", not yet adjusted for this glyph; such a variant is not trusted as a base or donor until saved again)"
   ],
   [
     'agent_chats',

@@ -38,7 +38,10 @@ export function useApplyProposal({
     enabled,
     staleTime
   });
-  const current = current_q.data;
+  const current =
+    !current_q.isPlaceholderData && current_q.data?.font_family === proposal.font_family
+      ? current_q.data
+      : undefined;
   const saved = current ? savedStrokesOf(current.gestures) : [];
   const hasSaved = saved.length > 0;
 

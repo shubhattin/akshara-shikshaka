@@ -67,8 +67,6 @@ export function FontVariantBar({
   onSetCurrent,
   settingCurrent
 }: BarProps) {
-  const isDraft = !gesture.variants.some((variant) => variant.is_current);
-
   return (
     <div className="mb-4 flex flex-wrap items-center gap-x-2 gap-y-2 border-b border-border/70 pb-2">
       <Tabs
@@ -90,14 +88,6 @@ export function FontVariantBar({
         </TabsList>
       </Tabs>
       <AddFontButton gesture={gesture} active={active} dirty={dirty} onAdded={onAdded} />
-      {isDraft ? (
-        <span
-          className={cn(PILL, 'bg-amber-500/15 text-amber-700 dark:text-amber-400')}
-          title="Not shown to learners until a font is marked Current"
-        >
-          Draft
-        </span>
-      ) : null}
       <div className="ml-auto flex items-center gap-1">
         <CurrentControl
           active={active}
@@ -138,6 +128,14 @@ function VariantTab({ variant, unsaved }: { variant: GestureVariant; unsaved: bo
       >
         {strokes > 0 ? `${strokes} str` : 'empty'}
       </span>
+      {variant.is_copied && strokes > 0 ? (
+        <span
+          title="Copied from another font — adjust and save to verify for this glyph"
+          className={cn(PILL, 'bg-sky-500/10 text-sky-700 dark:text-sky-400')}
+        >
+          Copied
+        </span>
+      ) : null}
       {unsaved ? (
         <span
           role="img"
@@ -393,15 +391,22 @@ function AddFontForm({
     if (!picked || adding) return;
     setAdding(true);
     try {
-      const { font_size, text_center_offset } = await glyphInFont(gesture, active, picked);
-      await add_mut.mutateAsync({
+      const copying = copyStrokes && hasStrokes;
+      // When copying strokes, measure against the active tab's glyph so the strokes stay aligned.
+      // When adding an empty font, let the server compute the canonical glyph (`glyphForNewVariant`)
+      // so pending batch or chat proposals traced over that virtual glyph keep matching.
+      const payload: Parameters<typeof add_mut.mutateAsync>[0] = {
         gestureId: gesture.id,
         uuid: gesture.uuid,
-        fontFamily: picked,
-        fontSize: font_size,
-        textCenterOffset: text_center_offset,
-        gestures: copyStrokes && hasStrokes ? active.gestures : undefined
-      });
+        fontFamily: picked
+      };
+      if (copying) {
+        const glyph = await glyphInFont(gesture, active, picked);
+        payload.fontSize = glyph.font_size;
+        payload.textCenterOffset = glyph.text_center_offset;
+        payload.gestures = active.gestures;
+      }
+      await add_mut.mutateAsync(payload);
       await onAdded(picked);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : `Could not add ${fontLabel(picked)}`);

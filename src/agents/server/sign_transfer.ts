@@ -19,7 +19,7 @@ import {
   type TransferOutcome
 } from '~/agents/gesture_creator/sign_transfer';
 import type { FontFamily } from '~/state/font_families';
-import { savedStrokeCount } from './stroke_count';
+import { isTrustedVariant, savedStrokeCount } from './stroke_count';
 
 /** Try at most this many approved donors (e.g. narrow + wide) before falling back to the LLM. */
 const MAX_DONORS = 3;
@@ -117,11 +117,12 @@ export const trySignTransferForGesture = Effect.fn('agents.try_sign_transfer')(f
   const split = splitSignText(target.text);
   if (!split) return null;
 
-  /** Gestures of the target's script drawn in the target's font */
+  /** Gestures of the target's script drawn in the target's font (never an unedited copy) */
   const drawnInFont = and(
     eq(text_gestures.script_id, target.script_id),
     eq(text_gesture_variants.font_family, target.font_family),
-    sql`${savedStrokeCount} > 0`
+    sql`${savedStrokeCount} > 0`,
+    isTrustedVariant
   );
 
   // Lightweight queries first (no `gestures` JSONB for candidate donors) + check if an earlier

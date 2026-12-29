@@ -31,7 +31,7 @@ import {
   summarizeVariants,
   type VariantSummary
 } from './gesture_variants';
-import { savedStrokeCount } from './stroke_count';
+import { isTrustedVariant, savedStrokeCount } from './stroke_count';
 
 /** Gestures for the composer's `@` picker: every one, with a romanized form for search. */
 export const listMentionableGestures = Effect.fn('agents.list_mentionable_gestures')(function* () {
@@ -312,7 +312,7 @@ export function pickBaseVariant<T extends BaseVariant>(
 /**
  * The base akṣara a gesture builds on: the same script's gesture for its text without the
  * trailing vowel sign, anusvāra, visarga or nukta (का → क, క్షి → క్ష), longest first, with saved
- * strokes; in the gesture's font when it is drawn in it.
+ * strokes (never an unedited copy from another font); in the gesture's font when it is drawn in it.
  */
 export const findBaseGesture = Effect.fn('agents.find_base_gesture')(function* (gesture: {
   id: number;
@@ -343,7 +343,8 @@ export const findBaseGesture = Effect.fn('agents.find_base_gesture')(function* (
           eq(text_gestures.script_id, gesture.script_id),
           inArray(text_gestures.text, texts),
           ne(text_gestures.id, gesture.id),
-          sql`${savedStrokeCount} > 0`
+          sql`${savedStrokeCount} > 0`,
+          isTrustedVariant
         )
       )
   );
@@ -387,7 +388,8 @@ export const countGesturesWithBase = Effect.fn('agents.count_gestures_with_base'
               and(
                 inArray(text_gestures.text, allTexts),
                 fontFamily ? eq(text_gesture_variants.font_family, fontFamily) : undefined,
-                sql`${savedStrokeCount} > 0`
+                sql`${savedStrokeCount} > 0`,
+                isTrustedVariant
               )
             )
         );
@@ -440,10 +442,15 @@ export const applyProposedGesture = Effect.fn('agents.apply_gesture')(function* 
     return yield* Effect.fail(BadRequestError.make({ message: 'The proposal is malformed' }));
   }
   const proposal = parsed.data;
-  // A focused chat's proposals are for its gesture only (the tools refuse others, checked again).
+  // A focused chat's proposals are for its gesture and font only (checked again on apply).
   if (chat.focus_gesture_id !== null && proposal.gesture_id !== chat.focus_gesture_id) {
     return yield* Effect.fail(
       BadRequestError.make({ message: 'That proposal is not for this chat’s gesture' })
+    );
+  }
+  if (chat.focus_font_family !== null && proposal.font_family !== chat.focus_font_family) {
+    return yield* Effect.fail(
+      BadRequestError.make({ message: 'That proposal is not for this chat’s font' })
     );
   }
   return yield* saveProposal({

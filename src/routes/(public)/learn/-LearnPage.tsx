@@ -754,7 +754,7 @@ const Lesson = ({
 
   // a draft gesture (none of its fonts is current) has no data: same as no gesture for learners
   const practiceNotFound = selected_gesture
-    ? text_gesture_data_q.isSuccess && !text_gesture_data_q.data
+    ? (text_gesture_data_q.isSuccess && !text_gesture_data_q.data) || text_gesture_data_q.isError
     : !!lesson?.gestures && !text_gesture_data_q.isLoading;
 
   // tell the app bar menu what is shown, for its admin "Edit …" links

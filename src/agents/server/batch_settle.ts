@@ -1,4 +1,4 @@
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { agent_batch_items, text_gesture_variants } from '~/db/schema';
 import { proposed_gesture_schema, type ProposedGesture } from '~/agents/gesture_creator/schemas';
 import type { AgentUIMessage } from '~/agents/ui_message';
@@ -22,6 +22,49 @@ import type { FontFamily } from '~/state/font_families';
  */
 /** Items whose run ended with a proposal. */
 const PROPOSED_STATUSES: BatchItemStatus[] = ['proposed', 'applied', 'rejected', 'superseded'];
+
+/**
+ * When an empty variant is added in the editor (`revision = 1`, no strokes yet), waiting batch
+ * proposals traced over that same virtual glyph (`based_on_revision IS NULL`) stay ready to accept
+ * against revision 1 instead of being superseded. Any waiting proposal with a different glyph or a
+ * non-null base revision is superseded as usual.
+ */
+export async function reanchorEmptyVariantBatchItems(
+  tx: DbTransaction,
+  input: {
+    gestureId: number;
+    fontFamily: FontFamily;
+    revision: number;
+    fontSize: number;
+    textCenterOffset: [number, number];
+    userId: string;
+  }
+) {
+  const [dx, dy] = input.textCenterOffset;
+  const sameProposalGlyph = sql`
+    (${agent_batch_items.proposal} ->> 'font_size')::numeric = ${input.fontSize}
+    and (${agent_batch_items.proposal} -> 'text_center_offset' ->> 0)::numeric = ${dx}
+    and (${agent_batch_items.proposal} -> 'text_center_offset' ->> 1)::numeric = ${dy}
+  `;
+  const waitingInFont = and(
+    eq(agent_batch_items.text_gesture_id, input.gestureId),
+    eq(agent_batch_items.font_family, input.fontFamily),
+    eq(agent_batch_items.status, 'proposed')
+  );
+  await tx
+    .update(agent_batch_items)
+    .set({ based_on_revision: input.revision })
+    .where(and(waitingInFont, isNull(agent_batch_items.based_on_revision), sameProposalGlyph));
+  await tx
+    .update(agent_batch_items)
+    .set({ status: 'superseded', reviewed_by: input.userId, reviewed_at: new Date() })
+    .where(
+      and(
+        waitingInFont,
+        sql`${agent_batch_items.based_on_revision} is distinct from ${input.revision}`
+      )
+    );
+}
 
 export async function settleBatchItemsOnSave(
   tx: DbTransaction,

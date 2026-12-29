@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
-import { text_gesture_variants } from '~/db/schema';
+import { text_gesture_revisions, text_gesture_variants } from '~/db/schema';
 
 /**
  * Strokes a `gestures` column really has: entries with at least one point. Matches the UI, which
@@ -17,3 +17,22 @@ export const strokeCountExpr = (gestures: AnyPgColumn) =>
  * With a left join, a gesture without a matching variant counts 0.
  */
 export const savedStrokeCount = strokeCountExpr(text_gesture_variants.gestures);
+
+/**
+ * The variant's strokes are still the ones "+ Add font" copied from another font (revision source
+ * `copy`): its latest revision that could change strokes is the copy. `font` revisions (the bulk
+ * glyph tools) only move the glyph, so they keep a copy unverified; saving it in the editor,
+ * applying a proposal or restoring a version makes it trusted. The query must select from or join
+ * `text_gesture_variants`.
+ */
+export const isCopiedVariant = sql<boolean>`coalesce((
+  select r.source = 'copy' from ${text_gesture_revisions} r
+  where r.text_gesture_variant_id = ${text_gesture_variants.id}
+    and r.revision_no <= ${text_gesture_variants.revision}
+    and r.source <> 'font'
+  order by r.revision_no desc
+  limit 1
+), false)`;
+
+/** Not an unedited copy: usable as a base akṣara or a sign-transfer donor. */
+export const isTrustedVariant = sql<boolean>`not ${isCopiedVariant}`;

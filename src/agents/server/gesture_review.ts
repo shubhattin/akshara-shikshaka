@@ -521,8 +521,9 @@ const batchItemFont = Effect.fn('gesture_review.batch_item_font')(function* (inp
 const MAX_CHATS_READ = 4;
 
 /**
- * The first of these chats that proposed the gesture in this font. A chat's proposal times are kept
- * per gesture, so a free chat's newest proposal may turn out to be in another font.
+ * The first of these chats that proposed the gesture in this font and has not already been applied.
+ * A chat's proposal times are kept per gesture, so a free chat proposing another font later must
+ * not resurface an already-applied proposal in this font.
  */
 const findChatProposal = Effect.fn('gesture_review.find_chat_proposal')(function* (
   candidates: readonly ChatProposalCandidate[],
@@ -531,7 +532,22 @@ const findChatProposal = Effect.fn('gesture_review.find_chat_proposal')(function
 ) {
   for (const chat of candidates.slice(0, MAX_CHATS_READ)) {
     const proposal = yield* loadLatestChatProposal(chat.id, gestureId, fontFamily);
-    if (proposal) return { chat, proposal };
+    if (!proposal) continue;
+    const [applied] = yield* dbRun('gesture_review.proposal_already_applied', (client) =>
+      client
+        .select({ id: text_gesture_revisions.id })
+        .from(text_gesture_revisions)
+        .where(
+          and(
+            eq(text_gesture_revisions.text_gesture_id, gestureId),
+            eq(text_gesture_revisions.chat_id, chat.id),
+            eq(text_gesture_revisions.tool_call_id, proposal.toolCallId)
+          )
+        )
+        .limit(1)
+    );
+    if (applied) continue;
+    return { chat, proposal };
   }
   return null;
 });

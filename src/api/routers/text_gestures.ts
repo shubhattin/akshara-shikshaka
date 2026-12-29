@@ -28,7 +28,10 @@ import {
   attach_text_key_to_lesson_categories,
   gesture_categories_router
 } from './gesture_categories';
-import { settleBatchItemsOnSave } from '~/agents/server/batch_settle';
+import {
+  reanchorEmptyVariantBatchItems,
+  settleBatchItemsOnSave
+} from '~/agents/server/batch_settle';
 import { selectImageKeys } from '~/agents/server/chat_store';
 import { deleteImagesQuietly } from '~/agents/server/image_attachments';
 
@@ -138,7 +141,9 @@ export type GestureSaveProvenance =
       /** Set when saving a batch item directly (lets zero-LLM transfers settle atomically). */
       batchItemId?: number;
     }
-  | { source: 'revert'; userId: string; revertedFrom: number };
+  | { source: 'revert'; userId: string; revertedFrom: number }
+  /** Strokes copied from another font by "+ Add font", not yet adjusted for this glyph. */
+  | { source: 'copy'; userId: string };
 
 /** Everything one save of a gesture's variant writes. */
 export type SaveGestureVariantInput = {
@@ -260,7 +265,7 @@ async function saveVariantInTx(
     if (!variant) return { ok: false, reason: 'conflict', revision: existing.revision };
   }
 
-  if (input.setCurrentIfNone) {
+  if (input.setCurrentIfNone && hasDrawnStrokes(input.gestures)) {
     const [current] = await tx
       .select({ id: text_gesture_variants.id })
       .from(text_gesture_variants)
@@ -293,14 +298,27 @@ async function saveVariantInTx(
         set: { applied_at: new Date() }
       });
   }
-  await settleBatchItemsOnSave(tx, {
-    gestureId: gesture.id,
-    fontFamily: input.fontFamily,
-    revision: variant.revision,
-    userId: provenance.userId,
-    chatId,
-    batchItemId: provenance.source === 'agent' ? provenance.batchItemId : undefined
-  });
+  const addedEmpty =
+    expectedRevision === null && !hasDrawnStrokes(input.gestures) && provenance.source === 'manual';
+  if (addedEmpty) {
+    await reanchorEmptyVariantBatchItems(tx, {
+      gestureId: gesture.id,
+      fontFamily: input.fontFamily,
+      revision: variant.revision,
+      fontSize: variant.font_size,
+      textCenterOffset: variant.text_center_offset,
+      userId: provenance.userId
+    });
+  } else {
+    await settleBatchItemsOnSave(tx, {
+      gestureId: gesture.id,
+      fontFamily: input.fontFamily,
+      revision: variant.revision,
+      userId: provenance.userId,
+      chatId,
+      batchItemId: provenance.source === 'agent' ? provenance.batchItemId : undefined
+    });
+  }
   return { ok: true, variant, created: expectedRevision === null };
 }
 
@@ -377,26 +395,84 @@ export const editTextGestureData = saveGestureVariant;
 
 /**
  * Add a font to a gesture, empty unless strokes are given. It never becomes current by itself, so
- * learners see no change.
+ * learners see no change. Empty variants compute their glyph on the server (`glyphForNewVariant`)
+ * so they match any pending agent/batch proposals traced over that font's virtual glyph.
  */
 export const addGestureVariant = Effect.fn('addGestureVariant')(function* (input: {
   gestureId: number;
   uuid: string;
   fontFamily: string;
-  fontSize: number;
-  textCenterOffset: [number, number];
+  fontSize?: number;
+  textCenterOffset?: [number, number];
   gestures?: Gesture[];
   userId: string;
 }) {
+  const fontFamily = parseFontFamily(input.fontFamily);
+  if (!fontFamily) {
+    return yield* Effect.fail(
+      BadRequestError.make({ message: `Invalid font family: ${input.fontFamily}` })
+    );
+  }
+  const gestures = input.gestures ?? [];
+  let fontSize = input.fontSize;
+  let textCenterOffset = input.textCenterOffset;
+
+  if (!hasDrawnStrokes(gestures) || fontSize === undefined || textCenterOffset === undefined) {
+    const row = yield* dbRun('add_gesture_variant.load_glyph', (client) =>
+      client.query.text_gestures.findFirst({
+        where: (tbl, { and: a, eq: e }) => a(e(tbl.id, input.gestureId), e(tbl.uuid, input.uuid)),
+        columns: { id: true, text: true, script_id: true },
+        with: {
+          variants: {
+            columns: {
+              id: true,
+              font_family: true,
+              font_size: true,
+              text_center_offset: true,
+              is_current: true
+            }
+          }
+        }
+      })
+    );
+    if (!row) return yield* Effect.fail(gestureNotFound());
+    if (!fontAllowedForScript(fontFamily, row.script_id)) {
+      return yield* Effect.fail(
+        BadRequestError.make({
+          message: `${input.fontFamily} is not one of this gesture's script fonts. Reload the page and save again.`
+        })
+      );
+    }
+    const shown = pickDisplayVariant(row.variants, row.script_id);
+    if (shown) {
+      const { glyphForNewVariant } = yield* Effect.promise(
+        () => import('~/agents/server/gesture_variants')
+      );
+      const computed = yield* glyphForNewVariant({
+        text: row.text,
+        script_id: row.script_id,
+        font_family: fontFamily,
+        shown
+      });
+      fontSize = computed.font_size;
+      textCenterOffset = computed.text_center_offset;
+    } else {
+      fontSize = fontSize ?? 15;
+      textCenterOffset = textCenterOffset ?? [0, 0];
+    }
+  }
+
   const { variant } = yield* saveVariant({
     id: input.gestureId,
     uuid: input.uuid,
-    fontFamily: input.fontFamily,
-    fontSize: input.fontSize,
-    textCenterOffset: input.textCenterOffset,
-    gestures: input.gestures ?? [],
+    fontFamily,
+    fontSize,
+    textCenterOffset,
+    gestures,
     expectedRevision: null,
-    provenance: { source: 'manual', userId: input.userId }
+    provenance: hasDrawnStrokes(gestures)
+      ? { source: 'copy', userId: input.userId }
+      : { source: 'manual', userId: input.userId }
   });
   return variant;
 });
@@ -607,8 +683,7 @@ const edit_text_gesture_data_route = protectedAdminProcedure
       fontSize: z.int(),
       textCenterOffset: z.tuple([z.number(), z.number()]),
       /** The variant's revision the editor loaded, or null to create the font's variant. */
-      expectedRevision: z.int().positive().nullable(),
-      setCurrentIfNone: z.boolean().optional()
+      expectedRevision: z.int().positive().nullable()
     })
   )
   .mutation(async ({ input, ctx }) =>
@@ -623,8 +698,8 @@ const add_gesture_variant_route = protectedAdminProcedure
       gestureId: z.int(),
       uuid: z.uuid(),
       fontFamily: z.string().min(1),
-      fontSize: z.int(),
-      textCenterOffset: z.tuple([z.number(), z.number()]),
+      fontSize: z.int().optional(),
+      textCenterOffset: z.tuple([z.number(), z.number()]).optional(),
       gestures: GestureSchema.array().optional()
     })
   )

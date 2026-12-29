@@ -146,7 +146,10 @@ const konvaCanvasFallback = (
 export type GestureVariant = Pick<
   InferSelectModel<typeof text_gesture_variants>,
   'id' | 'font_family' | 'font_size' | 'text_center_offset' | 'gestures' | 'revision' | 'is_current'
->;
+> & {
+  /** Its strokes are still a copy from another font ("+ Add font"), not adjusted for this glyph */
+  is_copied?: boolean;
+};
 
 export type GestureEditData = Pick<
   InferSelectModel<typeof text_gestures>,
@@ -209,26 +212,161 @@ export default function AddEditTextDataWrapper({ text_data, variant, ...save }: 
 
   return (
     <EditorHistoryProvider atoms={GESTURE_HISTORY_ATOMS}>
-      <AddEditTextData text_data={text_data} stageRef={stageRef} />
+      <AddEditTextData stageRef={stageRef} />
       <SaveEditMode text_data={text_data} variant={variant} {...save} />
       <PracticeSection text_data={text_data} variantId={variant.id} />
     </EditorHistoryProvider>
   );
 }
 
-function AddEditTextData({
+/**
+ * Gesture-level identity and links shared by every font variant (script, category, lessons, draft
+ * status). Rendered above the font tabs so everything beneath the tabs belongs to the active font.
+ */
+export function GestureMetadataBar({ text_data }: { text_data: GestureEditData }) {
+  const { categories, lessons, variants } = text_data;
+  const script = get_script_from_id(text_data.script_id);
+  const isDraft = !variants.some((v) => v.is_current);
+
+  return (
+    <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-border/60 bg-muted/20 px-3 py-2">
+      <div className="flex items-center gap-2">
+        <span className="flex min-w-8 items-center justify-center rounded-md border border-border/70 bg-background px-2 py-0.5 text-lg leading-tight font-semibold">
+          {text_data.text}
+        </span>
+        {isDraft ? (
+          <span
+            className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] leading-none font-medium text-amber-700 dark:text-amber-400"
+            title="Not shown to learners until a font is marked Current"
+          >
+            Draft
+          </span>
+        ) : null}
+      </div>
+      <div className="flex items-center gap-1.5">
+        <Label className="text-xs text-muted-foreground">Script</Label>
+        <span className="text-sm font-medium">{script}</span>
+      </div>
+      <div className="flex items-center gap-1.5">
+        <Label className="text-xs text-muted-foreground">Category</Label>
+        <span className="text-sm font-semibold underline">
+          {categories.length > 0
+            ? categories.map((c) => `${c.name} (${get_lang_from_id(c.lang_id)})`).join(', ')
+            : 'Uncategorized'}
+        </span>
+        <CategoryChangeButton text_data={text_data} />
+      </div>
+      <div className="flex items-center gap-1.5">
+        <Label className="text-xs text-muted-foreground">Lesson</Label>
+        {lessons.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {lessons.map((lesson) => (
+              <Link
+                key={lesson.id}
+                to="/lessons/edit/$id"
+                params={{ id: String(lesson.id) }}
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Open lesson in a new tab"
+                className="inline-flex items-center gap-1 rounded-md border bg-background px-1.5 py-0.5 text-sm transition-colors hover:bg-accent hover:text-primary"
+              >
+                <span className="font-semibold">{lesson.text}</span>
+                <span className="text-xs text-muted-foreground">
+                  ({get_lang_from_id(lesson.lang_id)})
+                </span>
+                <ArrowUpRight className="size-3.5" />
+              </Link>
+            ))}
+          </div>
+        ) : (
+          <span className="text-sm text-muted-foreground">Not in any lesson</span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Delete the whole gesture (all font variants, history and focused chats). */
+export function DeleteGestureButton({
   text_data,
-  stageRef
+  focusedChats
 }: {
-  text_data: Props['text_data'];
-  stageRef: React.RefObject<Konva.Stage | null>;
+  text_data: GestureEditData;
+  focusedChats: number;
 }) {
+  const queryClient = useQueryClient();
+  const trpc = useTRPC();
+  const navigate = useNavigate();
+
+  const delete_text_data_mut = useMutation(
+    trpc.text_gestures.delete_text_gesture_data.mutationOptions({
+      async onSuccess(data) {
+        if (!data.deleted) return;
+        toast.success('Text Deleted');
+        await queryClient.invalidateQueries(
+          trpc.text_gestures.categories.get_gestures.pathFilter()
+        );
+        // its chats lose their focus and its batch items are gone
+        void queryClient.invalidateQueries(trpc.agents.pathFilter());
+        // SAFETY: validated at boundary - type assertion is safe based on prior schema check.
+        navigate({ to: '/gestures' } as never);
+      },
+      onError() {
+        toast.error('Failed to delete text');
+      }
+    })
+  );
+
+  const handleDelete = () => {
+    delete_text_data_mut.mutate({
+      id: text_data.id,
+      uuid: text_data.uuid,
+      script_id: text_data.script_id
+    });
+  };
+
+  return (
+    <div className="mt-8 flex items-center justify-end border-t border-border/60 pt-4">
+      <AlertDialog>
+        <AlertDialogTrigger
+          className={cn(
+            buttonVariants({ variant: 'destructive', size: 'sm' }),
+            'flex gap-1 text-sm'
+          )}
+        >
+          <MdDeleteOutline className="text-base" />
+          Delete gesture
+        </AlertDialogTrigger>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete {text_data.text}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {text_data.variants.length > 1
+                ? `All ${text_data.variants.length} fonts and their version history are deleted with it`
+                : 'Its version history is deleted with it'}
+              {focusedChats > 0
+                ? `, along with ${focusedChats} focused agent ${focusedChats === 1 ? 'chat' : 'chats'}.`
+                : '.'}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={handleDelete} className="bg-red-500 hover:bg-red-400">
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  );
+}
+
+function AddEditTextData({ stageRef }: { stageRef: React.RefObject<Konva.Stage | null> }) {
   const [text] = useAtom(text_atom);
   const [fontSize, setFontSize] = useAtom(font_size_atom);
   const fontSizeHistory = useHistoryTextField();
   const [fontLoaded, setFontLoaded] = useAtom(font_loaded_atom);
   const [mainTextPathVisible, setMainTextPathVisible] = useAtom(main_text_path_visible_atom);
-  const { categories } = text_data;
 
   // Gesture Recording State
   const [gestureData, setGestureData] = useAtom(gesture_data_atom);
@@ -341,7 +479,6 @@ function AddEditTextData({
 
   const selectedGesture = gestureData.find((g) => g.index === selectedGestureIndex);
 
-  const script = useAtomValue(script_atom);
   const fontFamily = useAtomValue(font_family_atom);
 
   useEffect(() => {
@@ -388,52 +525,13 @@ function AddEditTextData({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <div className="flex items-center gap-2">
-          <Label className="font-bold">Script</Label>
-          <span className="text-sm">{script}</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <Label className="font-bold">Category</Label>
-          <span className="text-sm font-semibold underline">
-            {categories.length > 0
-              ? categories.map((c) => `${c.name} (${get_lang_from_id(c.lang_id)})`).join(', ')
-              : 'Uncategorized'}
-          </span>
-          <CategoryChangeButton text_data={text_data} />
-        </div>
-        <div className="flex items-center gap-2">
-          <Label className="font-bold">Lesson</Label>
-          {text_data.lessons.length > 0 ? (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {text_data.lessons.map((lesson) => (
-                <Link
-                  key={lesson.id}
-                  to="/lessons/edit/$id"
-                  params={{ id: String(lesson.id) }}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title="Open lesson in a new tab"
-                  className="inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-sm transition-colors hover:bg-accent hover:text-primary"
-                >
-                  <span className="font-semibold">{lesson.text}</span>
-                  <span className="text-xs text-muted-foreground">
-                    ({get_lang_from_id(lesson.lang_id)})
-                  </span>
-                  <ArrowUpRight className="size-3.5" />
-                </Link>
-              ))}
-            </div>
-          ) : (
-            <span className="text-sm text-muted-foreground">Not in any lesson</span>
-          )}
-        </div>
-      </div>
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-        <Label className="font-bold">Text</Label>
-        <span className="text-base" style={{ fontFamily }}>
-          {text}
-        </span>
+        <div className="flex items-center gap-2">
+          <Label className="font-bold">Glyph</Label>
+          <span className="text-base" style={{ fontFamily }}>
+            {text}
+          </span>
+        </div>
         <div className="flex items-center gap-2">
           <Label className="font-bold">Font Size</Label>
           <Input
@@ -451,12 +549,13 @@ function AddEditTextData({
             }}
           />
         </div>
-        <Label className="flex items-center gap-2">
+        <Label className="flex cursor-pointer items-center gap-2 text-sm">
           <Switch
             checked={mainTextPathVisible}
             onCheckedChange={setMainTextPathVisible}
             className=""
           />
+          <span>Show glyph</span>
         </Label>
         {mainTextPathVisible && (
           <button
@@ -1158,24 +1257,17 @@ const CategoryChangeButton = ({ text_data }: Pick<Props, 'text_data'>) => {
 };
 
 const SaveEditMode = ({ text_data, variant, onDirtyChange, onSaved, onReload }: Props) => {
-  const queryClient = useQueryClient();
   const trpc = useTRPC();
   const { beginSave, markSaved } = useEditorHistoryActions();
   const { isDirty } = useEditorHistoryState();
   const isRecording = useAtomValue(is_recording_atom);
   const unsaved = isDirty || isRecording;
   useEffect(() => onDirtyChange(unsaved), [unsaved, onDirtyChange]);
-  const chats_q = useQuery(
-    trpc.agents.chats_for_gesture.queryOptions({ gesture_id: text_data.id })
-  );
-  const focusedChats = chats_q.data?.filter((chat) => chat.focused).length ?? 0;
   /** The version this editor holds: a save made elsewhere since then is a conflict. */
   const revisionRef = useRef(variant.revision);
   const gestureData = useAtomValue(gesture_data_atom);
   const fontSize = useAtomValue(font_size_atom);
   const textCenterOffset = useAtomValue(canvas_text_center_offset_atoms);
-
-  const navigate = useNavigate();
 
   const update_text_data_mut = useMutation({
     ...trpc.text_gestures.edit_text_gesture_data.mutationOptions(),
@@ -1201,25 +1293,6 @@ const SaveEditMode = ({ text_data, variant, onDirtyChange, onSaved, onReload }: 
     }
   });
 
-  const delete_text_data_mut = useMutation(
-    trpc.text_gestures.delete_text_gesture_data.mutationOptions({
-      async onSuccess(data) {
-        if (!data.deleted) return;
-        toast.success('Text Deleted');
-        await queryClient.invalidateQueries(
-          trpc.text_gestures.categories.get_gestures.pathFilter()
-        );
-        // its chats lose their focus and its batch items are gone
-        void queryClient.invalidateQueries(trpc.agents.pathFilter());
-        // SAFETY: validated at boundary - type assertion is safe based on prior schema check.
-        navigate({ to: '/gestures' } as never);
-      },
-      onError() {
-        toast.error('Failed to delete text');
-      }
-    })
-  );
-
   const handle_save = () => {
     beginSave();
     update_text_data_mut.mutate({
@@ -1233,51 +1306,7 @@ const SaveEditMode = ({ text_data, variant, onDirtyChange, onSaved, onReload }: 
     });
   };
 
-  const handleDelete = () => {
-    delete_text_data_mut.mutate({
-      id: text_data.id,
-      uuid: text_data.uuid,
-      script_id: text_data.script_id
-    });
-  };
-
-  return (
-    <>
-      <EditorActionDock onSave={handle_save} isSaving={update_text_data_mut.isPending} />
-      <div className="mx-2 mt-2 flex items-center justify-end sm:mx-4">
-        <AlertDialog>
-          <AlertDialogTrigger
-            className={cn(
-              buttonVariants({ variant: 'destructive' }),
-              'flex gap-1 px-1 py-0 text-sm'
-            )}
-          >
-            <MdDeleteOutline className="text-base" />
-            Delete gesture
-          </AlertDialogTrigger>
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>Delete {text_data.text}?</AlertDialogTitle>
-              <AlertDialogDescription>
-                {text_data.variants.length > 1
-                  ? `All ${text_data.variants.length} fonts and their version history are deleted with it`
-                  : 'Its version history is deleted with it'}
-                {focusedChats > 0
-                  ? `, along with ${focusedChats} focused agent ${focusedChats === 1 ? 'chat' : 'chats'}.`
-                  : '.'}
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel>Cancel</AlertDialogCancel>
-              <AlertDialogAction onClick={handleDelete} className="bg-red-500 hover:bg-red-400">
-                Delete
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
-      </div>
-    </>
-  );
+  return <EditorActionDock onSave={handle_save} isSaving={update_text_data_mut.isPending} />;
 };
 
 const PracticeSection = ({

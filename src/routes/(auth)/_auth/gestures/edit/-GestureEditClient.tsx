@@ -10,6 +10,8 @@ import { toast } from 'sonner';
 import { useTRPC } from '~/api/client';
 import { shortFontLabel } from '~/components/gesture/short_font_label';
 import AddEditTextDataWrapper, {
+  DeleteGestureButton,
+  GestureMetadataBar,
   type GestureEditData,
   type GestureSave
 } from '~/components/pages/gesture_add_edit/AddEditTextGesture';
@@ -103,6 +105,7 @@ export default function GestureEditClient({
   const { variant, key, dirty, isDirty, onDirtyChange, outdated, markSaved, restart } =
     useEditorSession(text_data, font);
   const chats_q = useQuery(trpc.agents.chats_for_gesture.queryOptions({ gesture_id: id }));
+  const focusedChats = chats_q.data?.filter((chat) => chat.focused).length ?? 0;
 
   const setSearch = (search: { agent?: AgentPanelView; font?: FontFamily }) =>
     navigate({
@@ -226,6 +229,8 @@ export default function GestureEditClient({
         )}
       </div>
 
+      <GestureMetadataBar text_data={text_data} />
+
       <FontVariantBar
         gesture={text_data}
         active={variant}
@@ -274,6 +279,8 @@ export default function GestureEditClient({
           onReload={() => void loadLatest()}
         />
       </JotaiProvider>
+
+      <DeleteGestureButton text_data={text_data} focusedChats={focusedChats} />
     </div>
   );
 

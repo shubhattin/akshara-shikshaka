@@ -6,9 +6,21 @@
  * drawn strokes and a draft otherwise. Its revisions, batch items and focused chats are linked to
  * that variant / its font, then the moved columns are dropped from `text_gestures`.
  *
+ * Production rollout runbook (atomic cutover — old and new code cannot coexist across this change):
+ *   1. Cancel or let active agent batches finish, and wait for any streaming chats to settle.
+ *   2. Take a full `pg_dump` backup (the JSON backup written below covers only the 5 touched tables).
+ *   3. Run a dry run first:
+ *        bun src/db/scripts/migrate_gesture_variants.ts --prod
+ *      Verify zero disallowed-font anomalies, then apply:
+ *        bun src/db/scripts/migrate_gesture_variants.ts --prod --apply
+ *      Then confirm schema parity with Drizzle (expect no destructive diffs):
+ *        bun run migration:push
+ *   4. Deploy the new app build and merge to `main` in the same window, before the next scheduled
+ *      backup workflow runs (`.github/workflows/backup.yml` runs `import_data.ts` from `main`).
+ *   5. Afterwards, prune legacy `text_gesture_data_v2:*` Redis keys (new code uses `v3`).
+ *
  * Run it BEFORE `migration:push`: pushing the new schema first drops the old columns with their
- * strokes. Afterwards push must find nothing to change. It can be run again safely: once the old
- * columns are gone it only verifies.
+ * strokes. It can be run again safely: once the old columns are gone it only verifies.
  *
  * Run from the repo root (the mode flag must come first):
  *   bun src/db/scripts/migrate_gesture_variants.ts                  # local: dry run, read only
@@ -20,6 +32,8 @@ import { sql, type SQL } from 'drizzle-orm';
 import { writeFile } from 'fs/promises';
 import { fileURLToPath } from 'url';
 import { z } from 'zod';
+import { SCRIPT_FONT_LISTS } from '~/state/font_families';
+import { script_list_obj, type script_list_type } from '~/state/lang_list';
 import { dbMode, make_dir, take_input } from '~/tools/kry.server';
 import { dbClient_ext as db, queryClient } from './client';
 
@@ -51,6 +65,16 @@ const isDrawn = (gestures: SQL) => sql`exists (
   select 1 from jsonb_array_elements(${gestures}) as s
   where jsonb_array_length(coalesce(s -> 'points', '[]'::jsonb)) > 0
 )`;
+
+/** SQL `(script_id, font_family)` VALUES table of every font allowed for its script. */
+const allowedScriptFontsSql = (() => {
+  const rows = Object.entries(SCRIPT_FONT_LISTS).flatMap(([script, fonts]) => {
+    // SAFETY: every key of SCRIPT_FONT_LISTS is a valid script name in script_list_obj.
+    const scriptId = script_list_obj[script as script_list_type];
+    return fonts.map((font) => sql`(${scriptId}::smallint, ${font}::text)`);
+  });
+  return sql`(values ${sql.join(rows, sql`, `)}) as af(script_id, font_family)`;
+})();
 
 /** One row of named counts. */
 async function counts<K extends string>(conn: Conn, queries: Record<K, SQL>) {
@@ -93,6 +117,20 @@ const plan = (conn: Conn) =>
       select count(*) from agent_batch_items i
       join text_gestures g on g.id = i.text_gesture_id
       where i.status = 'proposed' and i.proposal ->> 'font_family' <> g.font_family`,
+    'gestures in a font not allowed for script': sql`
+      select count(*) from text_gestures g
+      where not exists (
+        select 1 from ${allowedScriptFontsSql}
+        where af.script_id = g.script_id and af.font_family = g.font_family
+      )`,
+    'batch items proposed in disallowed font': sql`
+      select count(*) from agent_batch_items i
+      join text_gestures g on g.id = i.text_gesture_id
+      where i.proposal ->> 'font_family' is not null
+        and not exists (
+          select 1 from ${allowedScriptFontsSql}
+          where af.script_id = g.script_id and af.font_family = i.proposal ->> 'font_family'
+        )`,
     chats: sql`select count(*) from agent_chats`,
     'chats focused on a gesture': sql`select count(*) from agent_chats where focus_gesture_id is not null`
   });
@@ -179,14 +217,25 @@ async function linkRevisions(tx: Tx) {
     create index text_gesture_revisions_gesture_id_idx on text_gesture_revisions (text_gesture_id)`);
 }
 
-/** Batch items take the font they proposed; a batch takes its items' font when they share one. */
+/** Batch items take the font they proposed (when allowed for the script); a batch takes its items' font when they share one. */
 async function linkBatches(tx: Tx) {
   await tx.execute(sql`alter table agent_batches add column font_family text`);
   await tx.execute(sql`alter table agent_batch_items add column font_family text`);
   await tx.execute(sql`
     update agent_batch_items i
-    set font_family = coalesce(i.proposal ->> 'font_family', v.font_family)
-    from text_gesture_variants v where v.text_gesture_id = i.text_gesture_id`);
+    set font_family = coalesce(
+      case
+        when exists (
+          select 1 from ${allowedScriptFontsSql}
+          where af.script_id = g.script_id and af.font_family = i.proposal ->> 'font_family'
+        )
+        then i.proposal ->> 'font_family'
+      end,
+      v.font_family
+    )
+    from text_gesture_variants v
+    join text_gestures g on g.id = v.text_gesture_id
+    where v.text_gesture_id = i.text_gesture_id`);
   await tx.execute(sql`alter table agent_batch_items alter column font_family set not null`);
   await tx.execute(sql`
     create index agent_batch_items_gesture_font_idx
@@ -232,8 +281,11 @@ async function dropMovedColumns(tx: Tx) {
   await tx.execute(sql`alter table text_gestures ${sql.join(drops, sql`, `)}`);
 }
 
-async function apply() {
-  await db.transaction(async (tx) => {
+async function apply(before: Record<string, number>) {
+  return await db.transaction(async (tx) => {
+    // bound lock waiting so a long reader never freezes /learn indefinitely
+    await tx.execute(sql`set local lock_timeout = '5s'`);
+    await tx.execute(sql`set local statement_timeout = '60s'`);
     // no save may land between the backup and the copy
     const tables = TABLES.map((table) => sql.identifier(table));
     await tx.execute(sql`lock table ${sql.join(tables, sql`, `)} in access exclusive mode`);
@@ -243,12 +295,19 @@ async function apply() {
     await linkBatches(tx);
     await linkChats(tx);
     await dropMovedColumns(tx);
+    const result = await checkAfter(tx, before);
+    const failed = Object.entries(result.problems).filter(([, n]) => n > 0);
+    if (failed.length > 0) {
+      const summary = failed.map(([k, n]) => `${k}: ${n}`).join(', ');
+      throw new Error(`Post-migration verification failed (rolled back): ${summary}`);
+    }
+    return result;
   });
 }
 
 /** Row counts after the migration, and the problems that must all be zero. */
-async function verify() {
-  const totals = await counts(db, {
+async function verify(conn: Conn = db) {
+  const totals = await counts(conn, {
     gestures: sql`select count(*) from text_gestures`,
     variants: sql`select count(*) from text_gesture_variants`,
     'current variants': sql`select count(*) from text_gesture_variants where is_current`,
@@ -262,7 +321,7 @@ async function verify() {
     chats: sql`select count(*) from agent_chats`,
     'chats with a focus font': sql`select count(*) from agent_chats where focus_font_family is not null`
   });
-  const problems = await counts(db, {
+  const problems = await counts(conn, {
     'gestures without a variant': sql`
       select count(*) from text_gestures g where not exists (
         select 1 from text_gesture_variants v where v.text_gesture_id = g.id)`,
@@ -285,11 +344,8 @@ async function verify() {
   return { totals, problems };
 }
 
-/** Prints the state after the migration; `before` also checks that no row went missing. */
-async function report(before?: Record<string, number>) {
-  const { totals, problems } = await verify();
-  console.log(chalk.bold('After:'));
-  printCounts(totals);
+async function checkAfter(conn: Conn, before?: Record<string, number>) {
+  const { totals, problems } = await verify(conn);
   if (before) {
     problems['variants missing or extra'] = Math.abs(before.gestures - totals.variants);
     problems['drawn gestures not current, or drafts that are'] = Math.abs(
@@ -298,6 +354,19 @@ async function report(before?: Record<string, number>) {
     for (const table of ['gestures', 'revisions', 'batches', 'batch items', 'chats'])
       problems[`${table} missing or extra`] = Math.abs(before[table] - totals[table]);
   }
+  return { totals, problems };
+}
+
+/** Prints verification counts and sets exit code if any problem is non-zero. */
+function printReport({
+  totals,
+  problems
+}: {
+  totals: Record<string, number>;
+  problems: Record<string, number>;
+}) {
+  console.log(chalk.bold('After:'));
+  printCounts(totals);
   const ok = Object.values(problems).every((n) => n === 0);
   console.log((ok ? chalk.green : chalk.red).bold('Problems (all must be 0):'));
   printCounts(problems);
@@ -312,7 +381,7 @@ async function main() {
   console.log(chalk.bold(`Gesture variants — ${dbMode}${shouldApply ? '' : ' (dry run)'}`));
   if (!(await columnExists(db, 'text_gestures', 'font_family'))) {
     console.log(chalk.green('Already migrated.'));
-    return await report();
+    return printReport(await checkAfter(db));
   }
   const before = await plan(db);
   console.log(chalk.bold('Before:'));
@@ -325,8 +394,8 @@ async function main() {
     const answer = await take_input(`Migrate ${before.gestures} gestures on ${dbMode}? (yes/no) `);
     if (answer.trim() !== 'yes') return console.log('Aborted.');
   }
-  await apply();
-  await report(before);
+  const verified = await apply(before);
+  printReport(verified);
 }
 
 await main().finally(() => queryClient.end());

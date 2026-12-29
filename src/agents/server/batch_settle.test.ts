@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest';
 import type { ProposedGesture } from '~/agents/gesture_creator/schemas';
 import type { AgentUIMessage } from '~/agents/ui_message';
 import type { FontFamily } from '~/state/font_families';
-import { followNewChatProposal, settleBatchItemsOnSave } from './batch_settle';
+import {
+  followNewChatProposal,
+  reanchorEmptyVariantBatchItems,
+  settleBatchItemsOnSave
+} from './batch_settle';
 import { recordingTransaction } from './fake_database';
 
 const SERIF: FontFamily = 'Noto_Serif_Devanagari';
@@ -31,6 +35,26 @@ describe('settling batch items on a save', () => {
       expect(query.sql).toMatch(FONT_FILTER);
       expect(query.params).toContain(SERIF);
     }
+  });
+});
+
+describe('reanchoring waiting proposals when an empty variant is added', () => {
+  it('moves matching null-base proposals onto revision 1 and supersedes the rest in that font', async () => {
+    const { tx, queries } = recordingTransaction();
+    await reanchorEmptyVariantBatchItems(tx, {
+      gestureId: 10,
+      fontFamily: SERIF,
+      revision: 1,
+      fontSize: 12,
+      textCenterOffset: [2, 17],
+      userId: 'admin'
+    });
+    expect(queries).toHaveLength(2);
+    expect(queries[0]!.sql).toMatch(FONT_FILTER);
+    expect(queries[0]!.sql).toContain('is null');
+    expect(queries[0]!.params).toEqual(expect.arrayContaining([1, 10, SERIF, 12, 2, 17]));
+    expect(queries[1]!.sql).toMatch(FONT_FILTER);
+    expect(queries[1]!.params).toEqual(expect.arrayContaining(['superseded', 10, SERIF, 1]));
   });
 });
 

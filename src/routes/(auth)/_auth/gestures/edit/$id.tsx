@@ -7,9 +7,10 @@ import {
   gesture_text_key_lesson_category_join,
   lesson_categories,
   lesson_gestures,
+  text_gesture_variants,
   text_lessons
 } from '@/db/schema';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { createServerFn } from '@tanstack/react-start';
 import { adminServerFnMiddleware } from '@/lib/adminServerFn';
 import { Effect } from 'effect';
@@ -17,6 +18,7 @@ import { dbRun } from '~/effect/database';
 import { runLoaderEffect } from '~/effect/run';
 import type { FontFamily } from '~/state/font_families';
 import { parseFontFamily, sortGestureVariants } from '~/state/font_scripts';
+import { isCopiedVariant } from '~/agents/server/stroke_count';
 
 const getTextGestureForEdit = Effect.fn('getTextGestureForEdit')(function* (id: number) {
   return yield* dbRun('get_text_gesture_for_edit', async (db) => {
@@ -38,6 +40,17 @@ const getTextGestureForEdit = Effect.fn('getTextGestureForEdit')(function* (id: 
       }
     });
     if (!text_data) return null;
+
+    // variants whose strokes are still an unedited copy from another font
+    const copied = await db
+      .select({ id: text_gesture_variants.id })
+      .from(text_gesture_variants)
+      .where(and(eq(text_gesture_variants.text_gesture_id, text_data.id), isCopiedVariant));
+    const copiedIds = new Set(copied.map((row) => row.id));
+    const variants = text_data.variants.map((variant) => ({
+      ...variant,
+      is_copied: copiedIds.has(variant.id)
+    }));
 
     // one lesson category per language, matched by text_key
     const categories = await db
@@ -63,7 +76,7 @@ const getTextGestureForEdit = Effect.fn('getTextGestureForEdit')(function* (id: 
 
     return {
       ...text_data,
-      variants: sortGestureVariants(text_data.variants, text_data.script_id),
+      variants: sortGestureVariants(variants, text_data.script_id),
       categories,
       lessons
     };

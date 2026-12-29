@@ -206,35 +206,48 @@ function ReviewHeader({
   /** Review another font of the gesture (not from a batch: it reviews one font) */
   onSelectFont?: (font: FontFamily) => void;
 }) {
-  const details = gesture
+  const gestureDetails = gesture
     ? [
         `${get_script_from_id(gesture.script_id) ?? gesture.script_id} #${gesture.id}`,
-        gesture.variant_exists ? `v${gesture.revision}` : 'new font variant',
-        gesture.category,
-        savedCount > 0 ? `${savedCount} saved strokes` : gesture.variant_exists && 'empty'
+        gesture.category
       ]
         .filter(Boolean)
         .join(' · ')
     : `#${gestureId}`;
+  const variantDetails = gesture
+    ? [
+        gesture.variant_exists ? `v${gesture.revision}` : 'new font variant',
+        savedCount > 0 ? `${savedCount} saved strokes` : gesture.variant_exists && 'empty'
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : null;
   return (
     <DialogHeader className="flex flex-row items-center gap-3 border-b border-border/70 px-4 py-3 text-left">
       <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-muted/40 text-2xl leading-none font-semibold">
         {gesture?.text ?? '…'}
       </span>
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <DialogTitle className="flex flex-wrap items-center gap-2 text-sm font-semibold">
-          <ProposalSourceTitle latest={latest} hasSaved={savedCount > 0} />
-          {runActive ? (
-            <span className="inline-flex items-center gap-1 rounded-full border border-primary/40 bg-primary/10 px-2 py-px text-[11px] font-medium text-primary">
-              <Spinner className="size-3" />
-              Replying…
-            </span>
-          ) : null}
-        </DialogTitle>
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-          <p className="truncate text-xs text-muted-foreground">{details}</p>
-          {gesture ? <ReviewVariantBar gesture={gesture} onSelectFont={onSelectFont} /> : null}
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          <DialogTitle className="flex flex-wrap items-center gap-2 text-sm font-semibold">
+            <ProposalSourceTitle latest={latest} hasSaved={savedCount > 0} />
+            {runActive ? (
+              <span className="inline-flex items-center gap-1 rounded-full border border-primary/40 bg-primary/10 px-2 py-px text-[11px] font-medium text-primary">
+                <Spinner className="size-3" />
+                Replying…
+              </span>
+            ) : null}
+          </DialogTitle>
+          <span className="truncate text-xs text-muted-foreground">{gestureDetails}</span>
         </div>
+        {gesture ? (
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            <ReviewVariantBar gesture={gesture} onSelectFont={onSelectFont} />
+            {variantDetails ? (
+              <span className="truncate text-xs text-muted-foreground">{variantDetails}</span>
+            ) : null}
+          </div>
+        ) : null}
       </div>
       <div className="mr-6 flex shrink-0 items-center gap-1">
         {activeChatId ? (

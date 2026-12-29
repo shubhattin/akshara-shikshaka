@@ -100,6 +100,30 @@ export const glyphInFont = Effect.fn('agents.glyph_in_font')(function* (
   );
 });
 
+/** Bounded LRU cache so polling `gesture_review` does not re-rasterise the same virtual glyph. */
+const MAX_VIRTUAL_GLYPH_CACHE = 256;
+const virtualGlyphCache = new Map<string, VariantGlyph>();
+
+function readVirtualGlyphCache(key: string): VariantGlyph | undefined {
+  const hit = virtualGlyphCache.get(key);
+  if (!hit) return undefined;
+  virtualGlyphCache.delete(key);
+  virtualGlyphCache.set(key, hit);
+  return { ...hit, text_center_offset: [hit.text_center_offset[0], hit.text_center_offset[1]] };
+}
+
+function writeVirtualGlyphCache(key: string, value: VariantGlyph) {
+  if (virtualGlyphCache.has(key)) virtualGlyphCache.delete(key);
+  else if (virtualGlyphCache.size >= MAX_VIRTUAL_GLYPH_CACHE) {
+    const oldest = virtualGlyphCache.keys().next().value;
+    if (oldest !== undefined) virtualGlyphCache.delete(oldest);
+  }
+  virtualGlyphCache.set(key, {
+    ...value,
+    text_center_offset: [value.text_center_offset[0], value.text_center_offset[1]]
+  });
+}
+
 /**
  * How a gesture's glyph is drawn in a font it has no variant in yet: as large and in the same
  * place as in the font it is shown in, else as a new gesture of its script starts.
@@ -112,6 +136,10 @@ export const glyphForNewVariant = Effect.fn('agents.glyph_for_new_variant')(func
   shown: Omit<VariantGlyph, 'font_family'> & { font_family: string };
 }) {
   const { text, font_family, shown } = input;
+  const cacheKey = `${text}|${input.script_id}|${shown.font_family}|${shown.font_size}|${shown.text_center_offset[0]},${shown.text_center_offset[1]}|${font_family}`;
+  const cached = readVirtualGlyphCache(cacheKey);
+  if (cached) return cached;
+
   const matched = yield* glyphInFont(
     {
       text,
@@ -121,7 +149,10 @@ export const glyphForNewVariant = Effect.fn('agents.glyph_for_new_variant')(func
     },
     font_family
   );
-  if (matched) return matched;
+  if (matched) {
+    writeVirtualGlyphCache(cacheKey, matched);
+    return matched;
+  }
   const start: VariantGlyph = {
     font_family,
     font_size: newGlyphForScript(input.script_id)?.font_size ?? DEFAULT_FONT_SIZE,
@@ -130,5 +161,7 @@ export const glyphForNewVariant = Effect.fn('agents.glyph_for_new_variant')(func
   const font_size = yield* Effect.tryPromise(() =>
     fitGlyphFontSize({ text, ...start }, serverCanvasEnv)
   ).pipe(Effect.orElseSucceed(() => start.font_size));
-  return { ...start, font_size };
+  const result = { ...start, font_size };
+  writeVirtualGlyphCache(cacheKey, result);
+  return result;
 });

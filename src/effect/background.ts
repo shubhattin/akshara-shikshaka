@@ -19,10 +19,7 @@ export class BackgroundWork extends Context.Service<
         waitUntil(
           Promise.resolve()
             .then(work)
-            .catch(async (cause: unknown) => {
-              console.error('[background] work failed', cause);
-              await reportSwallowedFailure(cause, 'background');
-            })
+            .catch((cause: unknown) => reportSwallowedFailure(cause, 'background'))
         );
       })
   });
@@ -33,10 +30,7 @@ export class BackgroundWork extends Context.Service<
       Effect.promise(() =>
         Promise.resolve()
           .then(work)
-          .catch(async (cause: unknown) => {
-            console.error('[background] work failed', cause);
-            await reportSwallowedFailure(cause, 'background');
-          })
+          .catch((cause: unknown) => reportSwallowedFailure(cause, 'background'))
       )
   });
 }

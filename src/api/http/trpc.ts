@@ -1,8 +1,10 @@
 import { fetchRequestHandler } from '@trpc/server/adapters/fetch';
 
+import { waitUntil } from '@vercel/functions';
 import { appRouter } from '~/api/trpc_router';
 import { createContext } from '~/api/context';
 import { resolveSiteUrl } from '~/effect/config';
+import { reportSwallowedFailure, wasReported } from '~/effect/posthog_error';
 import { sameOriginOnly } from '~/lib/same_origin';
 
 export function handleTrpc(request: Request) {
@@ -10,7 +12,12 @@ export function handleTrpc(request: Request) {
     endpoint: '/api/trpc',
     req: request,
     router: appRouter,
-    createContext: () => createContext()
+    createContext: () => createContext(),
+    // what `runTrpcEffect` never saw: the context, plain resolver code, the response's encoding
+    onError: ({ error }) => {
+      if (error.code !== 'INTERNAL_SERVER_ERROR' || wasReported(error)) return;
+      waitUntil(reportSwallowedFailure(error.cause ?? error, 'trpc'));
+    }
   });
 }
 

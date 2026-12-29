@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { agent_model_id_schema } from '~/agents/models';
 import { startAgentTurn } from '~/agents/server/run_turn';
 import { enqueueBackground } from '~/effect/background';
+import { reportSwallowedFailure } from '~/effect/posthog_error';
 import { runRouteEffect } from '~/effect/run';
 import { getServerUserSession$ } from '~/lib/get_auth_from_cookie';
 import { resolveSiteUrl } from '~/effect/config';
@@ -32,7 +33,12 @@ export async function handleChat(request: Request): Promise<Response> {
     Effect.gen(function* () {
       const turn = yield* startAgentTurn({ chatId: id, message, model, withClientStream: true });
       // The reply finishes and is saved even after the response (and the tab) is gone.
-      yield* enqueueBackground(() => turn.done);
+      yield* enqueueBackground(async () => {
+        const outcome = await turn.done;
+        if (outcome.error) {
+          await reportSwallowedFailure(outcome.cause, 'agents.chat', { chat_id: id, model });
+        }
+      });
       return createUIMessageStreamResponse({ stream: turn.toClient! });
     }),
     { onSuccess: (response) => response }

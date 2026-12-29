@@ -18,7 +18,9 @@ async function getSessionFromCookie(cookie: string) {
     const session = (await res.json()) as typeof authClient.$Infer.Session;
     // console.log('session', !!session, new Date().toISOString());
     return session;
-  } catch {
+  } catch (cause) {
+    // signed-out visitors get a 200: this is the auth server failing
+    console.error('[auth] session lookup failed', cause);
     return null;
   }
 }

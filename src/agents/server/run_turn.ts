@@ -141,6 +141,8 @@ async function inspectOnServer(
 export type TurnOutcome = {
   /** The stream's error message, if the agent failed mid-reply. */
   error: string | null;
+  /** What was thrown when `error` is set, for error reports. */
+  cause?: unknown;
   aborted: boolean;
 };
 
@@ -361,6 +363,7 @@ export const startAgentTurn = Effect.fn('agents.start_turn')(function* (input: {
       void progress?.settle().then(() => appRuntime.runPromise(setChatStreaming(id, false)));
       const message = error instanceof Error ? error.message : 'The agent failed to reply.';
       outcome.error = message;
+      outcome.cause = error;
       return message;
     }
   });

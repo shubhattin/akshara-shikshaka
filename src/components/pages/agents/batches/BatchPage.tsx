@@ -17,6 +17,7 @@ import type { AppRouter } from '~/api/trpc_router';
 import { isSignTransferToolCallId, type BatchItemStatus } from '~/agents/batch';
 import { matchesCategory, type CategoryFilter } from '~/agents/gesture_review';
 import { agent_model_id_schema, AGENT_MODELS } from '~/agents/models';
+import { useReplayPrefs } from '~/components/gesture/ReplayControls';
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -244,6 +245,7 @@ function DoneItemCard({
   onRestore: () => void;
 }) {
   const restorable = item.status === 'rejected' || item.status === 'superseded';
+  const { prefs } = useReplayPrefs();
   return (
     <li className="group relative flex flex-col gap-2 rounded-xl border border-border/60 bg-card/40 p-2 transition-colors focus-within:border-primary/60 hover:border-border hover:bg-card">
       <LazyGestureThumb
@@ -253,6 +255,8 @@ function DoneItemCard({
         version={item.gesture_updated_at}
         fontFamily={item.font_family}
         onInspect={onOpenReview}
+        playable
+        speed={prefs.speed}
         className="w-full"
       />
       <div className="flex items-center gap-1.5">

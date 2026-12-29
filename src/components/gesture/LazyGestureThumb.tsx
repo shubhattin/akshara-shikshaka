@@ -27,6 +27,8 @@ export function LazyGestureThumb({
   fontFamily,
   className,
   size = 'thumb',
+  playable,
+  speed,
   onInspect
 }: {
   id: number;
@@ -38,6 +40,9 @@ export function LazyGestureThumb({
   fontFamily?: FontFamily;
   className?: string;
   size?: 'thumb' | 'full';
+  /** Show the ▶ button (see `GesturePreview`) */
+  playable?: boolean;
+  speed?: number;
   /** Open the inspector elsewhere (see `GesturePreview`) */
   onInspect?: () => void;
 }) {
@@ -58,6 +63,8 @@ export function LazyGestureThumb({
           backgroundSrc={background}
           showStrokeOrder={size === 'full'}
           size={size}
+          playable={playable}
+          speed={speed}
           inspect={{ title: `${text} — saved strokes`, label: 'Saved' }}
           onInspect={onInspect}
         />

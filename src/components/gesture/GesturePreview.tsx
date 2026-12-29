@@ -24,7 +24,8 @@ export type InspectOptions = {
  *
  * - `full` (default): ▶ replays the strokes with their own timing, as in practice; ⤢ (on hover)
  *   opens the inspector.
- * - `thumb`: for small previews — no buttons on top; a click opens the inspector.
+ * - `thumb`: for small previews — no buttons on top (▶ only with `playable`); a click opens the
+ *   inspector.
  *
  * `inspect={false}` turns the inspector off.
  */
@@ -34,6 +35,7 @@ export function GesturePreview({
   showStrokeOrder = true,
   backgroundSrc,
   size = 'full',
+  playable = size === 'full',
   inspect = {},
   onInspect,
   speed = 1,
@@ -45,6 +47,8 @@ export function GesturePreview({
   /** Image drawn under the strokes on the full canvas (e.g. the glyph being traced) */
   backgroundSrc?: string;
   size?: 'full' | 'thumb';
+  /** Show the ▶ button */
+  playable?: boolean;
   inspect?: InspectOptions | false;
   /**
    * Open the inspector elsewhere instead (e.g. from a popover that would close and take the
@@ -93,13 +97,14 @@ export function GesturePreview({
       ) : (
         svg
       )}
-      {size === 'full' && ordered.length > 0 ? (
+      {playable && ordered.length > 0 ? (
         <Button
           type="button"
           size="icon-xs"
           variant="secondary"
           aria-label={playback ? 'Stop' : 'Play strokes'}
-          className="absolute right-1.5 bottom-1.5 shadow-sm"
+          // above a card's stretched link
+          className="absolute right-1.5 bottom-1.5 z-10 shadow-sm"
           onClick={() => (playback ? stop() : void play())}
         >
           {playback ? <SquareIcon className="fill-current" /> : <PlayIcon />}

@@ -32,14 +32,7 @@ import { Provider as JotaiProvider, createStore } from 'jotai';
 import { MdArrowForward, MdRefresh, MdStop } from 'react-icons/md';
 import { transliterate, preloadScriptData } from 'lipilekhika';
 import { Skeleton } from '~/components/ui/skeleton';
-import {
-  type CarouselApi,
-  Carousel,
-  CarouselContent,
-  CarouselItem,
-  CarouselNext,
-  CarouselPrevious
-} from '~/components/ui/carousel';
+import { SnapScrollItem, SnapScrollStrip } from '~/components/pages/learn/SnapScrollStrip';
 import { HiSpeakerWave } from 'react-icons/hi2';
 import * as m from 'framer-motion/m';
 import { SlimMotion } from '~/components/SlimMotion';
@@ -111,7 +104,7 @@ type LessonStep = {
   go: () => void;
 };
 
-// oxlint-disable-next-line complexity -- LessonsList wires chapter + lesson selection, transliteration and the carousel together
+// oxlint-disable-next-line complexity -- LessonsList wires chapter + lesson selection, transliteration and the lessons strip together
 const LessonsList = (props: Props & { scriptSelect: React.ReactNode }) => {
   const trpc = useTRPC();
   const selectedLanguageId = useAtomValue(selected_language_id_atom);
@@ -248,17 +241,6 @@ const LessonsList = (props: Props & { scriptSelect: React.ReactNode }) => {
             go: () => selectCategory(nextCategory.id)
           }
         : null;
-
-  // bring the selected lesson into view, wherever it was selected from (restore, Next, index)
-  const [carouselApi, setCarouselApi] = useState<CarouselApi | null>(null);
-  useEffect(() => {
-    if (!carouselApi || currentIndex < 0) return;
-    const frame = requestAnimationFrame(() => {
-      carouselApi.reInit();
-      if (!carouselApi.slidesInView().includes(currentIndex)) carouselApi.scrollTo(currentIndex);
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [carouselApi, currentIndex, lessons]);
 
   const chapterNumber = categoryIndex >= 0 ? String(categoryIndex + 1).padStart(2, '0') : null;
   const lessonCount = lessons?.length ?? lessonsData?.length ?? null;
@@ -401,7 +383,6 @@ const LessonsList = (props: Props & { scriptSelect: React.ReactNode }) => {
   const matchesInitialSsr =
     selectedLessonId === props.saved_lesson_id && selectedScriptId === initialScriptId;
 
-  const carouselBasicClassName_akshara = 'basis-1/4 sm:basis-1/5 md:basis-1/6 lg:basis-1/7';
   return (
     <div className="relative space-y-5 px-2 pb-4 sm:px-4">
       {/* Light-mode ambient colour wash matching dark mode's depth and vibrancy */}
@@ -445,44 +426,37 @@ const LessonsList = (props: Props & { scriptSelect: React.ReactNode }) => {
 
           {/* Hairline divider + Lessons strip */}
           <div className="border-t border-indigo-100/90 bg-linear-to-r from-indigo-50/75 via-sky-50/55 to-amber-50/55 px-3 py-2.5 sm:px-4 dark:border-border/50 dark:bg-muted/20 dark:bg-none">
-            <Carousel
+            <SnapScrollStrip
               data-tour="lessons-strip"
-              opts={{
-                align: 'start'
-              }}
-              setApi={setCarouselApi}
-              className="w-full min-w-0 px-9 select-none sm:px-10"
+              label="Lessons"
+              arrowStep="page"
+              className={LESSONS_STRIP_CLASS}
+              arrowClassName="border-indigo-200/80 bg-white text-indigo-700 shadow-2xs hover:bg-indigo-50 dark:border-border/70 dark:bg-background/90 dark:text-foreground"
             >
-              <CarouselContent className="-ml-2">
-                {lessons === null && LOADING_SKELETONS.lessons(carouselBasicClassName_akshara)}
+              {lessons === null && LOADING_SKELETONS.lessons()}
 
-                {lessons?.map((lesson) => {
-                  const selected = selectedLessonId === lesson.id;
-                  return (
-                    <CarouselItem
-                      key={lesson.id}
-                      className={cn('pl-2', carouselBasicClassName_akshara)}
+              {lessons?.map((lesson) => {
+                const selected = selectedLessonId === lesson.id;
+                return (
+                  // brings the selected lesson into view, wherever it was selected from (restore, Next, index)
+                  <SnapScrollItem key={lesson.id} active={selected}>
+                    <Button
+                      variant={selected ? 'default' : 'outline'}
+                      className={cn(
+                        'h-11 w-full rounded-xl text-xl font-semibold transition-all duration-200',
+                        scriptFontClass,
+                        selected
+                          ? 'border-transparent bg-linear-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-indigo-600/25 hover:from-blue-700 hover:to-indigo-700 dark:from-blue-500 dark:to-indigo-500'
+                          : 'border-indigo-200/75 bg-white text-slate-800 shadow-2xs hover:border-indigo-400 hover:bg-indigo-50/70 hover:text-indigo-900 dark:border-border/70 dark:bg-background/90 dark:text-foreground dark:hover:border-indigo-400/50 dark:hover:bg-accent/70 dark:hover:text-accent-foreground'
+                      )}
+                      onClick={() => selectLesson(lesson.id)}
                     >
-                      <Button
-                        variant={selected ? 'default' : 'outline'}
-                        className={cn(
-                          'h-11 w-full rounded-xl text-xl font-semibold transition-all duration-200',
-                          scriptFontClass,
-                          selected
-                            ? 'border-transparent bg-linear-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-indigo-600/25 hover:from-blue-700 hover:to-indigo-700 dark:from-blue-500 dark:to-indigo-500'
-                            : 'border-indigo-200/75 bg-white text-slate-800 shadow-2xs hover:border-indigo-400 hover:bg-indigo-50/70 hover:text-indigo-900 dark:border-border/70 dark:bg-background/90 dark:text-foreground dark:hover:border-indigo-400/50 dark:hover:bg-accent/70 dark:hover:text-accent-foreground'
-                        )}
-                        onClick={() => selectLesson(lesson.id)}
-                      >
-                        {lesson.text}
-                      </Button>
-                    </CarouselItem>
-                  );
-                })}
-              </CarouselContent>
-              <CarouselPrevious className="left-0 size-7.5 border-indigo-200/80 bg-white text-indigo-700 shadow-2xs hover:bg-indigo-50 sm:size-8 dark:border-border/70 dark:bg-background/90 dark:text-foreground" />
-              <CarouselNext className="right-0 size-7.5 border-indigo-200/80 bg-white text-indigo-700 shadow-2xs hover:bg-indigo-50 sm:size-8 dark:border-border/70 dark:bg-background/90 dark:text-foreground" />
-            </Carousel>
+                      {lesson.text}
+                    </Button>
+                  </SnapScrollItem>
+                );
+              })}
+            </SnapScrollStrip>
           </div>
         </div>
       </div>
@@ -648,6 +622,14 @@ const LessonStepBar = ({
   </div>
 );
 
+/** How many akshara buttons show at once, each about 50 to 90 px wide. */
+const LESSONS_STRIP_CLASS =
+  '[--strip-visible:5] min-[420px]:[--strip-visible:6] md:[--strip-visible:7] lg:[--strip-visible:8]';
+
+/** How many word cards show at once, each wide enough for the largest `WORD_PICTURE_CLASS`. */
+const WORDS_STRIP_CLASS =
+  '[--strip-gap:0.625rem] [--strip-visible:2] sm:[--strip-visible:3] md:[--strip-visible:4] lg:[--strip-visible:5]';
+
 /**
  * As large as the word card's width and the screen's height allow: a taller card pushes the practice
  * canvas down, so only tall screens get the largest. Shared with the loading skeleton.
@@ -698,7 +680,7 @@ const LessonPracticeNotFound = ({
   </m.div>
 );
 
-// oxlint-disable-next-line complexity -- Lesson composes transliteration, gesture, audio, and carousel state; split into hooks deferred
+// oxlint-disable-next-line complexity -- Lesson composes transliteration, gesture and audio state; split into hooks deferred
 const Lesson = ({
   lesson_id,
   prevStep,
@@ -862,7 +844,6 @@ const Lesson = ({
   const varnaAudioKey = lesson?.optional_audio?.s3_key;
   const hasWords = !!(lesson?.words && lesson.words.length > 0);
   const firstWordAudioIndex = lesson?.words?.findIndex((w) => !!w.audio?.s3_key) ?? -1;
-  const carouselBasicClassName_card = 'basis-1/2 pl-2.5 sm:basis-1/3 md:basis-1/4 lg:basis-1/5';
 
   return (
     <div className="space-y-4">
@@ -893,92 +874,85 @@ const Lesson = ({
         </div>
       ) : null}
 
-      {/* Example words strip — padded cleanly so arrows never overlap cards on mobile */}
+      {/* Example words strip */}
       {lesson_info_q.isLoading || hasWords ? (
         <div className="mx-auto w-full max-w-4xl">
-          <Carousel
-            opts={{
-              align: 'start'
-            }}
-            className="w-full min-w-0 px-9 select-none sm:px-11"
+          <SnapScrollStrip
+            label="Example words"
+            arrowStep="item"
+            className={WORDS_STRIP_CLASS}
+            arrowClassName="border-amber-200/85 bg-white text-amber-700 shadow-2xs hover:bg-amber-50 dark:border-border/70 dark:bg-card/90 dark:text-foreground"
           >
-            <CarouselContent className="-ml-2.5">
-              {lesson_info_q.isLoading &&
-                LOADING_SKELETONS.lesson_words(carouselBasicClassName_card)}
+            {lesson_info_q.isLoading && LOADING_SKELETONS.lesson_words()}
 
-              {lesson?.words?.map((w, idx) => {
-                const imageKey = w.image?.s3_key;
-                const audioKey = w.audio?.s3_key;
-                const isPlaying = playingIndex === idx;
-                return (
-                  <CarouselItem key={w.id} className={carouselBasicClassName_card}>
-                    <div
-                      className={cn(
-                        'flex h-full flex-col items-center justify-center rounded-xl border px-2 py-1.25 text-center shadow-xs transition-all duration-200',
-                        isPlaying
-                          ? 'border-amber-400 bg-amber-50/90 ring-1 ring-amber-400/40 dark:border-amber-400/80 dark:bg-card/90 dark:ring-amber-400/30'
-                          : 'border-amber-200/80 bg-linear-to-b from-white to-amber-50/60 shadow-amber-950/5 hover:border-amber-400/80 hover:shadow-sm dark:border-border/70 dark:bg-card/90 dark:bg-none dark:hover:border-indigo-500/40'
-                      )}
-                    >
-                      <div className="flex min-h-6.5 items-center justify-center gap-1.5">
-                        <div className={cn('text-base font-semibold', scriptFontClass)}>
-                          <HighlightVarnaInWord
-                            word={wordsTransliterated[idx] ?? w.word}
-                            varna={varnaTransliterated ?? lesson.text}
-                            style="text-amber-600 dark:text-amber-400"
-                          />
-                        </div>
-                        {audioKey ? (
-                          <button
-                            type="button"
-                            data-tour={idx === firstWordAudioIndex ? 'word-audio' : undefined}
-                            aria-label={`Play pronunciation of ${wordsTransliterated[idx] ?? w.word}`}
-                            className={cn(
-                              // the tap area reaches past the icon, but not onto the meaning below
-                              'relative inline-flex size-6.5 shrink-0 items-center justify-center rounded-full transition-colors after:absolute after:-inset-x-2 after:-top-1.5 after:bottom-0',
-                              isPlaying
-                                ? 'bg-amber-500/20 text-amber-700 dark:bg-amber-500/15 dark:text-amber-400'
-                                : 'bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 hover:text-amber-800 dark:bg-transparent dark:text-muted-foreground dark:hover:bg-accent dark:hover:text-foreground'
-                            )}
-                            onClick={() => togglePlay(idx, audioKey)}
-                          >
-                            {isPlaying ? (
-                              <MdStop className="size-3.5" />
-                            ) : (
-                              <HiSpeakerWave className="size-3.5" />
-                            )}
-                          </button>
-                        ) : null}
-                      </div>
-                      <WordInfoPopover
-                        word={w.word}
-                        word_shown={wordsTransliterated[idx] ?? w.word}
-                        text_en={w.text_en}
-                        image_url={
-                          imageKey && cloudfrontUrl ? `${cloudfrontUrl}/${imageKey}` : null
-                        }
-                        script_font_class={scriptFontClass}
-                        audio={
-                          audioKey
-                            ? { is_playing: isPlaying, toggle: () => togglePlay(idx, audioKey) }
-                            : undefined
-                        }
-                      />
-                      {imageKey && import.meta.env.VITE_AWS_CLOUDFRONT_URL ? (
-                        <WordIllustration
-                          key={imageKey}
-                          src={`${import.meta.env.VITE_AWS_CLOUDFRONT_URL}/${imageKey}`}
-                          alt={w.word}
+            {lesson?.words?.map((w, idx) => {
+              const imageKey = w.image?.s3_key;
+              const audioKey = w.audio?.s3_key;
+              const isPlaying = playingIndex === idx;
+              return (
+                <SnapScrollItem key={w.id}>
+                  <div
+                    className={cn(
+                      'flex h-full flex-col items-center justify-center rounded-xl border px-2 py-1.25 text-center shadow-xs transition-all duration-200',
+                      isPlaying
+                        ? 'border-amber-400 bg-amber-50/90 ring-1 ring-amber-400/40 dark:border-amber-400/80 dark:bg-card/90 dark:ring-amber-400/30'
+                        : 'border-amber-200/80 bg-linear-to-b from-white to-amber-50/60 shadow-amber-950/5 hover:border-amber-400/80 hover:shadow-sm dark:border-border/70 dark:bg-card/90 dark:bg-none dark:hover:border-indigo-500/40'
+                    )}
+                  >
+                    <div className="flex min-h-6.5 items-center justify-center gap-1.5">
+                      <div className={cn('text-base font-semibold', scriptFontClass)}>
+                        <HighlightVarnaInWord
+                          word={wordsTransliterated[idx] ?? w.word}
+                          varna={varnaTransliterated ?? lesson.text}
+                          style="text-amber-600 dark:text-amber-400"
                         />
+                      </div>
+                      {audioKey ? (
+                        <button
+                          type="button"
+                          data-tour={idx === firstWordAudioIndex ? 'word-audio' : undefined}
+                          aria-label={`Play pronunciation of ${wordsTransliterated[idx] ?? w.word}`}
+                          className={cn(
+                            // the tap area reaches past the icon, but not onto the meaning below
+                            'relative inline-flex size-6.5 shrink-0 items-center justify-center rounded-full transition-colors after:absolute after:-inset-x-2 after:-top-1.5 after:bottom-0',
+                            isPlaying
+                              ? 'bg-amber-500/20 text-amber-700 dark:bg-amber-500/15 dark:text-amber-400'
+                              : 'bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 hover:text-amber-800 dark:bg-transparent dark:text-muted-foreground dark:hover:bg-accent dark:hover:text-foreground'
+                          )}
+                          onClick={() => togglePlay(idx, audioKey)}
+                        >
+                          {isPlaying ? (
+                            <MdStop className="size-3.5" />
+                          ) : (
+                            <HiSpeakerWave className="size-3.5" />
+                          )}
+                        </button>
                       ) : null}
                     </div>
-                  </CarouselItem>
-                );
-              })}
-            </CarouselContent>
-            <CarouselPrevious className="left-0 size-7.5 border-amber-200/85 bg-white text-amber-700 shadow-2xs hover:bg-amber-50 sm:size-8 dark:border-border/70 dark:bg-card/90 dark:text-foreground" />
-            <CarouselNext className="right-0 size-7.5 border-amber-200/85 bg-white text-amber-700 shadow-2xs hover:bg-amber-50 sm:size-8 dark:border-border/70 dark:bg-card/90 dark:text-foreground" />
-          </Carousel>
+                    <WordInfoPopover
+                      word={w.word}
+                      word_shown={wordsTransliterated[idx] ?? w.word}
+                      text_en={w.text_en}
+                      image_url={imageKey && cloudfrontUrl ? `${cloudfrontUrl}/${imageKey}` : null}
+                      script_font_class={scriptFontClass}
+                      audio={
+                        audioKey
+                          ? { is_playing: isPlaying, toggle: () => togglePlay(idx, audioKey) }
+                          : undefined
+                      }
+                    />
+                    {imageKey && import.meta.env.VITE_AWS_CLOUDFRONT_URL ? (
+                      <WordIllustration
+                        key={imageKey}
+                        src={`${import.meta.env.VITE_AWS_CLOUDFRONT_URL}/${imageKey}`}
+                        alt={w.word}
+                      />
+                    ) : null}
+                  </div>
+                </SnapScrollItem>
+              );
+            })}
+          </SnapScrollStrip>
         </div>
       ) : null}
 
@@ -1122,20 +1096,21 @@ const HighlightVarnaInWord = ({
 };
 
 const LOADING_SKELETONS = {
-  lessons: (carouselBasicClassName: string) =>
-    [...Array(7)].map((_, index) => (
-      <CarouselItem key={index} className={cn('pl-2', carouselBasicClassName)}>
+  // more than any screen shows at once, like most chapters
+  lessons: () =>
+    [...Array(9)].map((_, index) => (
+      <SnapScrollItem key={index}>
         <Skeleton className="h-11 w-full rounded-xl" />
-      </CarouselItem>
+      </SnapScrollItem>
     )),
   varna_text: () => (
     <div className="flex justify-center">
       <Skeleton className="h-9 w-24 rounded-full" />
     </div>
   ),
-  lesson_words: (carouselBasicClassName: string) =>
+  lesson_words: () =>
     [...Array(5)].map((_, i) => (
-      <CarouselItem key={i} className={carouselBasicClassName}>
+      <SnapScrollItem key={i}>
         <div className="rounded-xl border border-border/70 px-2 py-1.25 shadow-2xs">
           <div className="flex h-6.5 items-center justify-center gap-2">
             <Skeleton className="h-5 w-16" />
@@ -1146,7 +1121,7 @@ const LOADING_SKELETONS = {
           </div>
           <Skeleton className={cn(WORD_PICTURE_CLASS, 'rounded-lg')} />
         </div>
-      </CarouselItem>
+      </SnapScrollItem>
     )),
   gesture_canavs: () => <PracticeLoadingSkeleton />
 };

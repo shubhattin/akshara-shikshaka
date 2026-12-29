@@ -5,36 +5,104 @@ import { publicProcedure, t } from '../trpc_init';
 import { runTrpcEffect } from '~/effect/run';
 import { user_gesture_recording_vectors, user_gesture_recordings } from '~/db/schema';
 import { dbRunHttp } from '~/effect/database';
-import { BadRequestError, NotFoundError } from '~/effect/errors';
+import { BadRequestError, ConflictError, NotFoundError } from '~/effect/errors';
 import { scoreGlyphStroke } from '~/tools/stroke_data/gesture_scoring';
-import type { GesturePoints } from '~/tools/stroke_data/types';
+import type { Gesture, GesturePoints } from '~/tools/stroke_data/types';
 import { optional_turnstile_token_schema, requireTurnstileIfGuest } from './turnstile_guard';
 import { sessionUserFields } from './user/session_user';
 import { CACHE, invalidateAndRefreshCache } from '~/util/cache.server/cache_loaders';
 import { isScriptDisplayed } from '~/state/font_scripts';
 
+/** The strokes an attempt is scored against, and the variant + revision they come from. */
+type PracticedVersion = { variant_id: number; revision: number; gestures: Gesture[] };
+
+/**
+ * The version of the gesture the learner practised: the one `get_text_gesture_data` gave them,
+ * even if an admin has since switched the current font or edited / reverted it, so the attempt is
+ * scored against the strokes it was drawn on. Clients that don't send it practised the current one.
+ */
+const findPracticedVersion = Effect.fn('findPracticedVersion')(function* (input: {
+  gesture_id: number;
+  current: PracticedVersion;
+  practiced: { variant_id: number; revision: number } | null;
+}) {
+  const { gesture_id, current, practiced } = input;
+  if (
+    !practiced ||
+    (practiced.variant_id === current.variant_id && practiced.revision === current.revision)
+  ) {
+    return current;
+  }
+
+  // another font (no longer current, but unchanged since) ...
+  const variant = yield* dbRunHttp('submit_user_gesture_recording.fetch_variant', (db) =>
+    db.query.text_gesture_variants.findFirst({
+      where: (table, { and, eq }) =>
+        and(
+          eq(table.id, practiced.variant_id),
+          eq(table.text_gesture_id, gesture_id),
+          eq(table.revision, practiced.revision)
+        ),
+      columns: { gestures: true }
+    })
+  );
+  if (variant) return { ...practiced, gestures: variant.gestures } satisfies PracticedVersion;
+
+  // ... or a version saved over since: every save is kept in the history
+  const revision = yield* dbRunHttp('submit_user_gesture_recording.fetch_revision', (db) =>
+    db.query.text_gesture_revisions.findFirst({
+      where: (table, { and, eq }) =>
+        and(
+          eq(table.text_gesture_variant_id, practiced.variant_id),
+          eq(table.text_gesture_id, gesture_id),
+          eq(table.revision_no, practiced.revision)
+        ),
+      columns: { gestures: true }
+    })
+  );
+  if (revision) return { ...practiced, gestures: revision.gestures } satisfies PracticedVersion;
+
+  // the variant was deleted (its history goes with it): nothing left to score against
+  return yield* Effect.fail(
+    ConflictError.make({
+      message: 'This letter was changed while you were practising. Please practise it again.'
+    })
+  );
+});
+
 const submit_user_gesture_recording_route = publicProcedure
   .input(
-    z.object({
-      turnstile_token: optional_turnstile_token_schema,
-      gesture_id: z.int().positive(),
-      gesture_uuid: z.uuid(),
-      completed: z.boolean().optional(),
-      vectors: z
-        .array(
-          z.object({
-            index: z.int().nonnegative(),
-            drawn_vector: z.array(z.number().finite()).min(2).max(20000),
-            min_tolerance: z.number().positive().finite().max(200).optional()
-          })
-        )
-        .min(1)
-        .max(64)
-        // Cap the total payload: per-vector bounds alone still allow ~1.3M numbers.
-        .refine((vectors) => vectors.reduce((sum, v) => sum + v.drawn_vector.length, 0) <= 200000, {
-          message: 'Too many drawn points in one submission'
-        })
-    })
+    z
+      .object({
+        turnstile_token: optional_turnstile_token_schema,
+        gesture_id: z.int().positive(),
+        gesture_uuid: z.uuid(),
+        /** The variant and its revision `get_text_gesture_data` returned, i.e. what was practised. */
+        variant_id: z.int().positive().optional(),
+        revision: z.int().positive().optional(),
+        completed: z.boolean().optional(),
+        vectors: z
+          .array(
+            z.object({
+              index: z.int().nonnegative(),
+              drawn_vector: z.array(z.number().finite()).min(2).max(20000),
+              min_tolerance: z.number().positive().finite().max(200).optional()
+            })
+          )
+          .min(1)
+          .max(64)
+          // Cap the total payload: per-vector bounds alone still allow ~1.3M numbers.
+          .refine(
+            (vectors) => vectors.reduce((sum, v) => sum + v.drawn_vector.length, 0) <= 200000,
+            {
+              message: 'Too many drawn points in one submission'
+            }
+          )
+      })
+      // one without the other can't name a version
+      .refine((input) => (input.variant_id === undefined) === (input.revision === undefined), {
+        message: 'variant_id and revision must be sent together'
+      })
   )
   .mutation(async ({ input, ctx }) =>
     runTrpcEffect(
@@ -57,7 +125,7 @@ const submit_user_gesture_recording_route = publicProcedure
             with: {
               variants: {
                 where: (variant, { eq }) => eq(variant.is_current, true),
-                columns: { gestures: true },
+                columns: { id: true, revision: true, gestures: true },
                 limit: 1
               }
             }
@@ -73,7 +141,20 @@ const submit_user_gesture_recording_route = publicProcedure
           );
         }
 
-        const storedGestures = current.gestures;
+        const practiced = yield* findPracticedVersion({
+          gesture_id: gesture.id,
+          current: {
+            variant_id: current.id,
+            revision: current.revision,
+            gestures: current.gestures
+          },
+          practiced:
+            input.variant_id !== undefined && input.revision !== undefined
+              ? { variant_id: input.variant_id, revision: input.revision }
+              : null
+        });
+
+        const storedGestures = practiced.gestures;
         // Match by `g.index`, not array position: the client sends `currentGesture.index`
         // and indexes are only equal to positions while every writer keeps them sequential.
         const posByIndex = new Map(storedGestures.map((g, pos) => [g.index, pos]));
@@ -126,7 +207,9 @@ const submit_user_gesture_recording_route = publicProcedure
               text: gesture.text,
               script_id: gesture.script_id,
               completed: input.completed,
-              user_id: userFields.user_id
+              user_id: userFields.user_id,
+              text_gesture_variant_id: practiced.variant_id,
+              gesture_revision: practiced.revision
             })
             .returning();
 

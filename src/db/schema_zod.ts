@@ -63,7 +63,10 @@ export const ImageAssetsSchemaZod = createSelectSchema(image_assets, {
 });
 
 export const UserGestureRecordingsSchemaZod = createSelectSchema(user_gesture_recordings, {
-  created_at: z.coerce.date()
+  created_at: z.coerce.date(),
+  // missing in backups written before recordings kept the practised variant
+  text_gesture_variant_id: (schema) => schema.nullish(),
+  gesture_revision: (schema) => schema.nullish()
 });
 
 export const UserGestureRecordingVectorsSchemaZod = createSelectSchema(

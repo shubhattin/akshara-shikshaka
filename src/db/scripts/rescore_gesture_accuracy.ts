@@ -35,7 +35,7 @@ import {
   type GestureIssue
 } from '~/tools/stroke_data/gesture_scoring';
 import { sessionGlyphStrokes, unflattenPoints } from './attempt_glyph';
-import { currentDumpGlyphs, DUMP_GLYPH_TABLES } from './dump_glyphs';
+import { DUMP_GLYPH_TABLES, practicedDumpGlyphs } from './dump_glyphs';
 import { scoreGlyphStroke as scoreGlyphStroke2026_10 } from './scorers/gesture_scoring_2026_10';
 
 /** Scorers attempts can be re-scored with (both pass at `GESTURE_PASS_THRESHOLD`) */
@@ -89,7 +89,15 @@ const CHART_DIR = `${OUT_DIR}rescore_${mode.toLowerCase()}/`;
 const DumpSchema = z.object({
   ...DUMP_GLYPH_TABLES,
   user_gesture_recordings: z.array(
-    z.object({ id: z.number(), text: z.string(), script_id: z.number(), created_at: z.string() })
+    z.object({
+      id: z.number(),
+      text: z.string(),
+      script_id: z.number(),
+      created_at: z.string(),
+      /** The variant and revision practised; missing in older dumps, null for older attempts */
+      text_gesture_variant_id: z.number().nullish(),
+      gesture_revision: z.number().nullish()
+    })
   ),
   user_gesture_recording_vectors: z.array(
     z.object({
@@ -129,9 +137,7 @@ const groupBy = <T, K>(items: T[], key: (item: T) => K) => {
 /** Score every attempt in the dump against the glyph as it was when it was practised */
 const rescore = (dump: Dump): Row[] => {
   const recordings = new Map(dump.user_gesture_recordings.map((r) => [r.id, r]));
-  const currentGlyphs = new Map(
-    currentDumpGlyphs(dump).map((g) => [`${g.text}|${g.script_id}`, g.strokes])
-  );
+  const practicedGlyph = practicedDumpGlyphs(dump);
   const vectorsByRecording = groupBy(
     dump.user_gesture_recording_vectors,
     (v) => v.user_gesture_recording_id
@@ -141,10 +147,7 @@ const rescore = (dump: Dump): Row[] => {
   for (const [recordingId, vectors] of vectorsByRecording) {
     const recording = recordings.get(recordingId);
     if (!recording) continue;
-    const glyphStrokes = sessionGlyphStrokes(
-      currentGlyphs.get(`${recording.text}|${recording.script_id}`),
-      vectors
-    );
+    const glyphStrokes = sessionGlyphStrokes(practicedGlyph(recording), vectors);
 
     for (const v of vectors) {
       const result = afterScorer.score(unflattenPoints(v.drawn_vector), glyphStrokes, v.index);

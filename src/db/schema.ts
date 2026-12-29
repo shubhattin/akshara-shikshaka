@@ -271,9 +271,24 @@ export const user_gesture_recordings = pgTable(
     script_id: smallint().notNull(),
     completed: boolean().notNull().default(false),
     user_id: text(),
+    /**
+     * The font variant the attempt was practised (and scored) against; null for attempts recorded
+     * before this was kept, or once that variant is deleted.
+     */
+    text_gesture_variant_id: integer(),
+    /** That variant's `revision` (a `text_gesture_revisions.revision_no`) when it was practised. */
+    gesture_revision: integer(),
     created_at: timestamp().notNull().defaultNow()
   },
   (table) => [
+    // named by hand: the generated name is over Postgres's 63 characters
+    foreignKey({
+      name: 'user_gesture_recordings_variant_id_fk',
+      columns: [table.text_gesture_variant_id],
+      foreignColumns: [text_gesture_variants.id]
+    }).onDelete('set null'),
+    // deleting a variant nulls its recordings' reference: look them up without a scan
+    index('user_gesture_recordings_variant_id_idx').on(table.text_gesture_variant_id),
     index('user_gesture_recordings_script_created_at_idx').on(table.script_id, table.created_at),
     index('user_gesture_recordings_text_script_created_at_idx').on(
       table.text,
@@ -553,9 +568,16 @@ export const audioAssetsRelations = relations(audio_assets, ({ many }) => ({
   optional_lessons: many(text_lessons)
 }));
 
-export const userGestureRecordingsRelations = relations(user_gesture_recordings, ({ many }) => ({
-  vectors: many(user_gesture_recording_vectors)
-}));
+export const userGestureRecordingsRelations = relations(
+  user_gesture_recordings,
+  ({ many, one }) => ({
+    vectors: many(user_gesture_recording_vectors),
+    variant: one(text_gesture_variants, {
+      fields: [user_gesture_recordings.text_gesture_variant_id],
+      references: [text_gesture_variants.id]
+    })
+  })
+);
 
 export const userGestureRecordingVectorsRelations = relations(
   user_gesture_recording_vectors,

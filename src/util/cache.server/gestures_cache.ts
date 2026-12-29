@@ -5,9 +5,10 @@ import { createCache, fromDb } from '~/effect/cache';
 
 /** What learners practice: a gesture in its current font. Null for a draft (no current font). */
 const gesture_data = createCache({
+  // v4: the variant's id and revision, recorded on practice attempts (Dec 2026)
   // v3: the current font variant, with its font_family (Dec 2026)
   // v2: stroke colors became StrokeColorIds (Dec 2026); entries cached before hold hex colors
-  keyPrefix: 'text_gesture_data_v3',
+  keyPrefix: 'text_gesture_data_v4',
   schema: z.object({
     gesture_id: z.int(),
     gesture_uuid: z.uuid()
@@ -21,6 +22,9 @@ const gesture_data = createCache({
           uuid: text_gestures.uuid,
           text: text_gestures.text,
           script_id: text_gestures.script_id,
+          // sent back with practice attempts: what the learner practised against
+          variant_id: text_gesture_variants.id,
+          revision: text_gesture_variants.revision,
           font_family: text_gesture_variants.font_family,
           gestures: text_gesture_variants.gestures
         })

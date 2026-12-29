@@ -74,6 +74,9 @@ type text_data_type = {
   text: string;
   script_id: number;
   gestures?: Gesture[] | null;
+  /** The font variant and its revision these strokes are (sent with attempts, scored against them) */
+  variant_id?: number;
+  revision?: number;
 };
 
 type Props = {
@@ -251,6 +254,9 @@ function Practice({ text_data, play_gesture_on_mount, sandbox, children }: Props
       await submit_user_recording_mut.mutateAsync({
         gesture_id: text_data.id,
         gesture_uuid: text_data.uuid,
+        // the server scores against the version practised, not whichever is current by now
+        variant_id: text_data.variant_id,
+        revision: text_data.revision,
         vectors,
         completed,
         turnstile_token: playMetricsToken(authed, token)

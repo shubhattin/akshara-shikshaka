@@ -12,6 +12,7 @@ import {
   listMentionableGestures
 } from '~/agents/server/gestures';
 import { agentContext } from '~/agents/prompts/instructions';
+import { getBatchReusePreview } from '~/agents/server/batch_reuse';
 import {
   createAgentChat,
   deleteAgentChat,
@@ -282,6 +283,18 @@ const batch_base_coverage_route = protectedAdminProcedure
   )
   .query(({ input }) => runTrpcEffect(countGesturesWithBase(input.gesture_ids, input.font_family)));
 
+/**
+ * Base-stroke coverage and available same-font sign-transfer donors for a New Batch selection.
+ */
+const batch_reuse_preview_route = protectedAdminProcedure
+  .input(
+    z.object({
+      gesture_ids: z.array(z.int().positive()).max(MAX_BATCH_GESTURES),
+      font_family: font_family_schema
+    })
+  )
+  .query(({ input }) => runTrpcEffect(getBatchReusePreview(input.gesture_ids, input.font_family)));
+
 const list_batches_route = protectedAdminProcedure.query(() => runTrpcEffect(listBatches()));
 
 /** Progress and every item's state; polled while the batch runs. */
@@ -407,6 +420,7 @@ const restore_batch_item_route = protectedAdminProcedure
 export const agents_router = t.router({
   create_batch: create_batch_route,
   batch_base_coverage: batch_base_coverage_route,
+  batch_reuse_preview: batch_reuse_preview_route,
   batch_picker_gestures: batch_picker_gestures_route,
   list_batches: list_batches_route,
   get_batch: get_batch_route,

@@ -160,6 +160,8 @@ export const startAgentTurn = Effect.fn('agents.start_turn')(function* (input: {
   withClientStream: boolean;
   /** Batch runs: end the reply at the first successful proposal. */
   endAtProposal?: boolean;
+  /** Whether inspect_glyph offers same-font base akṣara strokes (defaults to true). */
+  reuseBase?: boolean;
 }) {
   const { chatId: id, model } = input;
   const chat = yield* chatForTurn(id);
@@ -176,7 +178,8 @@ export const startAgentTurn = Effect.fn('agents.start_turn')(function* (input: {
     chat.agent_kind,
     () => known,
     focus,
-    input.endAtProposal ?? false
+    input.endAtProposal ?? false,
+    input.reuseBase ?? true
   );
 
   const validatedIncoming = yield* Effect.tryPromise({

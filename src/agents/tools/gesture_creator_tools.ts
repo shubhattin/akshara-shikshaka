@@ -150,7 +150,8 @@ export function lastInspectedFont(
 export const createServerGestureHarness = (
   findTrace: (traceId: string) => TraceStrokesOutput | undefined,
   focus: FocusTarget | null = null,
-  imageView: ImageView = 'crop'
+  imageView: ImageView = 'crop',
+  reuseBase = true
 ) =>
   createGestureHarness({
     env: serverCanvasEnv,
@@ -159,7 +160,7 @@ export const createServerGestureHarness = (
       const font = focus?.font_family ?? (fontFamily ? parseFontFamily(fontFamily) : undefined);
       return appRuntime.runPromise(getGestureForAgent(id, font));
     },
-    loadBase: (gesture) => appRuntime.runPromise(findBaseGesture(gesture)),
+    loadBase: reuseBase ? (gesture) => appRuntime.runPromise(findBaseGesture(gesture)) : undefined,
     findTrace,
     imageView
   });
@@ -187,7 +188,9 @@ export function createGestureCreatorTools(
   /** A focused chat's gesture and font (null in free chats) */
   focus: FocusTarget | null = null,
   /** How the images frame the glyph for the chat's model */
-  imageView: ImageView = 'crop'
+  imageView: ImageView = 'crop',
+  /** Whether inspect_glyph offers same-font base strokes for reuse (का on क) */
+  reuseBase = true
 ) {
   const traces = new Map<string, TraceStrokesOutput>();
   /** Fonts inspected in this request, by gesture (`history` holds the earlier ones) */
@@ -195,7 +198,8 @@ export function createGestureCreatorTools(
   const harness = createServerGestureHarness(
     (traceId) => traces.get(traceId) ?? findTraceInMessages(history(), traceId),
     focus,
-    imageView
+    imageView,
+    reuseBase
   );
   const signalOf = (signal: AbortSignal | undefined) => signal ?? new AbortController().signal;
   return {

@@ -25,7 +25,7 @@ import type { AgentModelId } from '~/agents/models';
 import type { AgentKind } from '~/agents/agent_kinds';
 import type { AgentMessageMetadata, AgentUIMessage } from '~/agents/ui_message';
 import type { RevisionSource } from '~/agents/gesture_review';
-import type { BatchItemStatus, BatchReference } from '~/agents/batch';
+import type { BatchItemStatus, BatchReference, BatchReuseConfig } from '~/agents/batch';
 import type { ProposedGesture } from '~/agents/gesture_creator/schemas';
 
 /** One akṣara of one script. Its strokes and glyph live in `text_gesture_variants`, one per font. */
@@ -422,6 +422,8 @@ export const agent_batches = pgTable('agent_batches', {
   reference: text().notNull().default('none').$type<BatchReference>(),
   /** The font every run draws; null only for older batches whose items mixed fonts. */
   font_family: text().$type<FontFamily>(),
+  /** Optional part-reuse settings (base reuse, sign transfer, donor preferences). */
+  reuse_config: jsonb().$type<BatchReuseConfig>(),
   parallelism: smallint().notNull(),
   /** No run starts once the batch has cost this much (USD). */
   budget_usd: real(),

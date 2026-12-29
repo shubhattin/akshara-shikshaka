@@ -1,4 +1,6 @@
 import type { BatchItemStatus } from '~/agents/batch';
+import type { FontFamily } from '~/state/font_families';
+import { fontsForScript, parseFontFamily } from '~/state/font_scripts';
 
 /**
  * Searching and grouping the batch list: a batch is "open" while it still asks for attention
@@ -14,10 +16,12 @@ export type SearchableBatchItem = {
   /** The akṣara in the Normal script (shared across scripts) */
   text_key: string;
   script_id: number;
+  font_family?: FontFamily;
 };
 
 export type SearchableBatch = {
   title: string;
+  font_family?: FontFamily | null;
   cancelled_at: Date | string | null;
   queued: number;
   running: number;
@@ -106,4 +110,63 @@ export function batchScripts(batches: readonly SearchableBatch[]): { id: number;
     }
   }
   return [...counts].sort((a, b) => a[0] - b[0]).map(([id, count]) => ({ id, count }));
+}
+
+/** The font filter of the batch list (only active when narrowed to one script). */
+export type FontFilter = FontFamily | 'all';
+
+export const parseFontFilter = (value: string | null): FontFilter => {
+  if (!value || value === 'all') return 'all';
+  return parseFontFamily(value) ?? 'all';
+};
+
+/**
+ * Does this batch draw in `font` (for single-font batches, its `font_family`; for legacy
+ * mixed-font batches, any item of `script` drawn in `font`)?
+ */
+export function batchHasFont(
+  batch: SearchableBatch,
+  font: FontFilter,
+  script: ScriptFilter = 'all'
+): boolean {
+  if (font === 'all') return true;
+  if (batch.font_family !== undefined && batch.font_family !== null) {
+    return batch.font_family === font;
+  }
+  return batch.items.some(
+    (item) => (script === 'all' || item.script_id === script) && item.font_family === font
+  );
+}
+
+/**
+ * Fonts available for `script` (in the script's configured order, plus any legacy font still
+ * present on its batches), each with how many batches of that script draw in it.
+ */
+export function batchFontsForScript(
+  batches: readonly SearchableBatch[],
+  script: number
+): { font: FontFamily; count: number }[] {
+  const inScript = batches.filter((batch) => batchHasScript(batch, script));
+  const scriptFonts = fontsForScript(script);
+  const extras = new Set<FontFamily>();
+  for (const batch of inScript) {
+    if (batch.font_family && !scriptFonts.includes(batch.font_family)) {
+      extras.add(batch.font_family);
+    } else if (batch.font_family === null) {
+      for (const item of batch.items) {
+        if (
+          item.script_id === script &&
+          item.font_family &&
+          !scriptFonts.includes(item.font_family)
+        ) {
+          extras.add(item.font_family);
+        }
+      }
+    }
+  }
+  const ordered: FontFamily[] = [...scriptFonts, ...extras];
+  return ordered.map((font) => ({
+    font,
+    count: inScript.filter((batch) => batchHasFont(batch, font, script)).length
+  }));
 }

@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
+import type { FontFamily } from '~/state/font_families';
 import {
+  batchFontsForScript,
   batchGroup,
+  batchHasFont,
   batchHasScript,
   batchScripts,
   matchBatch,
+  parseFontFilter,
   parseScriptFilter,
   searchWords,
   type SearchableBatch,
@@ -124,5 +128,64 @@ describe('script filter', () => {
     expect(parseScriptFilter(null)).toBe('all');
     expect(parseScriptFilter('x')).toBe('all');
     expect(parseScriptFilter('0')).toBe('all');
+  });
+});
+
+describe('font filter', () => {
+  const SANS: FontFamily = 'Noto_Sans_Devanagari';
+  const ADOBE: FontFamily = 'Adobe_Devanagari';
+  const TELUGU: FontFamily = 'Noto_Sans_Telugu';
+
+  const mkItem = (id: number, script_id: number, font_family: FontFamily): SearchableBatchItem => ({
+    text_gesture_id: id,
+    status: 'applied',
+    text: 'क',
+    text_key: 'ka',
+    script_id,
+    font_family
+  });
+  const mkBatch = (
+    font_family: FontFamily | null,
+    items: SearchableBatchItem[]
+  ): SearchableBatch => ({
+    title: 'b',
+    font_family,
+    cancelled_at: null,
+    queued: 0,
+    running: 0,
+    proposed: 0,
+    failed: 0,
+    no_proposal: 0,
+    items
+  });
+
+  const devSans = mkBatch(SANS, [mkItem(1, 1, SANS)]);
+  const devAdobe = mkBatch(ADOBE, [mkItem(2, 1, ADOBE)]);
+  const legacyMixed = mkBatch(null, [mkItem(3, 1, SANS), mkItem(4, 2, TELUGU)]);
+  const teluguOnly = mkBatch(TELUGU, [mkItem(5, 2, TELUGU)]);
+
+  it('parses stored font filters safely', () => {
+    expect(parseFontFilter('all')).toBe('all');
+    expect(parseFontFilter(null)).toBe('all');
+    expect(parseFontFilter('Arial')).toBe('all');
+    expect(parseFontFilter(ADOBE)).toBe(ADOBE);
+  });
+
+  it('matches single-font and legacy mixed-font batches accurately', () => {
+    expect(batchHasFont(devSans, 'all', 1)).toBe(true);
+    expect(batchHasFont(devSans, SANS, 1)).toBe(true);
+    expect(batchHasFont(devSans, ADOBE, 1)).toBe(false);
+    expect(batchHasFont(legacyMixed, SANS, 1)).toBe(true);
+    expect(batchHasFont(legacyMixed, TELUGU, 1)).toBe(false);
+    expect(batchHasFont(legacyMixed, TELUGU, 2)).toBe(true);
+  });
+
+  it('lists only the script’s fonts in configured order with accurate counts', () => {
+    expect(batchFontsForScript([devSans, devAdobe, legacyMixed, teluguOnly], 1)).toEqual([
+      { font: 'Noto_Sans_Devanagari', count: 2 },
+      { font: 'Adobe_Devanagari', count: 1 },
+      { font: 'Noto_Serif_Devanagari', count: 0 },
+      { font: 'Nirmala_UI', count: 0 }
+    ]);
   });
 });

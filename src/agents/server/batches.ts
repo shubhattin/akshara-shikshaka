@@ -31,6 +31,7 @@ import {
   AGENT_FUNCTION_MAX_SECONDS,
   BATCH_RETRIES,
   STALE_RUN_MS,
+  normalizeBatchReuseConfig,
   signTransferToolCallId,
   type BatchItemStatus,
   type create_batch_input_schema
@@ -212,6 +213,7 @@ export const createBatch = Effect.fn('batches.create')(function* (
         prompt: input.prompt,
         reference: input.reference,
         font_family: input.font_family,
+        reuse_config: input.reuse_config ? normalizeBatchReuseConfig(input.reuse_config) : null,
         parallelism: input.parallelism
       })
       .returning()
@@ -384,6 +386,7 @@ export const runBatchItem = Effect.fn('batches.run_item')(function* (
       Effect.map((latest) => savedRevision(latest) !== savedRevision(gesture))
     );
 
+    const reuseConfig = normalizeBatchReuseConfig(batch.reuse_config);
     // Conservative zero-LLM fast path for Expansions: reuse a saved donor's sign strokes
     // when base integrity, per-sign two-way ink match, and strict evaluateDraft all pass.
     if (
@@ -392,10 +395,11 @@ export const runBatchItem = Effect.fn('batches.run_item')(function* (
         reference: batch.reference,
         agentNotes: gesture.agent_notes,
         attempts: item.attempts,
-        chatId: item.chat_id
+        chatId: item.chat_id,
+        reuseConfig: batch.reuse_config
       })
     ) {
-      const transferred = yield* trySignTransferForGesture(gesture).pipe(
+      const transferred = yield* trySignTransferForGesture(gesture, reuseConfig).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning('Sign transfer failed; falling back to LLM', {
             gestureId: gesture.id,
@@ -442,7 +446,8 @@ export const runBatchItem = Effect.fn('batches.run_item')(function* (
       message,
       model,
       withClientStream: false,
-      endAtProposal: true
+      endAtProposal: true,
+      reuseBase: reuseConfig.reuse_base
     });
     // A cancel while the reply streams stops it (cancelBatch's stop may have landed before the
     // reply started, when there was nothing to stop yet).

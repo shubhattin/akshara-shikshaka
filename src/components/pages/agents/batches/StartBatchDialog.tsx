@@ -10,8 +10,10 @@ import {
   BATCH_REFERENCE_META,
   BATCH_REFERENCES,
   DEFAULT_BATCH_PROMPT,
+  DEFAULT_BATCH_REUSE_CONFIG,
   MAX_BATCH_GESTURES,
-  type BatchReference
+  type BatchReference,
+  type BatchReuseConfig
 } from '~/agents/batch';
 import { matchesCategory, type CategoryFilter } from '~/agents/gesture_review';
 import { AGENT_KIND_META } from '~/agents/agent_kinds';
@@ -47,6 +49,7 @@ import { FilterSelect, type FilterOption } from '../gesture_hub/FilterSelect';
 import { FontPill } from '../gesture_hub/FontPill';
 import { batchFontChoice, batchFontHint, strokesInFont } from './batch_fonts';
 import { buildPickerLayout } from './batch_picker_groups';
+import { BatchReusePanel, sanitizeBatchReuseConfig } from './BatchReusePanel';
 
 type PickerGesture =
   inferRouterOutputs<AppRouter>['agents']['batch_picker_gestures']['gestures'][number];
@@ -229,6 +232,7 @@ export function StartBatchDialog({
   const [prompt, setPrompt] = useState(DEFAULT_BATCH_PROMPT);
   const [reference, setReference] = useState<BatchReference>('none');
   const [parallelism, setParallelism] = useState<number>(BATCH_PARALLELISM.default);
+  const [reuseConfig, setReuseConfig] = useState<BatchReuseConfig>(DEFAULT_BATCH_REUSE_CONFIG);
 
   const picker_q = useQuery(
     trpc.agents.batch_picker_gestures.queryOptions(undefined, { enabled: open })
@@ -277,20 +281,27 @@ export function StartBatchDialog({
     [all, selectedSet, font]
   );
   // deferred together: the font follows the selection
-  const coverageInput = useDeferredValue(
+  const reusePreviewInput = useDeferredValue(
     useMemo(
       () => ({
         gesture_ids: selectedIds.slice(0, MAX_BATCH_GESTURES),
-        font_family: font ?? undefined
+        font_family: font
       }),
       [selectedIds, font]
     )
   );
 
-  const base_q = useQuery(
-    trpc.agents.batch_base_coverage.queryOptions(coverageInput, {
-      enabled: open && coverageInput.gesture_ids.length > 0 && !!coverageInput.font_family
-    })
+  const reuse_q = useQuery(
+    trpc.agents.batch_reuse_preview.queryOptions(
+      {
+        gesture_ids: reusePreviewInput.gesture_ids,
+        font_family: reusePreviewInput.font_family ?? 'Noto_Sans_Devanagari'
+      },
+      {
+        enabled:
+          open && reusePreviewInput.gesture_ids.length > 0 && reusePreviewInput.font_family !== null
+      }
+    )
   );
 
   const create_mut = useMutation(
@@ -398,7 +409,12 @@ export function StartBatchDialog({
       prompt: trimmedPrompt,
       reference,
       parallelism: clampedParallelism,
-      title: trimmedTitle
+      title: trimmedTitle,
+      reuse_config: sanitizeBatchReuseConfig({
+        config: reuseConfig,
+        reference,
+        preview: reuse_q.data
+      })
     });
   };
 
@@ -584,10 +600,6 @@ export function StartBatchDialog({
                 </div>
               )}
             </div>
-
-            {base_q.data && base_q.data.needs_base > 0 ? (
-              <BaseCoverageNote {...base_q.data} />
-            ) : null}
           </div>
 
           {/* Right: Run settings */}
@@ -663,6 +675,18 @@ export function StartBatchDialog({
                 ))}
               </RadioGroup>
             </div>
+
+            {selectedIds.length > 0 ? (
+              <BatchReusePanel
+                font={font}
+                preview={reuse_q.data}
+                loading={reuse_q.isPending}
+                reference={reference}
+                prompt={prompt}
+                config={reuseConfig}
+                onChange={setReuseConfig}
+              />
+            ) : null}
           </div>
         </div>
 
@@ -686,42 +710,5 @@ export function StartBatchDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
-  );
-}
-
-/**
- * Akṣaras built on a base (का on क) reuse the base's strokes when it has some; the rest are
- * traced from the glyph alone.
- */
-function BaseCoverageNote({
-  with_base,
-  needs_base,
-  missing
-}: {
-  with_base: number;
-  needs_base: number;
-  missing: string[];
-}) {
-  const all = with_base === needs_base;
-  return (
-    <p
-      className={
-        all
-          ? 'rounded-md bg-emerald-50 px-3 py-1.5 text-xs text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
-          : 'rounded-md bg-amber-50 px-3 py-1.5 text-xs text-amber-800 dark:bg-amber-950/40 dark:text-amber-300'
-      }
-    >
-      {with_base} of {needs_base} akṣaras with a sign (का on क) will build on their base’s strokes.
-      {all ? null : (
-        <>
-          {' '}
-          Missing bases:{' '}
-          <span className="font-medium">
-            {missing.slice(0, 12).join(' ')}
-            {missing.length > 12 ? ` +${missing.length - 12}` : ''}
-          </span>
-        </>
-      )}
-    </p>
   );
 }

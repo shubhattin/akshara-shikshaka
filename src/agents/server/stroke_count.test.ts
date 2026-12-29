@@ -32,6 +32,7 @@ describe('copy revisions', () => {
     const [query] = db.queries;
     expect(query?.operation).toBe('agents.find_base_gesture');
     expect(excludesCopies(query!.sql)).toBe(true);
+    expect(query!.sql).toContain(`"text_gesture_variants"."font_family" =`);
   });
 
   it('does not count an unedited copy as base coverage', async () => {

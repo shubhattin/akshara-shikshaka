@@ -47,7 +47,7 @@ export function splitAkshara(text: string): AksharaSplit | null {
  * without trailing marks (a bare consonant, a conjunct, a digit).
  */
 export function baseTexts(text: string): string[] {
-  const chars = Array.from(text);
+  const chars = Array.from(text.normalize('NFC'));
   const out: string[] = [];
   while (chars.length > 1 && MARK.test(chars.at(-1)!)) {
     chars.pop();

@@ -11,6 +11,7 @@ import { Skeleton } from '~/components/ui/skeleton';
 import { Tabs, TabsList, TabsTrigger } from '~/components/ui/tabs';
 import { useStoredValue } from '~/hooks/use_stored_value';
 import { cn } from '~/lib/utils';
+import { fontLabel } from '~/state/font_scripts';
 import { get_script_from_id } from '~/state/lang_list';
 import type { inferRouterOutputs } from '@trpc/server';
 import { FilterSelect, type FilterOption } from '../gesture_hub/FilterSelect';
@@ -21,10 +22,13 @@ import { useReviewDialog } from '../review/ReviewDialogContext';
 import { BatchProgress } from './BatchProgress';
 import { formatUsd } from './batch_format';
 import {
+  batchFontsForScript,
   batchGroup,
+  batchHasFont,
   batchHasScript,
   batchScripts,
   matchBatch,
+  parseFontFilter,
   parseScriptFilter,
   type BatchGroup
 } from './batch_search';
@@ -37,6 +41,7 @@ type ListFilter = BatchGroup | 'all';
 
 const FILTER_KEY = 'agent_batch_list_filter';
 const SCRIPT_KEY = 'agent_batch_list_script';
+const FONT_KEY = 'agent_batch_list_font';
 /** Akṣaras shown on a card before "+N" */
 const PREVIEW_ITEMS = 18;
 
@@ -224,6 +229,7 @@ export function BatchList() {
   const [storedFilter, storeFilter] = useStoredValue(FILTER_KEY);
   const filter: ListFilter = isFilter(storedFilter) ? storedFilter : 'open';
   const [storedScript, storeScript] = useStoredValue(SCRIPT_KEY);
+  const [storedFont, storeFont] = useStoredValue(FONT_KEY);
   const scripts = batchScripts(batches);
   const chosen = parseScriptFilter(storedScript);
   // a script no batch has any more: every batch
@@ -233,8 +239,30 @@ export function BatchList() {
     ...scripts.map((s) => ({ value: String(s.id), label: scriptName(s.id), count: s.count }))
   ];
 
-  const searched = batches
-    .filter((batch) => batchHasScript(batch, script))
+  const scriptBatches = batches.filter((batch) => batchHasScript(batch, script));
+  const scriptFonts = script === 'all' ? [] : batchFontsForScript(scriptBatches, script);
+  const chosenFont = parseFontFilter(storedFont);
+  const font =
+    script !== 'all' && scriptFonts.some((entry) => entry.font === chosenFont) ? chosenFont : 'all';
+  const fontOptions: FilterOption[] =
+    script === 'all'
+      ? []
+      : [
+          { value: 'all', label: 'All fonts', count: scriptBatches.length },
+          ...scriptFonts.map((entry) => ({
+            value: entry.font,
+            label: fontLabel(entry.font),
+            count: entry.count
+          }))
+        ];
+
+  const handleScriptChange = (next: string) => {
+    storeScript(next);
+    storeFont('all');
+  };
+
+  const searched = scriptBatches
+    .filter((batch) => batchHasFont(batch, font, script))
     .map((batch) => ({ batch, match: matchBatch(batch, tokens), group: batchGroup(batch) }))
     .filter((row) => row.match.matches);
   const counts = {
@@ -244,7 +272,12 @@ export function BatchList() {
   };
   const shown = searched.filter((row) => filter === 'all' || row.group === filter);
   const otherFilter: BatchGroup = filter === 'completed' ? 'open' : 'completed';
-  const inScript = script === 'all' ? '' : ` in ${scriptName(script)}`;
+  const inScope =
+    script === 'all'
+      ? ''
+      : font === 'all'
+        ? ` in ${scriptName(script)}`
+        : ` in ${scriptName(script)} (${fontLabel(font)})`;
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -270,8 +303,11 @@ export function BatchList() {
               label="Script"
               value={String(script)}
               options={scriptOptions}
-              onChange={storeScript}
+              onChange={handleScriptChange}
             />
+            {script !== 'all' ? (
+              <FilterSelect label="Font" value={font} options={fontOptions} onChange={storeFont} />
+            ) : null}
             <Tabs value={filter} onValueChange={(value) => storeFilter(String(value))}>
               <TabsList>
                 <TabsTrigger value="open">
@@ -314,7 +350,7 @@ export function BatchList() {
             </div>
           ) : shown.length === 0 ? (
             <div className="flex flex-col items-center gap-2 py-12 text-center text-sm text-muted-foreground">
-              <p>{emptyMessage({ query: query.trim(), filter, script: inScript })}</p>
+              <p>{emptyMessage({ query: query.trim(), filter, script: inScope })}</p>
               {filter !== 'all' && counts[otherFilter] > 0 ? (
                 <Button size="sm" variant="outline" onClick={() => storeFilter(otherFilter)}>
                   Show {counts[otherFilter]} {otherFilter}

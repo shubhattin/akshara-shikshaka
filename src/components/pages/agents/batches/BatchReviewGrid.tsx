@@ -350,7 +350,7 @@ function ReviewTile({
           className="ml-auto inline-flex shrink-0 items-center gap-0.5 text-[10.5px] text-muted-foreground tabular-nums"
           title={
             review.isTransfer
-              ? `Zero-LLM sign transfer · ${review.proposed.length} strokes`
+              ? `${row.proposal.summary} · ${review.proposed.length} strokes`
               : `LLM trace · ${review.proposed.length} strokes`
           }
         >

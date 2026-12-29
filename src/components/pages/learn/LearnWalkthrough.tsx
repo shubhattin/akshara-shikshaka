@@ -52,7 +52,9 @@ const AttentionDot = ({ className }: { className?: string }) => (
 /**
  * Launches the interactive /learn walkthrough.
  * - `inline`: light-blue pill that sits inside the control dock (desktop).
- * - `floating`: fixed bottom-right action button (mobile / tablet), so it never takes a full row.
+ * - `icon`: the same without its text, for the narrow dock of phones, where a floating button would
+ *   cover the practice canvas or the next-lesson button.
+ * - `floating`: fixed bottom-right action button (tablet), so it never takes a full row.
  */
 export const LearnWalkthroughTrigger = ({
   onStart,
@@ -61,7 +63,7 @@ export const LearnWalkthroughTrigger = ({
   className
 }: {
   onStart: () => void;
-  variant: 'inline' | 'floating';
+  variant: 'inline' | 'icon' | 'floating';
   hidden?: boolean;
   className?: string;
 }) => {
@@ -100,21 +102,23 @@ export const LearnWalkthroughTrigger = ({
     );
   }
 
+  const iconOnly = variant === 'icon';
   return (
     <button
       type="button"
       onClick={start}
       aria-label="Open the quick guide to this page"
       className={cn(
-        'relative inline-flex h-10 shrink-0 items-center gap-2 rounded-xl border border-sky-300/90 bg-linear-to-br from-sky-50 to-cyan-50 pr-3.5 pl-2 text-sm font-semibold text-sky-800 shadow-xs shadow-sky-600/10 transition-colors outline-none hover:border-sky-400 hover:from-sky-100 hover:to-cyan-100 focus-visible:ring-3 focus-visible:ring-sky-300/70',
+        'relative inline-flex h-10 shrink-0 items-center gap-2 rounded-xl border border-sky-300/90 bg-linear-to-br from-sky-50 to-cyan-50 text-sm font-semibold text-sky-800 shadow-xs shadow-sky-600/10 transition-colors outline-none hover:border-sky-400 hover:from-sky-100 hover:to-cyan-100 focus-visible:ring-3 focus-visible:ring-sky-300/70',
         'dark:border-sky-400/40 dark:from-sky-400/15 dark:to-cyan-400/10 dark:text-sky-200 dark:shadow-none dark:hover:border-sky-300/60 dark:hover:from-sky-400/25 dark:hover:to-cyan-400/15 dark:focus-visible:ring-sky-400/40',
+        iconOnly ? 'w-10 justify-center' : 'pr-3.5 pl-2',
         className
       )}
     >
       <span className="flex size-6.5 items-center justify-center rounded-lg bg-linear-to-br from-sky-400 to-cyan-500 text-white shadow-xs shadow-sky-500/30 dark:from-sky-400 dark:to-cyan-500">
         <CircleHelp className="size-4" strokeWidth={2.4} />
       </span>
-      <span>Guide</span>
+      {iconOnly ? null : <span>Guide</span>}
       {!seen ? <AttentionDot className="-top-1 -right-1" /> : null}
     </button>
   );

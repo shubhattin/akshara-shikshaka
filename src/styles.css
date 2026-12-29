@@ -11,6 +11,8 @@
 }
 
 @custom-variant dark (&:is(.dark *));
+/* Room for a larger layout above the fold: on /learn, the whole practice canvas still fits. */
+@custom-variant tall (@media (min-height: 900px));
 
 :root {
   --background: oklch(0.9842 0.0034 247.8575);

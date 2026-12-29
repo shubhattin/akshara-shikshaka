@@ -681,6 +681,8 @@ export function StartBatchDialog({
                 font={font}
                 preview={reuse_q.data}
                 loading={reuse_q.isPending}
+                error={reuse_q.isError ? reuse_q.error.message : null}
+                onRetry={() => void reuse_q.refetch()}
                 reference={reference}
                 prompt={prompt}
                 config={reuseConfig}

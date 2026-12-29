@@ -59,7 +59,8 @@ export async function handleSteer(request: Request): Promise<Response> {
         chatId: prepared.chatId,
         message: prepared.message,
         model: prepared.model,
-        withClientStream: false
+        withClientStream: false,
+        reuseBase: prepared.reuseBase
       });
       yield* enqueueBackground(() =>
         turn.done.then((outcome) => {

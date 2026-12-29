@@ -365,19 +365,18 @@ export const runBatchItem = Effect.fn('batches.run_item')(function* (
     }
     return { item_id: itemId, status: 'skipped' as const };
   }
-  const batch = yield* findBatch(item.batch_id);
-
   const finish = (status: BatchItemStatus, set: Partial<typeof agent_batch_items.$inferInsert>) =>
     updateItem(item.id, { status, finished_at: new Date(), ...set }).pipe(
       Effect.as({ item_id: item.id, status })
     );
 
-  if (batch.cancelled_at) return yield* finish('cancelled', { error: 'The batch was cancelled' });
-  if (batch.budget_usd !== null && (yield* batchSpent(batch.id, item.id)) >= batch.budget_usd) {
-    return yield* finish('cancelled', { error: 'The batch reached its budget' });
-  }
-
   return yield* Effect.gen(function* () {
+    const batch = yield* findBatch(item.batch_id);
+    if (batch.cancelled_at) return yield* finish('cancelled', { error: 'The batch was cancelled' });
+    if (batch.budget_usd !== null && (yield* batchSpent(batch.id, item.id)) >= batch.budget_usd) {
+      return yield* finish('cancelled', { error: 'The batch reached its budget' });
+    }
+
     const gesture = yield* getGestureForAgent(item.text_gesture_id, item.font_family);
     const strokes = gesture.gestures.filter((stroke) => stroke.points.length > 0).length;
     yield* updateItem(item.id, { based_on_revision: savedRevision(gesture) });

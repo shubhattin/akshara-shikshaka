@@ -178,8 +178,8 @@ export const startAgentTurn = Effect.fn('agents.start_turn')(function* (input: {
     chat.agent_kind,
     () => known,
     focus,
-    input.endAtProposal ?? false,
-    input.reuseBase ?? true
+    input.endAtProposal,
+    input.reuseBase
   );
 
   const validatedIncoming = yield* Effect.tryPromise({

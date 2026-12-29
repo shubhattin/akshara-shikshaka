@@ -44,10 +44,14 @@ export type ScriptSignPreview = {
   sign: string;
   /** Selected signed gestures eligible for transfer (trusted base, no notes, not previously rejected) */
   eligible_count: number;
+  /** Gesture ids of eligible targets for this sign (used to exclude self-donors per target) */
+  eligible_ids: number[];
   /** All selected gestures carrying this sign (including skipped ones) */
   selected_count: number;
-  /** Typical target font_size for this sign in the selection (used to order donors accurately) */
+  /** Typical target font_size for this sign in the selection (used to order donors) */
   target_font_size: number;
+  /** True when selected targets for this sign have more than one distinct font_size */
+  mixed_font_sizes: boolean;
   /** All valid same-font trusted donors for this sign, in default priority order */
   donors: SignDonorOption[];
 };
@@ -200,7 +204,7 @@ function computeTransferPreview(input: {
   let skipped_prior_rejection = 0;
 
   type SignBucket = {
-    selected_count: number;
+    selected_ids: number[];
     eligible_ids: number[];
     target_font_sizes: number[];
   };
@@ -213,11 +217,11 @@ function computeTransferPreview(input: {
 
     const signMap = perScript.get(g.script_id) ?? new Map<string, SignBucket>();
     const bucket = signMap.get(parts.sign) ?? {
-      selected_count: 0,
+      selected_ids: [],
       eligible_ids: [],
       target_font_sizes: []
     };
-    bucket.selected_count++;
+    bucket.selected_ids.push(g.id);
     const defaultSize = newGlyphForScript(g.script_id)?.font_size ?? 15;
     bucket.target_font_sizes.push(g.font_size ?? defaultSize);
     signMap.set(parts.sign, bucket);
@@ -242,12 +246,14 @@ function computeTransferPreview(input: {
         .sort(([a], [b]) => compareSigns(a, b))
         .map(([sign, bucket]) => {
           const rawDonors = donorsByScriptSign.get(`${script_id}|${sign}`) ?? [];
-          const singleTargetId = bucket.eligible_ids.length === 1 ? bucket.eligible_ids[0] : null;
+          // A gesture cannot transfer from itself: omit a donor when it is the only selected target.
+          const singleSelectedId = bucket.selected_ids.length === 1 ? bucket.selected_ids[0] : null;
           const usable =
-            singleTargetId === null
+            singleSelectedId === null
               ? rawDonors
-              : rawDonors.filter((donor) => donor.gesture_id !== singleTargetId);
+              : rawDonors.filter((donor) => donor.gesture_id !== singleSelectedId);
           const targetFontSize = median(bucket.target_font_sizes);
+          const mixedFontSizes = new Set(bucket.target_font_sizes).size > 1;
           const { ordered } = rankSignDonors(usable, {
             scriptId: script_id,
             sign,
@@ -256,8 +262,10 @@ function computeTransferPreview(input: {
           return {
             sign,
             eligible_count: bucket.eligible_ids.length,
-            selected_count: bucket.selected_count,
+            eligible_ids: bucket.eligible_ids,
+            selected_count: bucket.selected_ids.length,
             target_font_size: targetFontSize,
+            mixed_font_sizes: mixedFontSizes,
             donors: ordered
           };
         });

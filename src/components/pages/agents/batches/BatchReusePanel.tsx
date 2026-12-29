@@ -1,6 +1,7 @@
-import { RotateCcwIcon, SparklesIcon, ZapIcon } from 'lucide-react';
+import { RotateCcwIcon, SparklesIcon, TriangleAlertIcon, ZapIcon } from 'lucide-react';
 import {
   DEFAULT_BATCH_PROMPT,
+  normalizeBatchReuseConfig,
   rankSignDonors,
   signDonorKey,
   type BatchReference,
@@ -35,6 +36,8 @@ const scriptName = (id: number) => get_script_from_id(id) ?? String(id);
 
 /**
  * Strip overrides that no longer apply to the current selection/font before submitting `create_batch`.
+ * When `preview` is unavailable (still loading or errored), keep the admin's explicit overrides
+ * intact so they are never silently dropped — runtime ignores donors that do not apply.
  */
 export function sanitizeBatchReuseConfig(input: {
   config: BatchReuseConfig;
@@ -47,7 +50,10 @@ export function sanitizeBatchReuseConfig(input: {
     reuse_base: config.reuse_base,
     sign_transfer: signTransfer
   };
-  if (!signTransfer || !preview) return out;
+  if (!signTransfer) return out;
+  if (!preview) {
+    return normalizeBatchReuseConfig({ ...config, sign_transfer: true });
+  }
 
   const preferredBases: Record<string, string> = {};
   const signDonors: Record<string, number | null> = {};
@@ -82,17 +88,40 @@ export function formatBatchReuseSummary(
   const basePart = config.reuse_base ? 'Base reuse: on' : 'Base reuse: off';
   if (!config.sign_transfer) return `${basePart} · Sign transfer: off`;
   const parts: string[] = [];
-  const bases = Object.values(config.preferred_donor_bases ?? {});
-  if (bases.length > 0) parts.push(`prefer ${bases.join(', ')}`);
+  const baseEntries = Object.entries(config.preferred_donor_bases ?? {});
+  if (baseEntries.length > 0) {
+    const formatted =
+      baseEntries.length === 1
+        ? baseEntries[0]![1]
+        : baseEntries.map(([sid, base]) => `${scriptName(Number(sid))}: ${base}`).join(', ');
+    parts.push(`prefer ${formatted}`);
+  }
   const overrideEntries = Object.entries(config.sign_donors ?? {});
   if (overrideEntries.length > 0) {
     const disabled = overrideEntries.filter(([, v]) => v === null).length;
-    const pinned = overrideEntries.length - disabled;
-    if (pinned > 0) parts.push(`${pinned} pinned ${pinned === 1 ? 'sign' : 'signs'}`);
+    const preferred = overrideEntries.length - disabled;
+    if (preferred > 0) parts.push(`${preferred} try-first ${preferred === 1 ? 'sign' : 'signs'}`);
     if (disabled > 0) parts.push(`${disabled} LLM-only`);
   }
   const detail = parts.length > 0 ? ` (${parts.join(', ')})` : '';
   return `${basePart} · Sign transfer: on${detail}`;
+}
+
+function signChipTooltip(input: {
+  label: string;
+  disabled: boolean;
+  primaryText: string | undefined;
+  sizeVaries: boolean;
+  hasFallbacks: boolean;
+}): string {
+  const { label, disabled, primaryText, sizeVaries, hasFallbacks } = input;
+  if (disabled) return `${label}: sign transfer disabled (will use LLM)`;
+  const verb = sizeVaries ? 'typically tries' : 'tries';
+  const sizeNote = sizeVaries ? ' (varies by target font size)' : '';
+  const fallbackNote = hasFallbacks
+    ? ', then other same-font donors (up to 3 extractable) before LLM'
+    : ' (falls back to LLM if geometry does not fit)';
+  return `${label}: ${verb} ${primaryText} first${sizeNote}${fallbackNote}`;
 }
 
 function SignDonorChip({
@@ -139,11 +168,30 @@ function SignDonorChip({
   });
   const activePrimary = activeRanked.ordered[0];
 
-  const selectValue =
-    override === null ? NONE_VALUE : override !== undefined ? String(override) : AUTO_VALUE;
+  // Guard against stale numeric overrides after switching fonts/selections so raw ids never render.
+  const validOverride =
+    override === null
+      ? null
+      : override !== undefined && signPreview.donors.some((d) => d.gesture_id === override)
+        ? override
+        : undefined;
 
-  const isExplicit = override !== undefined;
-  const fallbackCount = Math.max(0, activeRanked.ordered.length - 1);
+  const selectValue =
+    validOverride === null
+      ? NONE_VALUE
+      : validOverride !== undefined
+        ? String(validOverride)
+        : AUTO_VALUE;
+
+  const isExplicit = validOverride !== undefined;
+  const preferredBaseSet = Boolean(config.preferred_donor_bases?.[String(scriptId)]);
+  const tooltip = signChipTooltip({
+    label,
+    disabled: activeRanked.disabled,
+    primaryText: activePrimary?.text,
+    sizeVaries: signPreview.mixed_font_sizes && !isExplicit && !preferredBaseSet,
+    hasFallbacks: activeRanked.ordered.length > 1
+  });
 
   const items = [
     { value: AUTO_VALUE, label: `${label} ← ${autoPrimary.text}` },
@@ -153,14 +201,6 @@ function SignDonorChip({
     })),
     { value: NONE_VALUE, label: `${label} · LLM` }
   ];
-
-  const tooltip = activeRanked.disabled
-    ? `${label}: sign transfer disabled (will use LLM)`
-    : `${label}: tries ${activePrimary?.text} first${
-        fallbackCount > 0
-          ? `, then up to ${fallbackCount} other same-font ${fallbackCount === 1 ? 'donor' : 'donors'} before LLM`
-          : ' (falls back to LLM if geometry does not fit)'
-      }`;
 
   return (
     <Select
@@ -177,17 +217,20 @@ function SignDonorChip({
     >
       <SelectTrigger
         size="sm"
-        aria-label={`Donor for ${label}`}
+        aria-label={`Donor for ${label}${isExplicit ? ' (custom)' : ''}`}
         title={tooltip}
         className={cn(
           'h-7 w-auto min-w-0 gap-1 rounded-md px-2 text-xs',
-          override === null
+          validOverride === null
             ? 'border-border/70 text-muted-foreground'
             : isExplicit
-              ? 'border-primary/60 bg-primary/8 text-foreground'
+              ? 'border-primary/60 bg-primary/8 font-medium text-foreground'
               : 'border-emerald-500/40 bg-emerald-500/5 text-foreground'
         )}
       >
+        {isExplicit && validOverride !== null ? (
+          <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-primary" />
+        ) : null}
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
@@ -228,7 +271,12 @@ function ScriptDonorControls({
   onChange: (next: BatchReuseConfig) => void;
 }) {
   const scriptKey = String(script.script_id);
-  const preferredBase = config.preferred_donor_bases?.[scriptKey] ?? AUTO_VALUE;
+  const rawPreferredBase = config.preferred_donor_bases?.[scriptKey];
+  // Guard against stale preferred bases when switching fonts/selections.
+  const preferredBase =
+    rawPreferredBase && script.donor_bases.some((b) => b.base === rawPreferredBase)
+      ? rawPreferredBase
+      : AUTO_VALUE;
 
   const baseItems = [
     { value: AUTO_VALUE, label: 'Auto (closest size / earliest)' },
@@ -279,7 +327,11 @@ function ScriptDonorControls({
           <Select items={baseItems} value={preferredBase} onValueChange={setPreferredBase}>
             <SelectTrigger
               size="sm"
-              aria-label="Prefer donor base"
+              aria-label={
+                multiScript
+                  ? `Prefer donor from (${scriptName(script.script_id)})`
+                  : 'Prefer donor from'
+              }
               className="h-7 min-w-44 text-xs"
             >
               <SelectValue />
@@ -399,7 +451,7 @@ function BaseReuseSection({
   );
 }
 
-function summarizeTransferCounts(
+export function summarizeTransferCounts(
   transfer: BatchReusePreview['transfer'],
   config: BatchReuseConfig
 ) {
@@ -408,16 +460,22 @@ function summarizeTransferCounts(
   let disabledBySignCount = 0;
   for (const script of transfer.scripts) {
     for (const s of script.signs) {
-      if (s.eligible_count === 0) continue;
+      if (s.eligible_ids.length === 0) continue;
       const ranked = rankSignDonors(s.donors, {
         scriptId: script.script_id,
         sign: s.sign,
         targetFontSize: s.target_font_size,
         config
       });
-      if (ranked.disabled) disabledBySignCount += s.eligible_count;
-      else if (ranked.ordered.length > 0) readyToTransfer += s.eligible_count;
-      else noDonorCount += s.eligible_count;
+      if (ranked.disabled) {
+        disabledBySignCount += s.eligible_ids.length;
+        continue;
+      }
+      // Count per target excluding self, matching runtime `ne(text_gestures.id, target.id)`.
+      for (const targetId of s.eligible_ids) {
+        if (ranked.ordered.some((donor) => donor.gesture_id !== targetId)) readyToTransfer++;
+        else noDonorCount++;
+      }
     }
   }
   const skipReasons: string[] = [];
@@ -494,8 +552,13 @@ function SignTransferSection({
           ) : null}
 
           {customPrompt ? (
-            <p className="text-[11px] text-muted-foreground">
-              Custom prompt applies to gestures that run through the LLM.
+            <p className="flex items-start gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/8 px-2 py-1.5 text-[11px] text-amber-800 dark:text-amber-300">
+              <TriangleAlertIcon className="size-3.5 shrink-0 translate-y-px" />
+              <span>
+                Custom prompt active: eligible items will still try zero-LLM sign transfer first;
+                your prompt applies to items that run through the LLM. Toggle off above to run
+                everything through the LLM.
+              </span>
             </p>
           ) : null}
 
@@ -526,6 +589,8 @@ export function BatchReusePanel({
   font,
   preview,
   loading,
+  error,
+  onRetry,
   reference,
   prompt,
   config,
@@ -534,12 +599,26 @@ export function BatchReusePanel({
   font: FontFamily | null;
   preview: BatchReusePreview | undefined;
   loading: boolean;
+  error?: string | null;
+  onRetry?: () => void;
   reference: BatchReference;
   prompt: string;
   config: BatchReuseConfig;
   onChange: (next: BatchReuseConfig) => void;
 }) {
   if (!font) return null;
+  if (error && !preview) {
+    return (
+      <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/5 p-3 text-xs text-amber-800 dark:text-amber-300">
+        <span>Could not load part-reuse preview ({error}).</span>
+        {onRetry ? (
+          <Button type="button" size="xs" variant="outline" onClick={onRetry}>
+            Retry
+          </Button>
+        ) : null}
+      </div>
+    );
+  }
   if (loading && !preview) {
     return (
       <div className="flex flex-col gap-2 rounded-xl border border-border/70 p-3">

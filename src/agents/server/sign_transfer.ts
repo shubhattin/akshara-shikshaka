@@ -36,7 +36,7 @@ const DONOR_FETCH_CHUNK = 3;
  * Bounded in-memory template cache keyed by donor+base variant ids & revisions (warm across a
  * batch). Variants, not gestures: every font of a gesture counts its own revisions.
  */
-const MAX_TEMPLATE_CACHE = 64;
+const MAX_TEMPLATE_CACHE = 256;
 const templateCache = new Map<string, SignTemplate | null>();
 
 function getCachedTemplate(key: string): SignTemplate | null | undefined {
@@ -275,9 +275,15 @@ export const trySignTransferForGesture = Effect.fn('agents.try_sign_transfer')(f
     offset += DONOR_FETCH_CHUNK
   ) {
     const chunk = chosenMeta.slice(offset, offset + DONOR_FETCH_CHUNK);
+    // Snapshot cached templates locally so concurrent eviction cannot turn a cache hit into missing_row.
+    const chunkTemplates = new Map<string, SignTemplate | null>();
     const uncachedIds = new Set<number>();
     for (const pair of chunk) {
-      if (getCachedTemplate(templateKey(pair)) === undefined) {
+      const key = templateKey(pair);
+      const cached = getCachedTemplate(key);
+      if (cached !== undefined) {
+        chunkTemplates.set(key, cached);
+      } else {
         uncachedIds.add(pair.donorTarget.variant_id);
         uncachedIds.add(pair.donorBase.variant_id);
       }
@@ -307,7 +313,9 @@ export const trySignTransferForGesture = Effect.fn('agents.try_sign_transfer')(f
           await yieldEventLoop();
           const { donorTarget: dtMeta, donorBase: dbMeta } = pair;
           const cacheKey = templateKey(pair);
-          let template = getCachedTemplate(cacheKey);
+          let template: SignTemplate | null | undefined = chunkTemplates.has(cacheKey)
+            ? chunkTemplates.get(cacheKey)
+            : getCachedTemplate(cacheKey);
           if (template === undefined) {
             const donorTarget = fullByVariant.get(dtMeta.variant_id);
             const donorBase = fullByVariant.get(dbMeta.variant_id);

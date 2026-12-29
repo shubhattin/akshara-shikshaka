@@ -203,6 +203,7 @@ function emptyMessage({
       ? `Nothing open${script}: every batch is reviewed.`
       : 'Nothing open: every batch is reviewed.';
   }
+  if (filter === 'all') return `No batches${script} yet.`;
   return `No completed batches${script} yet.`;
 }
 

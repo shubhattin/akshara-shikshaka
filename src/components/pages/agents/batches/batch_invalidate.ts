@@ -18,6 +18,7 @@ export function invalidateBatch(queryClient: QueryClient, trpc: TRPC, batchId: n
   void queryClient.invalidateQueries({ queryKey: trpc.agents.batch_picker_gestures.queryKey() });
   void queryClient.invalidateQueries({ queryKey: trpc.agents.sidebar_gestures.queryKey() });
   for (const filter of [
+    trpc.agents.batch_reuse_preview.pathFilter(),
     trpc.agents.get_gesture.pathFilter(),
     trpc.agents.list_revisions.pathFilter(),
     trpc.agents.gesture_review.pathFilter(),

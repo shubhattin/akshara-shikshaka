@@ -1,14 +1,23 @@
+import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { rankSignDonors, signDonorKey, type BatchReuseConfig } from '~/agents/batch';
+import {
+  batch_reuse_config_schema,
+  rankSignDonors,
+  signDonorKey,
+  type BatchReuseConfig
+} from '~/agents/batch';
 import {
   formatBatchReuseSummary,
-  sanitizeBatchReuseConfig
+  sanitizeBatchReuseConfig,
+  summarizeTransferCounts
 } from '~/components/pages/agents/batches/BatchReusePanel';
 import {
   computeBatchReusePreview,
   type ReusePreviewDrawnRow,
   type ReusePreviewSelectedRow
 } from './batch_reuse';
+import { recordingDatabase } from './fake_database';
+import { trySignTransferForGesture } from './sign_transfer';
 
 describe('rankSignDonors', () => {
   const donors = [
@@ -134,9 +143,103 @@ describe('computeBatchReusePreview', () => {
     });
     expect(preview.transfer.scripts[0]!.signs[0]!.donors.map((d) => d.text)).toEqual(['चा']);
   });
+
+  it('excludes self-only targets per target in readiness counts and flags mixed font sizes', () => {
+    const preview = computeBatchReusePreview({
+      selected: [
+        { id: 11, text: 'का', script_id: 1, agent_notes: '', font_size: 10 },
+        { id: 31, text: 'गा', script_id: 1, agent_notes: '', font_size: 20 }
+      ],
+      drawn: [
+        { id: 10, text: 'क', script_id: 1, font_size: 12, is_trusted: true },
+        { id: 11, text: 'का', script_id: 1, font_size: 12, is_trusted: true },
+        { id: 30, text: 'ग', script_id: 1, font_size: 12, is_trusted: true }
+      ],
+      rejectedTransferIds: new Set()
+    });
+    const signPreview = preview.transfer.scripts[0]!.signs[0]!;
+    expect(signPreview.mixed_font_sizes).toBe(true);
+    // Only गा can use का as donor; का itself has no other donor.
+    expect(
+      summarizeTransferCounts(preview.transfer, { reuse_base: true, sign_transfer: true })
+    ).toEqual({
+      readyToTransfer: 1,
+      skipReasons: ['1 with no saved donor']
+    });
+  });
+});
+
+describe('batch_reuse_config_schema bounds', () => {
+  it('rejects invalid keys, NUL characters, and oversized override maps', () => {
+    expect(
+      batch_reuse_config_schema.safeParse({
+        reuse_base: true,
+        sign_transfer: true,
+        preferred_donor_bases: { '1': 'च' },
+        sign_donors: { [signDonorKey(1, 'ं')]: null }
+      }).success
+    ).toBe(true);
+    expect(
+      batch_reuse_config_schema.safeParse({
+        preferred_donor_bases: { bad: 'च' }
+      }).success
+    ).toBe(false);
+    expect(
+      batch_reuse_config_schema.safeParse({
+        preferred_donor_bases: { '1': 'च\0' }
+      }).success
+    ).toBe(false);
+    expect(
+      batch_reuse_config_schema.safeParse({
+        sign_donors: { badkey: 1 }
+      }).success
+    ).toBe(false);
+    const tooManyBases = Object.fromEntries(
+      Array.from({ length: 17 }, (_, i) => [String(i + 1), 'क'])
+    );
+    expect(
+      batch_reuse_config_schema.safeParse({ preferred_donor_bases: tooManyBases }).success
+    ).toBe(false);
+  });
+});
+
+describe('trySignTransferForGesture per-sign opt-out', () => {
+  it('skips DB queries completely when sign_donors disables that sign with null', async () => {
+    const db = recordingDatabase();
+    const res = await Effect.runPromise(
+      trySignTransferForGesture(
+        {
+          id: 31,
+          uuid: '31313131-3131-4131-8131-313131313131',
+          text: 'गं',
+          script_id: 1,
+          gestures: [],
+          agent_notes: '',
+          font_family: 'Noto_Sans_Devanagari',
+          font_size: 12,
+          text_center_offset: [0, 0]
+        },
+        { reuse_base: true, sign_transfer: true, sign_donors: { [signDonorKey(1, 'ं')]: null } }
+      ).pipe(Effect.provide(db.layer))
+    );
+    expect(res).toBeNull();
+    expect(db.queries).toHaveLength(0);
+  });
 });
 
 describe('sanitizeBatchReuseConfig & formatBatchReuseSummary', () => {
+  it('keeps explicit overrides intact when preview is still loading or failed', () => {
+    const config: BatchReuseConfig = {
+      reuse_base: true,
+      sign_transfer: true,
+      preferred_donor_bases: { '1': 'च' },
+      sign_donors: { [signDonorKey(1, 'ं')]: null }
+    };
+    expect(sanitizeBatchReuseConfig({ config, reference: 'none', preview: undefined })).toEqual(
+      config
+    );
+  });
+
   it('prunes overrides that do not belong to the current preview and disables transfer on Reference=saved', () => {
     const preview = computeBatchReusePreview({
       selected: [{ id: 31, text: 'गा', script_id: 1, agent_notes: '', font_size: 12 }],
@@ -180,6 +283,6 @@ describe('sanitizeBatchReuseConfig & formatBatchReuseSummary', () => {
         preferred_donor_bases: { '1': 'च' },
         sign_donors: { [signDonorKey(1, 'ं')]: 40, [signDonorKey(1, 'ः')]: null }
       })
-    ).toBe('Base reuse: on · Sign transfer: on (prefer च, 1 pinned sign, 1 LLM-only)');
+    ).toBe('Base reuse: on · Sign transfer: on (prefer च, 1 try-first sign, 1 LLM-only)');
   });
 });

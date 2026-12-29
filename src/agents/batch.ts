@@ -91,6 +91,10 @@ export const batch_title_schema = z.string().trim().min(1, 'Title is required').
 export const signDonorKey = (scriptId: number, sign: string) =>
   `${scriptId}:${sign.normalize('NFC')}`;
 
+const SCRIPT_KEY_RE = /^\d{1,4}$/;
+const SIGN_DONOR_KEY_RE = /^\d{1,4}:[^\0]{1,16}$/;
+const NO_NUL_RE = /^[^\0]+$/;
+
 /**
  * How a batch reuses saved same-font strokes:
  * - `reuse_base`: offer the base akṣara's strokes to the LLM Gesture Creator (का on क)
@@ -102,8 +106,20 @@ export const signDonorKey = (scriptId: number, sign: string) =>
 export const batch_reuse_config_schema = z.object({
   reuse_base: z.boolean().default(true),
   sign_transfer: z.boolean().default(true),
-  preferred_donor_bases: z.record(z.string(), z.string().trim().min(1).max(16)).optional(),
-  sign_donors: z.record(z.string(), z.int().positive().nullable()).optional()
+  preferred_donor_bases: z
+    .record(
+      z.string().regex(SCRIPT_KEY_RE, 'Invalid script key'),
+      z.string().trim().min(1).max(16).regex(NO_NUL_RE, 'Invalid base text')
+    )
+    .refine((record) => Object.keys(record).length <= 16, 'Too many preferred donor bases')
+    .optional(),
+  sign_donors: z
+    .record(
+      z.string().regex(SIGN_DONOR_KEY_RE, 'Invalid sign donor key'),
+      z.int().positive().nullable()
+    )
+    .refine((record) => Object.keys(record).length <= 128, 'Too many sign donor overrides')
+    .optional()
 });
 export type BatchReuseConfig = z.infer<typeof batch_reuse_config_schema>;
 
@@ -138,7 +154,8 @@ export type RankedSignDonors<T> = {
 /**
  * Rank available same-font sign donors according to explicit per-sign override, preferred donor
  * base for the script, closest font size, and lowest gesture id. Shared between the New Batch
- * preview and runtime sign transfer so the UI matches execution exactly.
+ * preview (using the sign's median target size) and runtime sign transfer (using each target's
+ * own size).
  */
 export function rankSignDonors<T extends { gesture_id: number; base: string; font_size: number }>(
   donors: readonly T[],

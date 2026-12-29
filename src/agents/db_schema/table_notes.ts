@@ -39,7 +39,7 @@ export const TABLE_NOTES = new Map<string, string>([
   ],
   [
     'user_gesture_recordings',
-    'One practice attempt: a learner writing text in script_id. completed = finished every stroke. user_id = Better Auth user id, null for guests'
+    'One practice attempt: a learner writing text in script_id. completed = finished every stroke. user_id = Better Auth user id, null for guests. text_gesture_variant_id + gesture_revision = the font variant and its revision (text_gesture_revisions.revision_no) practised and scored against; null for older attempts (or once the variant is deleted)'
   ],
   [
     'user_gesture_recording_vectors',

@@ -8,6 +8,7 @@ import {
   lesson_categories,
   lesson_gestures,
   text_gesture_variants,
+  text_gesture_revisions,
   text_gestures,
   text_lesson_words,
   text_lessons,
@@ -22,6 +23,7 @@ import {
   LessonGesturesSchemaZod,
   TextGesturesSchemaZod,
   TextGestureVariantsSchemaZod,
+  TextGestureRevisionsSchemaZod,
   TextLessonsSchemaZod,
   TextLessonWordsSchemaZod,
   GestureTextKeyLessonCategoryJoinSchemaZod,
@@ -100,7 +102,9 @@ const main = async () => {
         .array()
         .optional()
         .default([]),
-      agent_messages: AgentMessagesSchemaZod.array().optional().default([])
+      agent_messages: AgentMessagesSchemaZod.array().optional().default([]),
+      // Optional so backups written before revisions were kept still restore (without history).
+      text_gesture_revisions: TextGestureRevisionsSchemaZod.array().optional().default([])
     })
     .parse(withVariants(JSON.parse((await readFile(`./out/${in_file_name}`)).toString())));
 
@@ -299,6 +303,27 @@ const main = async () => {
       console.log(chalk.red('✗ Error while inserting agent messages:'), chalk.yellow(e));
     }
 
+    // inserting text gesture revisions (after variants and agent chats: FKs variant and chat_id);
+    // practice attempts name the revision they were scored against
+    try {
+      for (let i = 0; i < data.text_gesture_revisions.length; i += 1000) {
+        await tx
+          .insert(text_gesture_revisions)
+          .values(
+            /* SAFETY: validated at boundary - type assertion is safe based on prior schema check */ data.text_gesture_revisions.slice(
+              i,
+              i + 1000
+            ) as InferInsertModel<typeof text_gesture_revisions>[]
+          );
+      }
+      console.log(
+        chalk.green('✓ Successfully added values into table'),
+        chalk.blue('`text_gesture_revisions`')
+      );
+    } catch (e) {
+      console.log(chalk.red('✗ Error while inserting text gesture revisions:'), chalk.yellow(e));
+    }
+
     // resetting SERIAL
     try {
       await tx.execute(
@@ -306,6 +331,9 @@ const main = async () => {
       );
       await tx.execute(
         sql`SELECT setval('"text_gesture_variants_id_seq"', (select MAX(id) from "text_gesture_variants"))`
+      );
+      await tx.execute(
+        sql`SELECT setval('"text_gesture_revisions_id_seq"', (select MAX(id) from "text_gesture_revisions"))`
       );
       await tx.execute(
         sql`SELECT setval('"lesson_categories_id_seq"', (select MAX(id) from "lesson_categories"))`

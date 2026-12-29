@@ -22,7 +22,7 @@ import { make_dir } from '~/tools/kry.server';
 import { GESTURE_PASS_THRESHOLD, scoreGlyphStroke } from '~/tools/stroke_data/gesture_scoring';
 import { evaluateScorer, type EvalGlyph } from '~/tools/stroke_data/gesture_scoring_eval';
 import { sessionGlyphStrokes, unflattenPoints } from './attempt_glyph';
-import { currentDumpGlyphs, DUMP_GLYPH_TABLES } from './dump_glyphs';
+import { currentDumpGlyphs, DUMP_GLYPH_TABLES, practicedDumpGlyphs } from './dump_glyphs';
 
 const args = process.argv.slice(2);
 const mode = args.includes('--prod') ? 'PROD' : args.includes('--preview') ? 'PREVIEW' : 'LOCAL';
@@ -56,7 +56,14 @@ const FIXTURE_GLYPH_IDS = [
 const DumpSchema = z.object({
   ...DUMP_GLYPH_TABLES,
   user_gesture_recordings: z.array(
-    z.object({ id: z.number(), text: z.string(), script_id: z.number() })
+    z.object({
+      id: z.number(),
+      text: z.string(),
+      script_id: z.number(),
+      /** The variant and revision practised; missing in older dumps, null for older attempts */
+      text_gesture_variant_id: z.number().nullish(),
+      gesture_revision: z.number().nullish()
+    })
   ),
   user_gesture_recording_vectors: z.array(
     z.object({
@@ -83,9 +90,7 @@ const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
 /** Score every stored attempt against the glyph as it was when it was practised */
 const rescoreAttempts = (dump: Dump) => {
   const recordings = new Map(dump.user_gesture_recordings.map((r) => [r.id, r]));
-  const currentGlyphs = new Map(
-    currentDumpGlyphs(dump).map((g) => [`${g.text}|${g.script_id}`, g.strokes])
-  );
+  const practicedGlyph = practicedDumpGlyphs(dump);
   const byRecording = new Map<number, Dump['user_gesture_recording_vectors']>();
   for (const v of dump.user_gesture_recording_vectors) {
     const group = byRecording.get(v.user_gesture_recording_id);
@@ -96,10 +101,7 @@ const rescoreAttempts = (dump: Dump) => {
   for (const [recordingId, vectors] of byRecording) {
     const recording = recordings.get(recordingId);
     if (!recording) continue;
-    const glyphStrokes = sessionGlyphStrokes(
-      currentGlyphs.get(`${recording.text}|${recording.script_id}`),
-      vectors
-    );
+    const glyphStrokes = sessionGlyphStrokes(practicedGlyph(recording), vectors);
     for (const v of vectors) {
       const { score } = scoreGlyphStroke(unflattenPoints(v.drawn_vector), glyphStrokes, v.index);
       out.set(v.id, { score, glyph: recording.text, stroke: v.index });

@@ -2,7 +2,7 @@ import { Cause, Effect, Exit, Option } from 'effect';
 import { TRPCError } from '@trpc/server';
 import { appRuntime } from './runtime';
 import { isKnownError, type KnownError } from './errors';
-import { deliverIfEnabled, markReported, prettyFailureError } from './posthog_error';
+import { prettyFailureError, reportFailure } from './posthog_error';
 
 /** Domain / config errors with distinct tRPC codes; infra errors share the default. */
 // oxlint-disable-next-line anti-slop/no-known-value-widening -- Partial record widening needed for KnownError tag lookup; satisfies loses index signature
@@ -50,13 +50,14 @@ const httpStatusForError = (error: KnownError): number => {
   }
 };
 
+/** Log and report a failure this boundary answers with a 5xx (a 4xx is the caller's own). */
 const reportBoundaryFailure = async (
   cause: Cause.Cause<unknown>,
   source: string
-): Promise<{ readonly error: Error; readonly sent: boolean }> => {
+): Promise<Error> => {
   const error = prettyFailureError(cause);
-  const sent = await deliverIfEnabled(cause, source, error);
-  return { error, sent };
+  await reportFailure(cause, source, error);
+  return error;
 };
 
 /**
@@ -73,22 +74,20 @@ export const runTrpcEffect = async <A, E, R>(effect: Effect.Effect<A, E, R>): Pr
     return exit.value;
   }
 
-  const reported = await reportBoundaryFailure(exit.cause, 'trpc');
   const failure = Cause.findErrorOption(exit.cause);
   if (Option.isSome(failure) && isKnownError(failure.value)) {
-    const thrown = toTrpcError(failure.value, reported.error);
-    if (reported.sent) markReported(thrown);
-    throw thrown;
+    const error =
+      httpStatusForError(failure.value) >= 500
+        ? await reportBoundaryFailure(exit.cause, 'trpc')
+        : prettyFailureError(exit.cause);
+    throw toTrpcError(failure.value, error);
   }
 
-  console.error('[trpc] unexpected effect defect', Cause.pretty(exit.cause));
-  const thrown = new TRPCError({
+  throw new TRPCError({
     code: 'INTERNAL_SERVER_ERROR',
     message: 'Unexpected server error',
-    cause: reported.error
+    cause: await reportBoundaryFailure(exit.cause, 'trpc')
   });
-  if (reported.sent) markReported(thrown);
-  throw thrown;
 };
 
 /**
@@ -101,8 +100,15 @@ export const runLoaderEffect = async <A, E, R>(effect: Effect.Effect<A, E, R>): 
     effect.pipe(Effect.annotateLogs({ boundary: 'loader' })) as Effect.Effect<A, E>
   );
   if (Exit.isSuccess(exit)) return exit.value;
-  const reported = await reportBoundaryFailure(exit.cause, 'loader');
-  throw reported.error;
+  const failure = Cause.findErrorOption(exit.cause);
+  if (
+    Option.isSome(failure) &&
+    isKnownError(failure.value) &&
+    httpStatusForError(failure.value) < 500
+  ) {
+    throw prettyFailureError(exit.cause);
+  }
+  throw await reportBoundaryFailure(exit.cause, 'loader');
 };
 
 /**
@@ -139,7 +145,6 @@ export const runRouteEffect = async <A, E, R>(
     );
   }
 
-  console.error('[route] unexpected effect defect', Cause.pretty(exit.cause));
   await reportBoundaryFailure(exit.cause, 'route');
   return Response.json({ error: 'Unexpected server error' }, { status: 500 });
 };
@@ -184,7 +189,6 @@ export const runQstashEffect = async <A, E, R>(
     });
   }
 
-  console.error('[qstash] unexpected effect defect', Cause.pretty(exit.cause));
   await reportBoundaryFailure(exit.cause, 'qstash');
   return Response.json({ error: 'Unexpected server error' }, { status: 500 });
 };

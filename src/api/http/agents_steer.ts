@@ -6,6 +6,7 @@ import { prepareSteerGestureRun } from '~/agents/server/gesture_review';
 import { startAgentTurn } from '~/agents/server/run_turn';
 import { FONT_FAMILIES } from '~/state/font_families';
 import { enqueueBackground } from '~/effect/background';
+import { reportSwallowedFailure } from '~/effect/posthog_error';
 import { runRouteEffect } from '~/effect/run';
 import { getServerUserSession$ } from '~/lib/get_auth_from_cookie';
 import { resolveSiteUrl } from '~/effect/config';
@@ -62,17 +63,15 @@ export async function handleSteer(request: Request): Promise<Response> {
         withClientStream: false,
         reuseBase: prepared.reuseBase
       });
-      yield* enqueueBackground(() =>
-        turn.done.then((outcome) => {
-          if (outcome.error) {
-            console.error('[agents.steer] turn failed', {
-              gestureId: parsed.data.gesture_id,
-              chatId: prepared.chatId,
-              error: outcome.error
-            });
-          }
-        })
-      );
+      yield* enqueueBackground(async () => {
+        const outcome = await turn.done;
+        if (outcome.error) {
+          await reportSwallowedFailure(outcome.cause, 'agents.steer', {
+            gesture_id: parsed.data.gesture_id,
+            chat_id: prepared.chatId
+          });
+        }
+      });
       return Response.json({ chat_id: prepared.chatId });
     }),
     { onSuccess: (response) => response }

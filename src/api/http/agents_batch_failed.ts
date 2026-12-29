@@ -5,7 +5,8 @@ import {
   decodeQstashPayload,
   failureCallbackSchema
 } from '~/effect/qstash';
-import { BadRequestError } from '~/effect/errors';
+import { BadRequestError, QueueError } from '~/effect/errors';
+import { reportSwallowedEffect } from '~/effect/posthog_error';
 import { runQstashEffect } from '~/effect/run';
 import { verifyQstashRequest } from '~/lib/qstash_verify';
 
@@ -34,10 +35,14 @@ export async function handleBatchFailed(request: Request): Promise<Response> {
         catch: () => BadRequestError.make({ message: 'Unreadable source message' })
       }).pipe(Effect.flatMap((source) => decodeQstashPayload(batchItemPayloadSchema, source)));
       const last = decodeBase64(failure.body).slice(0, 300);
-      yield* markItemUndeliverable(
-        item_id,
-        `Gave up after retries (last answer ${failure.status ?? '?'}${last ? `: ${last}` : ''})`
+      const reason = `Gave up after retries (last answer ${failure.status ?? '?'}${last ? `: ${last}` : ''})`;
+      // a killed function (timeout, out of memory) reports nothing itself
+      yield* reportSwallowedEffect(
+        QueueError.make({ operation: 'deliver_batch_item', cause: new Error(reason) }),
+        'qstash',
+        { item_id }
       );
+      yield* markItemUndeliverable(item_id, reason);
       return `Item ${item_id} marked failed`;
     }),
     { onSuccess: (message) => new Response(message, { status: 200 }) }

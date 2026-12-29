@@ -23,6 +23,7 @@ import {
   type KnownError
 } from '~/effect/errors';
 import { enqueueBackground } from '~/effect/background';
+import { reportSwallowedEffect } from '~/effect/posthog_error';
 import { QStashPublisher } from '~/effect/qstash';
 import { resolveAuthUserNames } from '~/lib/auth_users.server';
 import { commonFontsForScripts } from '~/state/font_scripts';
@@ -469,7 +470,10 @@ export const runBatchItem = Effect.fn('batches.run_item')(function* (
     if (outcome.error) {
       yield* updateItem(item.id, { cost });
       return yield* Effect.fail(
-        AiProviderError.make({ operation: 'batch_run', cause: new Error(outcome.error) })
+        AiProviderError.make({
+          operation: 'batch_run',
+          cause: new Error(outcome.error, { cause: outcome.cause })
+        })
       );
     }
     if (outcome.aborted) return yield* finish('cancelled', { cost, error: 'Stopped' });
@@ -494,7 +498,11 @@ export const runBatchItem = Effect.fn('batches.run_item')(function* (
           Effect.andThen(Effect.fail(error))
         );
       }
-      return finish('failed', { error: message });
+      // answered as done, so no boundary reports it
+      return reportSwallowedEffect(error, 'batch.item', {
+        batch_id: item.batch_id,
+        item_id: item.id
+      }).pipe(Effect.andThen(finish('failed', { error: message })));
     })
   );
 });

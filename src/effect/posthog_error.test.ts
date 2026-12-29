@@ -1,9 +1,11 @@
 import { Cause } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { DatabaseError, NotFoundError, UnauthorizedError } from './errors';
+import { DrizzleQueryError } from 'drizzle-orm/errors';
+import { AiProviderError, DatabaseError, NotFoundError, UnauthorizedError } from './errors';
 import {
   contextFromRequest,
   describeCapture,
+  describeForLog,
   isPosthogServerEnabled,
   prettyFailureError
 } from './posthog_error';
@@ -116,5 +118,46 @@ describe('posthog effect exceptions', () => {
       resource: 'lesson',
       causeMessage: 'boom'
     });
+  });
+
+  it('names the database reason, not the query, however long the query values are', () => {
+    const reason = 'column "reuse_config" of relation "agent_batches" does not exist';
+    const cause = Cause.fail(
+      DatabaseError.make({
+        operation: 'batches.insert',
+        cause: new DrizzleQueryError(
+          'insert into "agent_batches" values ($1)',
+          [`secret prompt ${'p'.repeat(6_000)}`],
+          new Error(reason)
+        )
+      })
+    );
+    const error = prettyFailureError(cause);
+    expect(error.message).toBe(`DatabaseError: batches.insert: ${reason}`);
+
+    const log = describeForLog(
+      error,
+      'trpc',
+      { method: 'POST', pathname: '/api/trpc/agents.create_batch' },
+      { batch_id: 11 }
+    );
+    expect(log.split('\n').slice(0, 3)).toEqual([
+      `[trpc] DatabaseError: batches.insert: ${reason}`,
+      'request: POST /api/trpc/agents.create_batch',
+      'details: {"batch_id":11}'
+    ]);
+    expect(log).toContain('Failed query: insert into "agent_batches" values ($1)');
+    expect(log).not.toContain('secret prompt');
+  });
+
+  it('reports an infrastructure failure that wraps a 404', () => {
+    const cause = Cause.fail(
+      AiProviderError.make({
+        operation: 'batch_run',
+        cause: Object.assign(new Error('model not found'), { statusCode: 404 })
+      })
+    );
+    const plan = describeCapture(cause, prettyFailureError(cause), 'qstash', {});
+    expect(plan?.properties.http_status).toBe(500);
   });
 });

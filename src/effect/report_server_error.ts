@@ -1,4 +1,4 @@
-import { Cause, Predicate } from 'effect';
+import { Predicate, type Cause } from 'effect';
 import { getServerUserSession$ } from '~/lib/get_auth_from_cookie';
 import { getPostHogClient } from '~/lib/posthog-server';
 import { currentRequest } from './request_context';
@@ -6,10 +6,9 @@ import {
   contextFromRequest,
   describeCapture,
   isExpectedFailureValue,
-  isPosthogServerEnabled,
-  markReported,
-  prettyFailureError,
-  wasReported
+  reportSwallowedFailure,
+  wasReported,
+  type FailureDetails
 } from './posthog_error';
 
 const authenticatedUserId = async (): Promise<string | undefined> => {
@@ -27,36 +26,35 @@ const authenticatedUserId = async (): Promise<string | undefined> => {
 export const deliverPrepared = async (
   effectCause: Cause.Cause<unknown>,
   source: string,
-  error: Error
-): Promise<boolean> => {
+  error: Error,
+  details?: FailureDetails
+): Promise<void> => {
   const request = currentRequest();
   const requestContext = request ? contextFromRequest(request) : undefined;
   const userId = requestContext?.headerDistinctId ? undefined : await authenticatedUserId();
-  const plan = describeCapture(effectCause, error, source, {
-    headerDistinctId: requestContext?.headerDistinctId,
-    sessionId: requestContext?.sessionId,
-    userId,
-    method: requestContext?.method,
-    pathname: requestContext?.pathname
-  });
-  if (!plan) return false;
+  const plan = describeCapture(
+    effectCause,
+    error,
+    source,
+    {
+      headerDistinctId: requestContext?.headerDistinctId,
+      sessionId: requestContext?.sessionId,
+      userId,
+      method: requestContext?.method,
+      pathname: requestContext?.pathname
+    },
+    details
+  );
+  if (!plan) return;
 
   const client = getPostHogClient();
-  if (!client) return false;
+  if (!client) return;
 
-  markReported(plan.error);
   await client.captureExceptionImmediate(plan.error, plan.distinctId, plan.properties);
-  return true;
 };
 
 /** Process-wide throws that never reached an Effect runner. */
 export const reportThrownError = async (cause: unknown): Promise<void> => {
-  if (!isPosthogServerEnabled()) return;
-  if (wasReported(cause)) return;
-  if (isExpectedFailureValue(cause)) return;
-
-  const effectCause = Cause.fail(cause);
-  const error = prettyFailureError(effectCause);
-  const sent = await deliverPrepared(effectCause, 'server', error);
-  if (sent) markReported(cause);
+  if (wasReported(cause) || isExpectedFailureValue(cause)) return;
+  await reportSwallowedFailure(cause, 'server');
 };

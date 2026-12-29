@@ -6,6 +6,7 @@ import type { SavedViewData } from '~/agents/gesture_creator/schemas';
 import { serverCanvasEnv } from '~/agents/gesture_creator/server_canvas.server';
 import { savedViewAllowed, type FocusContext } from '~/agents/focus';
 import type { AgentUIMessage } from '~/agents/ui_message';
+import { fontLabel } from '~/state/font_scripts';
 import { get_script_from_id } from '~/state/lang_list';
 import { getGestureForAgent } from './gestures';
 
@@ -25,6 +26,7 @@ const clientFields = ({
   revision: _revision,
   text: _text,
   script_id: _scriptId,
+  font_family: _fontFamily,
   error: _error,
   context: _context,
   ...view
@@ -40,7 +42,7 @@ function savedViewContext(
     return `<saved_strokes view_id="${view.view_id}" error="${view.error}" />`;
   }
   const lines = [
-    `<saved_strokes view_id="${view.view_id}" gesture_id="${view.gesture_id}" purpose="${view.purpose}" version="${view.revision}">`,
+    `<saved_strokes view_id="${view.view_id}" gesture_id="${view.gesture_id}" purpose="${view.purpose}" font="${fontLabel(view.font_family ?? '')}" version="${view.revision}">`,
     view.purpose === 'critique'
       ? `The strokes saved now for ${view.text} (${script}), shown by the admin to point out what is wrong with them. Trace it yourself from the glyph; never copy these points.`
       : `How ${view.text} is written in ${script} (saved strokes), shown by the admin so ${focusText} follows the same stroke order where the shapes correspond.`,
@@ -87,7 +89,9 @@ export const resolveSavedView = Effect.fn('agents.resolve_saved_view')(function*
   if (refused) {
     filled = { ...view, error: refused };
   } else {
-    const gesture = yield* getGestureForAgent(view.gesture_id);
+    // the chat's own gesture in its font; a sibling in the font learners see it in
+    const font = view.purpose === 'critique' ? focus.gesture.font_family : undefined;
+    const gesture = yield* getGestureForAgent(view.gesture_id, font);
     const saved = [...gesture.gestures]
       .sort((a, b) => a.index - b.index)
       .filter((g) => g.points.length > 0);
@@ -95,10 +99,11 @@ export const resolveSavedView = Effect.fn('agents.resolve_saved_view')(function*
       ...view,
       revision: gesture.revision,
       text: gesture.text,
-      script_id: gesture.script_id
+      script_id: gesture.script_id,
+      font_family: gesture.font_family
     };
     if (saved.length === 0) {
-      filled.error = 'This gesture has no saved strokes yet.';
+      filled.error = `This gesture has no saved strokes in ${fontLabel(gesture.font_family)} yet.`;
     } else {
       strokes = saved.map((g) => ({ points: g.points }));
       const image = yield* Effect.promise(async () =>

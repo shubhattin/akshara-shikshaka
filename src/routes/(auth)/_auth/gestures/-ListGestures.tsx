@@ -11,7 +11,13 @@ import {
   SelectValue
 } from '~/components/ui/select';
 import { Button } from '~/components/ui/button';
-import { FONT_SCRIPTS, LANGUAGES_ADDED } from '~/state/font_list';
+import { FONT_SCRIPTS, LANGUAGES_ADDED, type FontFamily } from '~/state/font_list';
+import {
+  fontAllowedForScript,
+  fontLabel,
+  fontsForScript,
+  parseFontFamily
+} from '~/state/font_scripts';
 import {
   lang_list_obj,
   script_list_obj,
@@ -41,7 +47,13 @@ import { atomWithStorage } from 'jotai/utils';
 import { cn } from '~/lib/utils';
 import { buttonVariants } from '~/components/ui/button';
 import { deferredComponent } from '~/lib/deferred_component';
-import { GestureCard, GestureCardSkeleton, type CardLayers } from './-GestureCard';
+import { shortFontLabel } from '~/components/gesture/short_font_label';
+import {
+  GestureCard,
+  GestureCardSkeleton,
+  type CardLayers,
+  type GestureCardItem
+} from './-GestureCard';
 
 const GestureSheetDialog = deferredComponent(
   async () =>
@@ -62,6 +74,8 @@ type Props = {
 
 const script_id_atom = atom<number>(0);
 const lang_id_atom = atom<number>(0);
+/** The font variant the cards show, kept while editing gestures; null = each one's current font */
+const font_filter_atom = atom<FontFamily | null>(null);
 
 export default function ListGesturesWrapper(props: Props) {
   useHydrateAtoms([
@@ -85,6 +99,9 @@ function ListGestures({
   const trpc = useTRPC();
   const [scriptId, setScriptId] = useAtom(script_id_atom);
   const [langId, setLangId] = useAtom(lang_id_atom);
+  const [fontFilter, setFontFilter] = useAtom(font_filter_atom);
+  const selectedFont =
+    fontFilter && fontAllowedForScript(fontFilter, scriptId) ? fontFilter : undefined;
   const [open, setOpen] = useState(false);
   const [selectedCategoryID, setSelectedCategoryID] = useAtom(selected_category_id_atom);
   useCategorySearchParam({
@@ -111,6 +128,10 @@ function ListGestures({
   const langItems = [
     { label: 'Select a Language', value: null },
     ...langOptions.map((o) => ({ label: o.name, value: o.id.toString() }))
+  ];
+  const fontItems = [
+    { label: 'Current / Default', value: 'default' },
+    ...fontsForScript(scriptId).map((font) => ({ label: fontLabel(font), value: font }))
   ];
 
   const categories_q = useQuery(
@@ -140,7 +161,12 @@ function ListGestures({
 
   const category_gestures_q = useQuery(
     trpc.text_gestures.categories.get_gestures.queryOptions(
-      { category_id: selectedCategoryID!, script_id: scriptId, lang_id: langId },
+      {
+        category_id: selectedCategoryID!,
+        script_id: scriptId,
+        lang_id: langId,
+        font_family: selectedFont
+      },
       { enabled: selectedCategoryID !== null }
     )
   );
@@ -153,11 +179,14 @@ function ListGestures({
           value={scriptId?.toString()}
           onValueChange={(val) => {
             if (!val) return;
-            setScriptId(Number(val));
+            const next = Number(val);
+            setScriptId(next);
+            // Nirmala UI covers every script; the other fonts are left behind
+            if (fontFilter && !fontAllowedForScript(fontFilter, next)) setFontFilter(null);
             Cookie.set(SCRIPT_ID_COOKIE_KEY, val, { expires: 30 });
           }}
         >
-          <SelectTrigger className="w-56">
+          <SelectTrigger className="w-44">
             <SelectValue placeholder="Select a Script" />
           </SelectTrigger>
           <SelectContent>
@@ -178,7 +207,7 @@ function ListGestures({
             Cookie.set(LESSON_LANG_ID_COOKIE_KEY, val, { expires: 30 });
           }}
         >
-          <SelectTrigger className="w-56">
+          <SelectTrigger className="w-44">
             <SelectValue placeholder="Select a Language" />
           </SelectTrigger>
           <SelectContent>
@@ -248,6 +277,27 @@ function ListGestures({
             <TiEdit className="size-5" />
           </Link>
         </div>
+        <Select
+          items={fontItems}
+          value={selectedFont ?? 'default'}
+          onValueChange={(val) => setFontFilter(parseFontFamily(String(val)) ?? null)}
+        >
+          <SelectTrigger
+            className="w-52"
+            aria-label="Font"
+            title="The font variant the cards show and count strokes of"
+          >
+            <TypeIcon className="text-muted-foreground" />
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {fontItems.map((item) => (
+              <SelectItem key={item.value} value={item.value}>
+                {item.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       </div>
 
       {selectedCategoryID === null ? (
@@ -265,6 +315,8 @@ function ListGestures({
           ) : category_gestures_q.data ? (
             <DisplayGesturesSection
               data={category_gestures_q.data}
+              scriptId={scriptId}
+              selectedFont={selectedFont}
               scriptName={get_script_from_id(scriptId) ?? 'Script'}
               categoryName={
                 categories.find((c) => c.id === selectedCategoryID)?.name ??
@@ -278,15 +330,7 @@ function ListGestures({
   );
 }
 
-type GestureItem = {
-  id: number;
-  text: string;
-  text_key: string;
-  lesson_id: number | null;
-  order: number | null;
-  updated_at: Date;
-  stroke_count: number;
-};
+type GestureItem = GestureCardItem & { text_key: string };
 
 function splitGestures(gestures: GestureItem[]) {
   const unordered = gestures.filter((g) => g.order === null);
@@ -326,10 +370,15 @@ const CARD_LAYERS = [
 
 function DisplayGesturesSection({
   data,
+  scriptId,
+  selectedFont,
   scriptName,
   categoryName
 }: {
   data: { type: string; gestures: GestureItem[] };
+  scriptId: number;
+  /** The font the data is about; each gesture's current one without */
+  selectedFont: FontFamily | undefined;
   /** For the stroke order sheet's title and file name */
   scriptName: string;
   categoryName: string;
@@ -339,6 +388,7 @@ function DisplayGesturesSection({
   const [layers, setLayers] = useState<CardLayers>(DEFAULT_CARD_LAYERS);
   const total = data.gestures.length;
   const recorded = data.gestures.filter((g) => g.stroke_count > 0).length;
+  const missingFont = data.gestures.filter((g) => !g.has_selected_font).length;
   const matches = (g: GestureItem) =>
     filter === 'all' || (filter === 'recorded') === g.stroke_count > 0;
 
@@ -361,7 +411,11 @@ function DisplayGesturesSection({
             <span className="font-semibold tabular-nums">
               {recorded}/{total}
             </span>
-            <span className="text-muted-foreground">gestures recorded</span>
+            <span className="text-muted-foreground">
+              gestures recorded
+              {selectedFont ? ` in ${shortFontLabel(selectedFont)}` : ''}
+              {missingFont > 0 ? ` · ${missingFont} without it` : ''}
+            </span>
           </div>
           <div className="h-1.5 w-full max-w-64 overflow-hidden rounded-full bg-muted">
             <div
@@ -407,7 +461,7 @@ function DisplayGesturesSection({
           size="sm"
           variant="outline"
           className="h-8"
-          disabled={recorded === 0}
+          disabled={total === 0 || (recorded === 0 && !selectedFont)}
           title="Download a printable stroke order sheet of these gestures"
           onClick={() => setSheetOpen(true)}
         >
@@ -419,6 +473,8 @@ function DisplayGesturesSection({
         open={sheetOpen}
         onOpenChange={setSheetOpen}
         gestures={sections.flatMap((sec) => sec.items)}
+        scriptId={scriptId}
+        initialFont={selectedFont}
         scriptName={scriptName}
         categoryName={categoryName}
       />
@@ -443,7 +499,7 @@ function DisplayGesturesSection({
             {items.length > 0 ? (
               <div className={GESTURE_GRID_CLASS}>
                 {items.map((g) => (
-                  <GestureCard key={g.id} item={g} layers={layers} />
+                  <GestureCard key={g.id} item={g} layers={layers} selectedFont={selectedFont} />
                 ))}
               </div>
             ) : (

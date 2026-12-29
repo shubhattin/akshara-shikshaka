@@ -23,9 +23,10 @@
  *    (other categories follow in their current order),
  * 2. a Sanskrit lesson for every item (no words yet), in its category and at its position;
  *    other lessons in those categories follow,
- * 3. a gesture for every item in every `FONT_SCRIPTS` script that can write it on its own
- *    (new ones have no strokes yet, for the Gesture Creator to fill; wide ones start at a
- *    smaller size that keeps them on the canvas, `fitGlyphFontSize`),
+ * 3. a gesture for every item in every `FONT_SCRIPTS` script that can write it on its own. New
+ *    ones are drafts: one variant in the script's default font without strokes yet, for the
+ *    Gesture Creator to fill (wide ones start at a smaller size that keeps them on the canvas,
+ *    `fitGlyphFontSize`),
  * 4. the item's key in its category (`gesture_text_key_lesson_category_join`) and the
  *    lesson ↔ gesture links (`lesson_gestures`), as the app does when adding lessons/gestures.
  * Gestures take the order of their lesson, so they follow `ALPHABET` in every script; other keys
@@ -44,6 +45,8 @@ import {
   gesture_text_key_lesson_category_join,
   lesson_categories,
   lesson_gestures,
+  text_gesture_revisions,
+  text_gesture_variants,
   text_gestures,
   text_lessons
 } from '../../schema';
@@ -52,6 +55,7 @@ import { lang_list_obj, script_list_obj, type script_list_type } from '~/state/l
 import { FONT_SCRIPTS } from '~/state/font_families';
 import { newGlyphForScript } from '~/state/font_scripts';
 import { fitGlyphFontSize } from '~/agents/gesture_creator/glyph_raster';
+import { savedStrokeCount } from '~/agents/server/stroke_count';
 import { scriptCanvasEnv } from '../glyph_canvas';
 import { curriculumLetters, SANSKRIT_CURRICULUM } from '~/state/curriculum';
 
@@ -141,9 +145,12 @@ const readState = async (tx: Tx) => ({
       text: text_gestures.text,
       text_key: text_gestures.text_key,
       script_id: text_gestures.script_id,
-      strokes: sql<number>`jsonb_array_length(${text_gestures.gestures})`.mapWith(Number)
+      /** Of its best drawn font: 0 when no font has strokes yet */
+      strokes: sql<number>`coalesce(max(${savedStrokeCount}), 0)`.mapWith(Number)
     })
     .from(text_gestures)
+    .leftJoin(text_gesture_variants, eq(text_gesture_variants.text_gesture_id, text_gestures.id))
+    .groupBy(text_gestures.id)
     .orderBy(text_gestures.id),
   joins: await tx.query.gesture_text_key_lesson_category_join.findMany({
     where: (tbl, { eq }) => eq(tbl.lang_id, LANG_ID)
@@ -165,7 +172,7 @@ const printTable = (title: string, rows: object[], limit = 30) => {
   if (rows.length > limit) console.log(chalk.dim(`… and ${rows.length - limit} more`));
 };
 
-/** Per Sanskrit category: lessons, keys, and gestures (empty ones) in each script. */
+/** Per Sanskrit category: lessons, keys, and gestures (those with no strokes in any font). */
 const printOverview = (title: string, state: State) => {
   const categoryOf = new Map(state.joins.map((j) => [j.gesture_text_key, j.lesson_category_id]));
   const gestureCount = (category_id: number, script: script_list_type) => {
@@ -452,7 +459,54 @@ const seedLessons = async (
   printTable('Order changes of existing lessons', orderChanges);
 };
 
-/** 3. A gesture without strokes for every item missing in a script. */
+type NewGesture = {
+  gesture: typeof text_gestures.$inferInsert;
+  glyph: Required<
+    Pick<
+      typeof text_gesture_variants.$inferInsert,
+      'font_family' | 'font_size' | 'text_center_offset'
+    >
+  >;
+};
+
+/** New gestures, each with its first (empty) variant and that variant's version 1. */
+const insertDrafts = async (tx: Tx, drafts: NewGesture[]) => {
+  const gestures = await tx
+    .insert(text_gestures)
+    .values(drafts.map((d) => d.gesture))
+    .returning({
+      id: text_gestures.id,
+      text: text_gestures.text,
+      script_id: text_gestures.script_id
+    });
+  // matched by (text, script), which is unique: `returning` promises no order
+  const idOf = new Map(gestures.map((g) => [`${g.script_id}:${g.text}`, g.id]));
+  const variants = await tx
+    .insert(text_gesture_variants)
+    .values(
+      drafts.map(({ gesture, glyph }) => ({
+        ...glyph,
+        text_gesture_id: idOf.get(`${gesture.script_id}:${gesture.text}`)!,
+        gestures: [],
+        is_current: false
+      }))
+    )
+    .returning();
+  await tx.insert(text_gesture_revisions).values(
+    variants.map((variant) => ({
+      text_gesture_id: variant.text_gesture_id,
+      text_gesture_variant_id: variant.id,
+      revision_no: variant.revision,
+      gestures: variant.gestures,
+      font_family: variant.font_family,
+      font_size: variant.font_size,
+      text_center_offset: variant.text_center_offset,
+      source: 'manual' as const
+    }))
+  );
+};
+
+/** 3. A draft gesture (one variant, no strokes) for every item missing in a script. */
 const seedGestures = async (
   tx: Tx,
   before: State,
@@ -460,7 +514,7 @@ const seedGestures = async (
   notes: string[]
 ) => {
   const rows = [];
-  const newGestures: (typeof text_gestures.$inferInsert)[] = [];
+  const newGestures: NewGesture[] = [];
   const { gestureByScriptText } = indexState(before);
   for (const script of GESTURE_SCRIPTS) {
     const script_id = script_list_obj[script];
@@ -483,10 +537,13 @@ const seedGestures = async (
         continue;
       }
       const text_center_offset: [number, number] = [0, 0];
-      const glyph = { text, ...newGlyphForScript(script_id)!, text_center_offset };
+      const glyph = { ...newGlyphForScript(script_id)!, text_center_offset };
       // wide akṣaras (Malayalam കൈ, Kannada ಘೋ) start smaller, so they stay on the canvas
-      const font_size = await fitGlyphFontSize(glyph, scriptCanvasEnv);
-      newGestures.push({ ...glyph, font_size, text_key: item.key, script_id, gestures: [] });
+      const font_size = await fitGlyphFontSize({ text, ...glyph }, scriptCanvasEnv);
+      newGestures.push({
+        gesture: { text, text_key: item.key, script_id },
+        glyph: { ...glyph, font_size }
+      });
       added.push(text);
     }
     rows.push({
@@ -496,7 +553,7 @@ const seedGestures = async (
       skipped: skipped.join(', ')
     });
   }
-  for (const chunk of chunks(newGestures)) await tx.insert(text_gestures).values(chunk);
+  for (const chunk of chunks(newGestures)) await insertDrafts(tx, chunk);
   console.log(chalk.bold('\nNew gestures (no strokes yet)'));
   console.table(rows);
 };

@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { useTRPC } from '~/api/client';
 import { REVISION_SOURCE_META } from '~/agents/gesture_review';
 import { GesturePreview, type InspectOptions } from '~/components/gesture/GesturePreview';
+import { shortFontLabel } from '~/components/gesture/short_font_label';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -26,6 +27,8 @@ import {
 } from '~/components/ui/dialog';
 import { Skeleton } from '~/components/ui/skeleton';
 import { Spinner } from '~/components/ui/spinner';
+import type { FontFamily } from '~/state/font_families';
+import { fontLabel } from '~/state/font_scripts';
 import type { Gesture } from '~/tools/stroke_data/types';
 import { useGlyphBackground } from '../gesture/use_glyph_background';
 import { timeAgo } from './time';
@@ -59,35 +62,39 @@ function glyphChanged(a: Revision, b: Revision) {
 }
 
 /**
- * Every saved version of a gesture, newest first: who saved it and how (the editor, a chat's
- * proposal, a restore), a side-by-side with the current version, and Restore (saved as a new
- * version, so nothing is ever lost).
+ * Every saved version of a gesture in one font, newest first: who saved it and how (the editor, a
+ * chat's proposal, a restore), a side-by-side with the latest version, and Restore (saved as a new
+ * version, so nothing is ever lost). Versions are numbered per font, so fonts are never mixed.
  */
 export function GestureHistory({
   gestureId,
+  fontFamily,
   text,
   /** Open chats in a new tab (the editor's panel) instead of navigating */
   externalLinks = false,
   onRestored
 }: {
   gestureId: number;
+  fontFamily: FontFamily;
   text: string;
   externalLinks?: boolean;
   onRestored?: (gestureId: number) => void;
 }) {
   const trpc = useTRPC();
   const refreshGesture = useRefreshGesture();
-  const revisions_q = useQuery(trpc.agents.list_revisions.queryOptions({ gesture_id: gestureId }));
+  const revisions_q = useQuery(
+    trpc.agents.list_revisions.queryOptions({ gesture_id: gestureId, font_family: fontFamily })
+  );
   const [comparing, setComparing] = useState<Revision | null>(null);
   const [restoring, setRestoring] = useState<Revision | null>(null);
   const revisions: Revision[] = revisions_q.data ?? [];
-  const current = revisions[0];
-  const background = useGlyphBackground(current ? { text, ...current } : null);
+  const latest = revisions[0];
+  const background = useGlyphBackground(latest ? { text, ...latest } : null);
   const compareBackground = useGlyphBackground(comparing ? { text, ...comparing } : null);
   const compareInspect: InspectOptions | false =
-    comparing && current
+    comparing && latest
       ? {
-          title: `v${comparing.revision_no} vs current (v${current.revision_no})`,
+          title: `v${comparing.revision_no} vs latest (v${latest.revision_no})`,
           panes: [
             {
               label: `v${comparing.revision_no}`,
@@ -95,8 +102,8 @@ export function GestureHistory({
               backgroundSrc: compareBackground
             },
             {
-              label: `Current · v${current.revision_no}`,
-              gestures: saved(current.gestures),
+              label: `Latest · v${latest.revision_no}`,
+              gestures: saved(latest.gestures),
               backgroundSrc: background,
               accent: true
             }
@@ -130,7 +137,11 @@ export function GestureHistory({
     );
   }
   if (revisions.length === 0) {
-    return <p className="text-sm text-muted-foreground">No saved versions yet.</p>;
+    return (
+      <p className="text-sm text-muted-foreground">
+        No versions saved in {fontLabel(fontFamily)} yet.
+      </p>
+    );
   }
 
   return (
@@ -138,7 +149,7 @@ export function GestureHistory({
       <ol className="flex flex-col gap-1">
         {revisions.map((revision, index) => {
           const strokes = saved(revision.gestures);
-          const isCurrent = index === 0;
+          const isLatest = index === 0;
           return (
             <li
               key={revision.id}
@@ -146,11 +157,11 @@ export function GestureHistory({
             >
               <GesturePreview
                 gestures={strokes}
-                backgroundSrc={isCurrent ? background : undefined}
+                backgroundSrc={isLatest ? background : undefined}
                 showStrokeOrder={false}
                 size="thumb"
                 inspect={{
-                  title: `v${revision.revision_no}${isCurrent ? ' (current)' : ''}`,
+                  title: `v${revision.revision_no}${isLatest ? ' (latest)' : ''}`,
                   label: `v${revision.revision_no}`
                 }}
                 className="w-14 shrink-0"
@@ -158,9 +169,9 @@ export function GestureHistory({
               <div className="flex min-w-0 flex-1 flex-col gap-0.5 text-sm">
                 <p className="flex flex-wrap items-center gap-x-2 font-medium">
                   v{revision.revision_no}
-                  {isCurrent ? (
+                  {isLatest ? (
                     <span className="rounded bg-primary/10 px-1.5 text-[11px] text-primary">
-                      Current
+                      Latest
                     </span>
                   ) : null}
                   <span className="text-xs font-normal text-muted-foreground">
@@ -170,6 +181,10 @@ export function GestureHistory({
                       : ''}
                     {' · '}
                     {strokes.length} strokes
+                    <span title={fontLabel(revision.font_family)}>
+                      {' · '}
+                      {shortFontLabel(revision.font_family)}
+                    </span>
                   </span>
                 </p>
                 <p className="truncate text-xs text-muted-foreground">
@@ -191,7 +206,7 @@ export function GestureHistory({
                   ) : null}
                 </p>
               </div>
-              {isCurrent ? null : (
+              {isLatest ? null : (
                 <div className="flex shrink-0 gap-1">
                   <Button size="xs" variant="ghost" onClick={() => setComparing(revision)}>
                     Compare
@@ -211,16 +226,16 @@ export function GestureHistory({
         <DialogContent className="sm:max-w-3xl">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <HistoryIcon className="size-4" />v{comparing?.revision_no} vs current (v
-              {current?.revision_no})
+              <HistoryIcon className="size-4" />v{comparing?.revision_no} vs latest (v
+              {latest?.revision_no})
             </DialogTitle>
             <DialogDescription>
-              {comparing && current && glyphChanged(comparing, current)
+              {comparing && latest && glyphChanged(comparing, latest)
                 ? 'The glyph’s font, size or position differs between the two.'
                 : 'Press ▶ on either to play it, or ⤢ to inspect both side by side.'}
             </DialogDescription>
           </DialogHeader>
-          {comparing && current ? (
+          {comparing && latest ? (
             <div className="grid gap-4 sm:grid-cols-2">
               <figure className="flex flex-col gap-1.5">
                 <figcaption className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
@@ -234,10 +249,10 @@ export function GestureHistory({
               </figure>
               <figure className="flex flex-col gap-1.5">
                 <figcaption className="text-xs font-semibold tracking-wide text-primary uppercase">
-                  Current · v{current.revision_no}
+                  Latest · v{latest.revision_no}
                 </figcaption>
                 <GesturePreview
-                  gestures={saved(current.gestures)}
+                  gestures={saved(latest.gestures)}
                   backgroundSrc={background}
                   inspect={compareInspect}
                 />
@@ -256,8 +271,8 @@ export function GestureHistory({
             <AlertDialogTitle>Restore v{restoring?.revision_no}?</AlertDialogTitle>
             <AlertDialogDescription>
               Its strokes and glyph settings are saved as a new version (v
-              {(current?.revision_no ?? 0) + 1}); learners see them right away. The current version
-              stays in the history.
+              {(latest?.revision_no ?? 0) + 1}) of {fontLabel(fontFamily)}; learners see them right
+              away if it is the current font. The latest version stays in the history.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -266,11 +281,11 @@ export function GestureHistory({
               disabled={revert_mut.isPending}
               onClick={(event) => {
                 event.preventDefault();
-                if (!restoring || !current) return;
+                if (!restoring || !latest) return;
                 revert_mut.mutate({
                   gesture_id: gestureId,
                   revision_id: restoring.id,
-                  expected_revision: current.revision_no
+                  expected_revision: latest.revision_no
                 });
               }}
             >

@@ -63,20 +63,21 @@ function traceImageIds(messages: AgentUIMessage[]): string[] {
 
 /**
  * Harness images are large: the model sees them only for the latest inspect_glyph per gesture
- * and the newest traces — at least the last 2, and older ones until a batch of 4 can go at once,
+ * and font and the newest traces — at least the last 2, and older ones until a batch of 4 can go at once,
  * so the cached history stays the same for several turns. The stored conversation keeps every
  * image; only the model's copy is trimmed.
  */
 export function pruneHarnessImages(messages: AgentUIMessage[]): AgentUIMessage[] {
   const keep = new Set<string>();
-  const inspected = new Set<number>();
+  const inspected = new Set<string>();
   for (let m = messages.length - 1; m >= 0; m--) {
     const parts = messages[m]!.parts;
     for (let p = parts.length - 1; p >= 0; p--) {
       const part = parts[p]!;
       if (part.type === 'tool-inspect_glyph' && part.state === 'output-available') {
-        if (!inspected.has(part.output.gesture_id)) {
-          inspected.add(part.output.gesture_id);
+        const glyph = `${part.output.gesture_id}|${part.output.font_family}`;
+        if (!inspected.has(glyph)) {
+          inspected.add(glyph);
           keep.add(part.toolCallId);
         }
       }

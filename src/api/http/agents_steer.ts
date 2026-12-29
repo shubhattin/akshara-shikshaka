@@ -4,6 +4,7 @@ import { agent_model_id_schema } from '~/agents/models';
 import { draft_edit_schema } from '~/agents/gesture_creator/schemas';
 import { prepareSteerGestureRun } from '~/agents/server/gesture_review';
 import { startAgentTurn } from '~/agents/server/run_turn';
+import { FONT_FAMILIES } from '~/state/font_families';
 import { enqueueBackground } from '~/effect/background';
 import { runRouteEffect } from '~/effect/run';
 import { getServerUserSession$ } from '~/lib/get_auth_from_cookie';
@@ -13,6 +14,8 @@ import { isSameOriginRequest } from '~/lib/same_origin';
 const body_schema = z
   .object({
     gesture_id: z.int().positive(),
+    /** The font to work in; left out: the batch's, else the chat's, else the one shown */
+    font_family: z.enum(FONT_FAMILIES).optional(),
     chat_id: z.string().min(1).max(64).nullable().optional(),
     text: z.string().trim().max(2000).default(''),
     /** An edit of the proposal's draft (the dialog's Fix tab): its base trace is in `chat_id` */
@@ -44,6 +47,7 @@ export async function handleSteer(request: Request): Promise<Response> {
     Effect.gen(function* () {
       const prepared = yield* prepareSteerGestureRun({
         gestureId: parsed.data.gesture_id,
+        fontFamily: parsed.data.font_family,
         chatId: parsed.data.chat_id,
         text: parsed.data.text,
         draftEdit: parsed.data.draft_edit,

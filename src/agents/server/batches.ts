@@ -1,5 +1,6 @@
 import { Effect } from 'effect';
 import { and, asc, desc, eq, inArray, lt, or, sql } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
 import {
   agent_batch_items,
@@ -8,6 +9,7 @@ import {
   agent_messages,
   gesture_text_key_lesson_category_join,
   lesson_categories,
+  text_gesture_variants,
   text_gestures,
   text_lessons
 } from '~/db/schema';
@@ -23,7 +25,8 @@ import {
 import { enqueueBackground } from '~/effect/background';
 import { QStashPublisher } from '~/effect/qstash';
 import { resolveAuthUserNames } from '~/lib/auth_users.server';
-import { DEFAULT_GESTURE_CATEGORY_LANG_ID, get_script_from_id } from '~/state/lang_list';
+import { commonFontsForScripts } from '~/state/font_scripts';
+import { DEFAULT_GESTURE_CATEGORY_LANG_ID } from '~/state/lang_list';
 import {
   AGENT_FUNCTION_MAX_SECONDS,
   BATCH_RETRIES,
@@ -33,6 +36,7 @@ import {
   type create_batch_input_schema
 } from '~/agents/batch';
 import { AGENT_KIND_META } from '~/agents/agent_kinds';
+import { focusTitle } from '~/agents/focus';
 import { agent_model_id_schema, coerceAgentModelId } from '~/agents/models';
 import type { ProposedGesture } from '~/agents/gesture_creator/schemas';
 import type { AgentUIMessage } from '~/agents/ui_message';
@@ -47,7 +51,7 @@ import {
 import { deleteImagesQuietly } from './image_attachments';
 import { lastProposalIn } from './batch_settle';
 import { REORDERED_NOTE } from '~/agents/gesture_creator/draft_source';
-import { getGestureForAgent, saveProposal } from './gestures';
+import { getGestureForAgent, savedRevision, saveProposal, type GestureForAgent } from './gestures';
 import { startAgentTurn } from './run_turn';
 import { savedStrokeCount } from './stroke_count';
 import {
@@ -60,6 +64,19 @@ import { canTrySignTransfer, trySignTransferForGesture } from './sign_transfer';
 
 type Batch = typeof agent_batches.$inferSelect;
 type BatchItem = typeof agent_batch_items.$inferSelect;
+
+/** An item's gesture in the item's font; null columns when it has no variant in it yet. */
+const itemVariant = and(
+  eq(text_gesture_variants.text_gesture_id, text_gestures.id),
+  eq(text_gesture_variants.font_family, agent_batch_items.font_family)
+);
+/** The gesture's current variant, whatever its font (at most one); none for a draft. */
+const current_variant = alias(text_gesture_variants, 'current_variant');
+const gestureCurrentVariant = and(
+  eq(current_variant.text_gesture_id, text_gestures.id),
+  eq(current_variant.is_current, true)
+);
+const isDraft = sql<boolean>`${current_variant.id} is null`.mapWith(Boolean);
 
 const batchMissing = () =>
   NotFoundError.make({ resource: 'agent_batch', message: 'Batch not found' });
@@ -169,7 +186,7 @@ export const createBatch = Effect.fn('batches.create')(function* (
   const gestureIds = [...new Set(input.gesture_ids)];
   const gestures = yield* dbRun('batches.create_gestures', (client) =>
     client
-      .select({ id: text_gestures.id })
+      .select({ id: text_gestures.id, script_id: text_gestures.script_id })
       .from(text_gestures)
       .where(inArray(text_gestures.id, gestureIds))
   );
@@ -177,6 +194,13 @@ export const createBatch = Effect.fn('batches.create')(function* (
   const orderedIds = gestureIds.filter((id) => existingIds.has(id));
   if (orderedIds.length === 0) {
     return yield* Effect.fail(BadRequestError.make({ message: 'None of these gestures exist' }));
+  }
+  if (!commonFontsForScripts(gestures.map((g) => g.script_id)).includes(input.font_family)) {
+    return yield* Effect.fail(
+      BadRequestError.make({
+        message: "Selected font is not allowed for all selected gestures' scripts"
+      })
+    );
   }
   const [batch] = yield* dbRun('batches.insert', (client) =>
     client
@@ -187,6 +211,7 @@ export const createBatch = Effect.fn('batches.create')(function* (
         model: model.data,
         prompt: input.prompt,
         reference: input.reference,
+        font_family: input.font_family,
         parallelism: input.parallelism
       })
       .returning()
@@ -194,7 +219,14 @@ export const createBatch = Effect.fn('batches.create')(function* (
   const items = yield* dbRun('batches.insert_items', (client) =>
     client
       .insert(agent_batch_items)
-      .values(orderedIds.map((id) => ({ batch_id: batch!.id, text_gesture_id: id })))
+      // gestures without a variant in this font get one when their proposal is accepted
+      .values(
+        orderedIds.map((id) => ({
+          batch_id: batch!.id,
+          text_gesture_id: id,
+          font_family: input.font_family
+        }))
+      )
       .returning()
   );
   // A batch whose messages never went out would sit queued forever: drop it (items cascade).
@@ -344,9 +376,13 @@ export const runBatchItem = Effect.fn('batches.run_item')(function* (
   }
 
   return yield* Effect.gen(function* () {
-    const gesture = yield* getGestureForAgent(item.text_gesture_id);
+    const gesture = yield* getGestureForAgent(item.text_gesture_id, item.font_family);
     const strokes = gesture.gestures.filter((stroke) => stroke.points.length > 0).length;
-    yield* updateItem(item.id, { based_on_revision: gesture.revision });
+    yield* updateItem(item.id, { based_on_revision: savedRevision(gesture) });
+    /** Was this font of the gesture saved while the agent ran? Then the proposal is outdated. */
+    const savedMeanwhile = getGestureForAgent(gesture.id, item.font_family).pipe(
+      Effect.map((latest) => savedRevision(latest) !== savedRevision(gesture))
+    );
 
     // Conservative zero-LLM fast path for Expansions: reuse a saved donor's sign strokes
     // when base integrity, per-sign two-way ink match, and strict evaluateDraft all pass.
@@ -379,9 +415,7 @@ export const runBatchItem = Effect.fn('batches.run_item')(function* (
           proposal: transferred.proposal,
           tool_call_id: toolCallId
         } satisfies Partial<typeof agent_batch_items.$inferInsert>;
-        const latest = yield* getGestureForAgent(gesture.id);
-        if (latest.revision !== gesture.revision) return yield* finish('superseded', set);
-        return yield* finish('proposed', set);
+        return yield* finish((yield* savedMeanwhile) ? 'superseded' : 'proposed', set);
       }
     }
 
@@ -395,7 +429,8 @@ export const runBatchItem = Effect.fn('batches.run_item')(function* (
         agent_kind: 'gesture_creator',
         user_id: batch.user_id,
         focus_gesture_id: gesture.id,
-        title: `Batch #${batch.id}: ${gesture.text} (${get_script_from_id(gesture.script_id) ?? gesture.script_id})`
+        focus_font_family: item.font_family,
+        title: `Batch #${batch.id}: ${focusTitle(gesture)}`
       });
       chatId = chat.id;
       yield* updateItem(item.id, { chat_id: chatId });
@@ -436,17 +471,16 @@ export const runBatchItem = Effect.fn('batches.run_item')(function* (
     if (outcome.aborted) return yield* finish('cancelled', { cost, error: 'Stopped' });
 
     const found = lastProposalIn(messages);
-    if (!found) return yield* finish('no_proposal', { cost, error: lastWords(messages) });
+    // a reused chat may still hold proposals in the font it was drawn in before
+    if (!found || found.proposal.font_family !== item.font_family)
+      return yield* finish('no_proposal', { cost, error: lastWords(messages) });
 
     const set = {
       cost,
       proposal: found.proposal,
       tool_call_id: found.toolCallId
     } satisfies Partial<typeof agent_batch_items.$inferInsert>;
-    // saved while the agent ran: the proposal replaces a version that is gone
-    const latest = yield* getGestureForAgent(gesture.id);
-    if (latest.revision !== gesture.revision) return yield* finish('superseded', set);
-    return yield* finish('proposed', set);
+    return yield* finish((yield* savedMeanwhile) ? 'superseded' : 'proposed', set);
   }).pipe(
     Effect.catch((error) => {
       const message = describeError(error);
@@ -649,14 +683,39 @@ export const rerunItems = Effect.fn('batches.rerun')(function* (input: {
 // ---------------------------------------------------------------- review
 
 /**
- * Save the item's proposal to its gesture (as a chat proposal would be). Refused when the
- * gesture was saved since the run: the proposal replaced a version that is gone.
+ * Why an item's proposal can no longer be saved as it is: its gesture's variant in the item's
+ * font (`current`) is not the version the run was based on. Null when it still is, also when
+ * neither exists: accepting then creates the variant.
+ */
+export function acceptConflict(
+  item: Pick<BatchItem, 'based_on_revision' | 'chat_id'>,
+  current: Pick<GestureForAgent, 'text' | 'variant_exists' | 'revision'>
+): string | null {
+  if (item.based_on_revision === savedRevision(current)) return null;
+  if (item.based_on_revision === null) {
+    return `A variant of ${current.text} for this font was created since this run. Compare before applying.`;
+  }
+  if (!current.variant_exists) {
+    return `${current.text} no longer has a variant in this font. Reject and restore the proposal to add it again.`;
+  }
+  const saved = `${current.text} was saved again since this run (now v${current.revision}).`;
+  return item.chat_id
+    ? `${saved} Compare it in the chat before applying.`
+    : `${saved} Compare it before applying.`;
+}
+
+/**
+ * Save the item's proposal to its gesture's variant in the item's font (as a chat proposal would
+ * be), creating the variant when there is none. Refused when that variant was saved since the
+ * run: the proposal replaced a version that is gone.
  */
 export const acceptItem = Effect.fn('batches.accept')(function* (input: {
   itemId: number;
   userId: string;
   /** Refused when the item holds another proposal by now (a steered run replaced it) */
   expectedToolCallId?: string | null;
+  /** Show the gesture to learners in this font if it is still a draft */
+  setCurrent?: boolean;
 }) {
   const item = yield* findItem(input.itemId);
   if (item.status !== 'proposed' || !item.proposal) {
@@ -667,23 +726,22 @@ export const acceptItem = Effect.fn('batches.accept')(function* (input: {
       ConflictError.make({ message: 'A newer proposal just arrived. Look at it, then accept.' })
     );
   }
-  const current = yield* getGestureForAgent(item.text_gesture_id);
-  if (item.based_on_revision !== null && current.revision !== item.based_on_revision) {
+  if (item.proposal.font_family !== item.font_family) {
     return yield* Effect.fail(
-      ConflictError.make({
-        message: item.chat_id
-          ? `${current.text} was saved again since this run (now v${current.revision}). Compare it in the chat before applying.`
-          : `${current.text} was saved again since this run (now v${current.revision}). Compare it before applying.`
-      })
+      BadRequestError.make({ message: 'This proposal was drawn in another font than its run' })
     );
   }
+  const current = yield* getGestureForAgent(item.text_gesture_id, item.font_family);
+  const conflict = acceptConflict(item, current);
+  if (conflict) return yield* Effect.fail(ConflictError.make({ message: conflict }));
   const saved = yield* saveProposal({
     proposal: item.proposal,
     chatId: item.chat_id,
     toolCallId: item.tool_call_id,
     userId: input.userId,
     replaceExisting: true,
-    expectedRevision: current.revision,
+    expectedRevision: savedRevision(current),
+    setCurrentIfNone: input.setCurrent,
     batchItemId: item.id
   });
   yield* updateItem(item.id, {
@@ -692,7 +750,12 @@ export const acceptItem = Effect.fn('batches.accept')(function* (input: {
     reviewed_by: input.userId,
     reviewed_at: new Date()
   });
-  return { applied: true as const, revision: saved.revision };
+  return {
+    applied: true as const,
+    revision: saved.revision,
+    /** The proposal added this font to the gesture */
+    created: saved.created
+  };
 });
 
 /** Keep the proposal (in the item and its chat) without saving it. */
@@ -756,8 +819,9 @@ export const reorderItemProposal = Effect.fn('batches.reorder_proposal')(functio
 
 /**
  * A rejected (or superseded) proposal back on the board, to review again: its strokes were kept
- * in the item. It now builds on the version saved now, so Accept replaces that one. A rejected
- * zero-LLM transfer no longer blocks transfers for its gesture.
+ * in the item. It now builds on the version of its font saved now, so Accept replaces that one (or
+ * creates the variant when there is none). A rejected zero-LLM transfer no longer blocks transfers
+ * for its gesture.
  */
 export const restoreItem = Effect.fn('batches.restore')(function* (input: { itemId: number }) {
   const item = yield* findItem(input.itemId);
@@ -775,7 +839,11 @@ export const restoreItem = Effect.fn('batches.restore')(function* (input: { item
         status: 'proposed',
         reviewed_by: null,
         reviewed_at: null,
-        based_on_revision: sql`(select ${text_gestures.revision} from ${text_gestures} where ${text_gestures.id} = ${agent_batch_items.text_gesture_id})`
+        based_on_revision: sql`(
+          select ${text_gesture_variants.revision} from ${text_gesture_variants}
+          where ${text_gesture_variants.text_gesture_id} = ${agent_batch_items.text_gesture_id}
+            and ${text_gesture_variants.font_family} = ${agent_batch_items.font_family}
+        )`
       })
       // someone else restored or re-ran it meanwhile: leave it
       .where(and(eq(agent_batch_items.id, item.id), eq(agent_batch_items.status, item.status)))
@@ -844,6 +912,8 @@ export const listBatches = Effect.fn('batches.list')(function* () {
         title: agent_batches.title,
         user_id: agent_batches.user_id,
         model: agent_batches.model,
+        /** Null only for older batches whose items mixed fonts */
+        font_family: agent_batches.font_family,
         parallelism: agent_batches.parallelism,
         budget_usd: agent_batches.budget_usd,
         cancelled_at: agent_batches.cancelled_at,
@@ -866,6 +936,7 @@ export const listBatches = Effect.fn('batches.list')(function* () {
             .select({
               batch_id: agent_batch_items.batch_id,
               text_gesture_id: agent_batch_items.text_gesture_id,
+              font_family: agent_batch_items.font_family,
               status: agent_batch_items.status,
               text: text_gestures.text,
               text_key: text_gestures.text_key,
@@ -916,6 +987,7 @@ export const getBatch = Effect.fn('batches.get')(function* (batchId: number) {
           text_gesture_id: agent_batch_items.text_gesture_id,
           text: text_gestures.text,
           script_id: text_gestures.script_id,
+          font_family: agent_batch_items.font_family,
           status: agent_batch_items.status,
           chat_id: agent_batch_items.chat_id,
           tool_call_id: agent_batch_items.tool_call_id,
@@ -926,9 +998,19 @@ export const getBatch = Effect.fn('batches.get')(function* (batchId: number) {
           qstash_message_id: agent_batch_items.qstash_message_id,
           based_on_revision: agent_batch_items.based_on_revision,
           applied_revision: agent_batch_items.applied_revision,
-          current_revision: text_gestures.revision,
+          /** Saved now in the item's font; false until its first proposal is accepted */
+          variant_exists: sql<boolean>`${text_gesture_variants.id} is not null`.mapWith(Boolean),
+          is_current: sql<boolean>`coalesce(${text_gesture_variants.is_current}, false)`.mapWith(
+            Boolean
+          ),
+          /** No font of the gesture is current: learners do not see it */
+          is_draft: isDraft,
+          current_revision: text_gesture_variants.revision,
           strokes: savedStrokeCount,
-          gesture_updated_at: text_gestures.updated_at,
+          gesture_updated_at:
+            sql<Date>`coalesce(${text_gesture_variants.updated_at}, ${text_gestures.updated_at})`.mapWith(
+              text_gestures.updated_at
+            ),
           started_at: agent_batch_items.started_at,
           finished_at: agent_batch_items.finished_at,
           reviewed_at: agent_batch_items.reviewed_at,
@@ -937,6 +1019,8 @@ export const getBatch = Effect.fn('batches.get')(function* (batchId: number) {
         })
         .from(agent_batch_items)
         .innerJoin(text_gestures, eq(text_gestures.id, agent_batch_items.text_gesture_id))
+        .leftJoin(text_gesture_variants, itemVariant)
+        .leftJoin(current_variant, gestureCurrentVariant)
         .leftJoin(agent_chats, eq(agent_chats.id, agent_batch_items.chat_id))
         // categories of the default language (null: uncategorized)
         .leftJoin(
@@ -981,7 +1065,24 @@ export const getBatch = Effect.fn('batches.get')(function* (batchId: number) {
   };
 });
 
-/** Proposals of a batch with the strokes saved now, for the review grid. */
+/** The saved side of a proposal: its gesture in the item's font. */
+type BatchProposalCurrent = Pick<
+  GestureForAgent,
+  | 'text'
+  | 'script_id'
+  | 'variant_exists'
+  | 'is_current'
+  | 'is_draft'
+  | 'gestures'
+  | 'font_family'
+  | 'font_size'
+  | 'text_center_offset'
+> & {
+  /** The variant's saved version, or null when the gesture has none in this font */
+  revision: number | null;
+};
+
+/** Proposals of a batch with the strokes saved now in their font, for the review grid. */
 export const listBatchProposals = Effect.fn('batches.proposals')(function* (input: {
   batchId: number;
   itemIds?: number[];
@@ -998,6 +1099,7 @@ export const listBatchProposals = Effect.fn('batches.proposals')(function* (inpu
         .select({
           id: agent_batch_items.id,
           text_gesture_id: agent_batch_items.text_gesture_id,
+          font_family: agent_batch_items.font_family,
           status: agent_batch_items.status,
           chat_id: agent_batch_items.chat_id,
           tool_call_id: agent_batch_items.tool_call_id,
@@ -1012,18 +1114,22 @@ export const listBatchProposals = Effect.fn('batches.proposals')(function* (inpu
            * Order of the key's lesson in the default language (null: no lesson, or unordered).
            */
           lesson_order: lessonOrder,
-          current: {
-            text: text_gestures.text,
-            script_id: text_gestures.script_id,
-            revision: text_gestures.revision,
-            gestures: text_gestures.gestures,
-            font_family: text_gestures.font_family,
-            font_size: text_gestures.font_size,
-            text_center_offset: text_gestures.text_center_offset
+          text: text_gestures.text,
+          script_id: text_gestures.script_id,
+          is_draft: isDraft,
+          // all null when the gesture has no variant in the item's font
+          variant: {
+            revision: text_gesture_variants.revision,
+            is_current: text_gesture_variants.is_current,
+            gestures: text_gesture_variants.gestures,
+            font_size: text_gesture_variants.font_size,
+            text_center_offset: text_gesture_variants.text_center_offset
           }
         })
         .from(agent_batch_items)
         .innerJoin(text_gestures, eq(text_gestures.id, agent_batch_items.text_gesture_id))
+        .leftJoin(text_gesture_variants, itemVariant)
+        .leftJoin(current_variant, gestureCurrentVariant)
         .leftJoin(agent_chats, eq(agent_chats.id, agent_batch_items.chat_id))
         // read-only ordering hints, so the review grid can show series in lesson order
         .leftJoin(
@@ -1057,9 +1163,22 @@ export const listBatchProposals = Effect.fn('batches.proposals')(function* (inpu
         .limit(500)
     );
   });
-  return rows.flatMap((row) =>
-    row.proposal
-      ? [{ ...row, replying: !!row.replying, proposal: row.proposal satisfies ProposedGesture }]
-      : []
-  );
+  return rows.flatMap(({ text, script_id, is_draft, variant, ...row }) => {
+    if (!row.proposal) return [];
+    const proposal: ProposedGesture = row.proposal;
+    // without a variant yet, it is shown empty over the proposal's own glyph
+    const current: BatchProposalCurrent = {
+      text,
+      script_id,
+      revision: variant?.revision ?? null,
+      variant_exists: variant !== null,
+      is_current: variant?.is_current ?? false,
+      is_draft,
+      gestures: variant?.gestures ?? [],
+      font_family: row.font_family,
+      font_size: variant?.font_size ?? proposal.font_size,
+      text_center_offset: variant?.text_center_offset ?? proposal.text_center_offset
+    };
+    return [{ ...row, replying: !!row.replying, proposal, current }];
+  });
 });

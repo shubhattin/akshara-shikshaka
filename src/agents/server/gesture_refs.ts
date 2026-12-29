@@ -1,28 +1,27 @@
 import { Effect } from 'effect';
-import { and, eq, inArray } from 'drizzle-orm';
-import {
-  lesson_categories,
-  gesture_text_key_lesson_category_join,
-  text_gestures
-} from '~/db/schema';
-import { dbRun } from '~/effect/database';
-import { DEFAULT_GESTURE_CATEGORY_LANG_ID, get_script_from_id } from '~/state/lang_list';
+import type { FontFamily } from '~/state/font_families';
+import { fontsForScript } from '~/state/font_scripts';
+import { get_script_from_id } from '~/state/lang_list';
 import type { Gesture } from '~/tools/stroke_data/types';
 import type { AgentKind } from '~/agents/agent_kinds';
 import { mentionToken } from '~/agents/gesture_refs';
 import { STYLE_GUIDE_TAG, styleGuideBlock } from '~/agents/prompts/style_guides';
 import type { AgentUIMessage, GestureRefData } from '~/agents/ui_message';
+import { getGesturesForAgent, type GestureForAgent } from './gestures';
 
-type RefGestureRow = {
-  id: number;
-  text: string;
-  script_id: number;
-  font_family: string;
-  font_size: number;
-  text_center_offset: [number, number];
-  gestures: Gesture[];
-  category: string | null;
-};
+/** A mentioned gesture in the font shown to the model, with the other fonts it has. */
+type RefGesture = Pick<
+  GestureForAgent,
+  | 'id'
+  | 'text'
+  | 'script_id'
+  | 'category'
+  | 'font_family'
+  | 'font_size'
+  | 'text_center_offset'
+  | 'gestures'
+  | 'is_draft'
+> & { variants: Pick<GestureForAgent['variants'][number], 'font_family' | 'is_current'>[] };
 
 const strokeLength = (points: Gesture['points']) => {
   let total = 0;
@@ -37,13 +36,26 @@ const pointText = (p: Gesture['points'][number] | undefined) =>
 
 const SAVED_STROKES_LINE = /^saved strokes/;
 
+/** The fonts a gesture has (`inspect_glyph` takes their names) and the ones it could still get. */
+function fontsLine({ script_id, is_draft, variants }: RefGesture): string {
+  const has = variants.map((v) => `${v.font_family}${v.is_current ? ' (shown to learners)' : ''}`);
+  const free = fontsForScript(script_id).filter(
+    (font) => !variants.some((v) => v.font_family === font)
+  );
+  return [
+    `fonts: ${has.join(', ')}`,
+    free.length > 0 ? `; not added: ${free.join(', ')}` : '',
+    is_draft ? '; draft: learners do not see this gesture yet' : ''
+  ].join('');
+}
+
 /**
  * One mentioned gesture for the model: metadata and, for the general agent, a summary of its
  * saved strokes (never raw points). The Gesture Creator gets no saved strokes: it draws from the
  * glyph alone, so a draft is never a copy of what is saved.
  */
 export function renderReferencedGesture(
-  row: RefGestureRow,
+  row: RefGesture,
   options: { savedStrokes: boolean; styleGuide: boolean }
 ): string {
   const script = get_script_from_id(row.script_id);
@@ -52,7 +64,8 @@ export function renderReferencedGesture(
     `text: ${row.text}`,
     `script: ${script ?? row.script_id} (script_id ${row.script_id})`,
     `category: ${row.category ?? '(none)'}`,
-    `glyph: font ${row.font_family}, size ${row.font_size}, offset ${row.text_center_offset.join(',')}`
+    `glyph: font ${row.font_family}, size ${row.font_size}, offset ${row.text_center_offset.join(',')}`,
+    fontsLine(row)
   ];
   if (options.savedStrokes) {
     const strokes = [...row.gestures]
@@ -146,37 +159,6 @@ export function withoutStyleGuides(
   }));
 }
 
-const loadRefGestures = Effect.fn('agents.load_ref_gestures')(function* (ids: number[]) {
-  const rows = yield* dbRun('agents.ref_gestures', (client) =>
-    client
-      .select({
-        id: text_gestures.id,
-        text: text_gestures.text,
-        script_id: text_gestures.script_id,
-        font_family: text_gestures.font_family,
-        font_size: text_gestures.font_size,
-        text_center_offset: text_gestures.text_center_offset,
-        gestures: text_gestures.gestures,
-        category: lesson_categories.name
-      })
-      .from(text_gestures)
-      // agents see the categories of the default language
-      .leftJoin(
-        gesture_text_key_lesson_category_join,
-        and(
-          eq(gesture_text_key_lesson_category_join.gesture_text_key, text_gestures.text_key),
-          eq(gesture_text_key_lesson_category_join.lang_id, DEFAULT_GESTURE_CATEGORY_LANG_ID)
-        )
-      )
-      .leftJoin(
-        lesson_categories,
-        eq(lesson_categories.id, gesture_text_key_lesson_category_join.lesson_category_id)
-      )
-      .where(inArray(text_gestures.id, ids))
-  );
-  return rows;
-});
-
 /**
  * Fill each `@` mention with its gesture rendered for the model. Mentions of gestures that no
  * longer exist are dropped. In the Gesture Creator the first mention of each script also carries
@@ -187,13 +169,20 @@ export const resolveGestureRefs = Effect.fn('agents.resolve_gesture_refs')(funct
   kind: AgentKind,
   /** The chat so far: a script's style guide is sent with its first mention only */
   earlier: readonly AgentUIMessage[],
-  /** Scripts whose guide the instructions carry (a focused chat's script): never sent again */
-  inInstructions: ReadonlySet<number> = new Set()
+  options: {
+    /** Scripts whose guide the instructions carry (a focused chat's script): never sent again */
+    inInstructions?: ReadonlySet<number>;
+    /** A focused chat's font; other mentions are described in the font they are shown in */
+    focusFont?: FontFamily;
+  } = {}
 ) {
   if (refs.length === 0) return [];
   const creator = kind === 'gesture_creator';
-  const guided = guidedBefore(earlier, inInstructions);
-  const rows = yield* loadRefGestures([...new Set(refs.map((ref) => ref.id))]);
+  const guided = guidedBefore(earlier, options.inInstructions ?? new Set());
+  const rows = yield* getGesturesForAgent(
+    [...new Set(refs.map((ref) => ref.id))],
+    options.focusFont
+  );
   const byId = new Map(rows.map((row) => [row.id, row]));
   return refs.flatMap((ref): GestureRefData[] => {
     const row = byId.get(ref.id);

@@ -1,3 +1,4 @@
+import type { FontFamily } from '~/state/font_families';
 import type { ReviewSession } from './ReviewDialogContext';
 
 export type ReviewShortcutAction = 'next' | 'prev' | 'accept' | 'reject' | 'fix' | 'play';
@@ -74,6 +75,20 @@ export function resolveReviewShortcut(input: ReviewShortcutInput): ReviewShortcu
   const action = actionOfKey(input);
   return action && isAvailable(action, input) ? action : null;
 }
+
+/** What `agents.gesture_review` is asked for one gesture of a session (also its query key). */
+export const reviewInput = (session: ReviewSession, gestureId: number) => ({
+  gesture_id: gestureId,
+  batch_id: session.batchId,
+  font_family: session.fonts?.[gestureId]
+});
+
+/** The session with one gesture shown in another font; the others keep theirs. */
+export const withReviewFont = (
+  session: ReviewSession,
+  gestureId: number,
+  font: FontFamily
+): ReviewSession => ({ ...session, fonts: { ...session.fonts, [gestureId]: font } });
 
 /** The gestures to preload around the current one: the next two, then the previous. */
 export function neighbourGestureIds({ gestureIds, index }: ReviewSession): number[] {

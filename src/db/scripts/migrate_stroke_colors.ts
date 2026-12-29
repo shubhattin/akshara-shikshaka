@@ -3,7 +3,7 @@
  *
  * Every JSONB value holding strokes is walked, and any stroke object (`points` + `color`) whose
  * color is not already an id gets the closest id (see `legacyStrokeColorToId`). Covers
- * `text_gestures.gestures`, `text_gesture_revisions.gestures`, `agent_batch_items.proposal` and
+ * `text_gesture_variants.gestures`, `text_gesture_revisions.gestures`, `agent_batch_items.proposal` and
  * `agent_messages.parts` (proposal tool outputs).
  *
  * Run from this folder (the mode flag must come first):
@@ -23,7 +23,7 @@ import {
   agent_batch_items,
   agent_messages,
   text_gesture_revisions,
-  text_gestures
+  text_gesture_variants
 } from '../schema';
 import { dbClient_ext as db, queryClient } from './client';
 
@@ -71,10 +71,13 @@ async function collect() {
     if (after !== null) updates.push({ table, id, before, write: async (tx) => write(tx, after) });
   };
   for (const row of await db
-    .select({ id: text_gestures.id, v: text_gestures.gestures })
-    .from(text_gestures))
-    push('text_gestures', row.id, row.v, async (tx, gestures) => {
-      await tx.update(text_gestures).set({ gestures }).where(eq(text_gestures.id, row.id));
+    .select({ id: text_gesture_variants.id, v: text_gesture_variants.gestures })
+    .from(text_gesture_variants))
+    push('text_gesture_variants', row.id, row.v, async (tx, gestures) => {
+      await tx
+        .update(text_gesture_variants)
+        .set({ gestures })
+        .where(eq(text_gesture_variants.id, row.id));
     });
   for (const row of await db
     .select({ id: text_gesture_revisions.id, v: text_gesture_revisions.gestures })
@@ -111,7 +114,9 @@ async function verify() {
   mappings.clear();
   const remaining = await collect();
   let invalid = 0;
-  for (const row of await db.select({ v: text_gestures.gestures }).from(text_gestures))
+  for (const row of await db
+    .select({ v: text_gesture_variants.gestures })
+    .from(text_gesture_variants))
     for (const g of row.v) if (!GestureSchema.safeParse(g).success) invalid++;
   for (const row of await db
     .select({ v: text_gesture_revisions.gestures })

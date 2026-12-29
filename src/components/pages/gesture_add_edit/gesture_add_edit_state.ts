@@ -8,9 +8,8 @@ import { type FontFamily, DEFAULT_FONT_SIZE } from '~/state/font_list';
 // core text related states
 export const text_atom = atom('');
 export const script_atom = atom<script_list_type>('Devanagari');
+/** The font of the variant being edited; it stays the same for the editor's lifetime */
 export const font_family_atom = atom<FontFamily>('Noto_Sans_Devanagari');
-/** The font the gesture is saved in (its last save from this editor, else as it was loaded) */
-export const saved_font_family_atom = atom<string>('Noto_Sans_Devanagari');
 export const font_loaded_atom = atom<ReadonlyMap<FontFamily, boolean>>(
   new Map<FontFamily, boolean>()
 );
@@ -41,6 +40,10 @@ export const canvas_gestures_path_atom = atom<AnimationGesture[]>([]);
 
 /** offset from the base(Centre) text coordinates, this will be used to restore the position of the text */
 export const canvas_text_center_offset_atoms = atom<[number, number]>([0, 0]);
+
+/** Strokes with something drawn: a stroke that was added but not recorded doesn't count. */
+export const drawnStrokeCount = (gestures: readonly Gesture[]) =>
+  gestures.filter((gesture) => gesture.points.length > 0).length;
 
 // Export constants for use in components
 export const DEFAULTS = {

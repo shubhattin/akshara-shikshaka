@@ -22,16 +22,20 @@ const stroke: Gesture = {
   ]
 };
 
-const KSHA = {
+const KSHA: Parameters<typeof renderReferencedGesture>[0] = {
   id: 71,
   text: 'क्ष',
   script_id: 1,
   font_family: 'Noto_Sans_Devanagari',
   font_size: 15,
-  // SAFETY: literal pair matches the fixed 2-tuple shape of text_center_offset.
-  text_center_offset: [0, 0] as [number, number],
+  text_center_offset: [0, 0],
   category: null,
-  gestures: [stroke]
+  gestures: [stroke],
+  is_draft: false,
+  variants: [
+    { font_family: 'Noto_Sans_Devanagari', is_current: true },
+    { font_family: 'Nirmala_UI', is_current: false }
+  ]
 };
 
 const mention = (context: string, script_id = 1): AgentUIMessage => ({
@@ -52,6 +56,19 @@ describe('mentions in the Gesture Creator', () => {
     const text = renderReferencedGesture(KSHA, { savedStrokes: true, styleGuide: false });
     expect(text).toContain('saved strokes (1)');
     expect(text).not.toContain('stroke_style_guide');
+  });
+
+  it('lists the fonts the gesture has and could get, and says when it is a draft', () => {
+    const text = renderReferencedGesture(KSHA, { savedStrokes: false, styleGuide: false });
+    expect(text).toContain(
+      'fonts: Noto_Sans_Devanagari (shown to learners), Nirmala_UI; not added: Adobe_Devanagari, Noto_Serif_Devanagari'
+    );
+    expect(text).not.toContain('draft');
+    const draft = renderReferencedGesture(
+      { ...KSHA, is_draft: true, variants: [{ font_family: 'Nirmala_UI', is_current: false }] },
+      { savedStrokes: false, styleGuide: false }
+    );
+    expect(draft).toContain('draft: learners do not see this gesture yet');
   });
 
   it('knows which scripts already had their guide', () => {

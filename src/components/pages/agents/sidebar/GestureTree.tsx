@@ -10,14 +10,17 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '~/component
 import { Tabs, TabsList, TabsTrigger } from '~/components/ui/tabs';
 import { useStoredValue } from '~/hooks/use_stored_value';
 import { cn } from '~/lib/utils';
+import type { FontFamily } from '~/state/font_families';
 import { get_script_from_id } from '~/state/lang_list';
 import { BatchStatusBadge } from '../batches/BatchStatusBadge';
 import { FilterSelect, type FilterOption } from '../gesture_hub/FilterSelect';
+import { DraftPill, FontPill } from '../gesture_hub/FontPill';
 import { useReviewDialog } from '../review/ReviewDialogContext';
 import {
   BATCH_ROW_STATES,
   buildSidebarTree,
   hasPendingProposal,
+  reviewFont,
   SIDEBAR_GROUP_META,
   SIDEBAR_GROUP_MODES,
   SIDEBAR_STATUS_META,
@@ -69,7 +72,11 @@ const scriptName = (id: number) => get_script_from_id(id) ?? `Script ${id}`;
 /** A chat under a gesture row (its link and the rename / delete menu come from the sidebar). */
 export type RenderChat = (chat: { id: string }) => React.ReactNode;
 
-export type TreeChat = { id: string; focus_gesture_id: number | null };
+export type TreeChat = {
+  id: string;
+  focus_gesture_id: number | null;
+  focus_font_family: FontFamily | null;
+};
 
 /** The gesture glyph: hover for its saved strokes (click them to inspect). */
 function GlyphPreview({ gesture }: { gesture: SidebarGesture }) {
@@ -99,6 +106,11 @@ function GlyphPreview({ gesture }: { gesture: SidebarGesture }) {
               <p className="text-xs text-muted-foreground">
                 {scriptName(gesture.script_id)} #{gesture.id} · v{gesture.revision} ·{' '}
                 {gesture.strokes} strokes
+              </p>
+              <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                {gesture.current_font ? <FontPill font={gesture.current_font} short /> : null}
+                {gesture.is_draft ? <DraftPill /> : null}
+                {gesture.variant_count > 1 ? `${gesture.variant_count} fonts` : null}
               </p>
             </PreviewCard.Popup>
           </PreviewCard.Positioner>
@@ -149,7 +161,13 @@ function GestureRowState({
     return <span className="text-[11px] text-muted-foreground/70">Empty</span>;
   }
   return (
-    <span className="text-[11px] text-muted-foreground tabular-nums">{gesture.strokes} str</span>
+    <span
+      title={gesture.is_draft ? 'Drawn, but no current font: learners don’t see it' : undefined}
+      className="text-[11px] text-muted-foreground tabular-nums"
+    >
+      {gesture.is_draft ? 'Draft · ' : ''}
+      {gesture.strokes} str
+    </span>
   );
 }
 
@@ -242,10 +260,13 @@ function BatchProgressBar({ progress }: { progress: Record<BatchRowState, number
 function batchRowDetail(entry: SidebarEntry, showScript: boolean) {
   const parts: string[] = [];
   if (showScript) parts.push(scriptName(entry.gesture.script_id));
-  if (entry.state === 'to_review' && entry.proposedStrokes != null) {
-    parts.push(`${entry.gesture.strokes}→${entry.proposedStrokes} str`);
-  } else if (entry.state === 'applied') {
-    parts.push(`${entry.gesture.strokes} str`);
+  const { savedStrokes, proposedStrokes } = entry;
+  if (entry.state === 'to_review' && proposedStrokes != null) {
+    parts.push(
+      savedStrokes == null ? `${proposedStrokes} str` : `${savedStrokes}→${proposedStrokes} str`
+    );
+  } else if (entry.state === 'applied' && savedStrokes != null) {
+    parts.push(`${savedStrokes} str`);
   }
   return parts.join(' · ');
 }
@@ -597,7 +618,13 @@ export function GestureTree({
     openReview({
       gestureIds: entries.map((e) => e.gesture.id),
       index,
-      batchId
+      batchId,
+      fonts: Object.fromEntries(
+        entries.flatMap(({ gesture }) => {
+          const font = reviewFont(gesture, chatsByGesture.get(gesture.id) ?? [], batchId);
+          return font ? [[gesture.id, font]] : [];
+        })
+      )
     });
   };
 

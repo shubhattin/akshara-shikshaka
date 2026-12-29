@@ -3,7 +3,7 @@ import ms from 'ms';
 import { useTRPC } from '~/api/client';
 import { glyphBackgroundQueryOptions } from '../gesture/use_glyph_background';
 import type { ReviewSession } from './ReviewDialogContext';
-import { neighbourGestureIds } from './review_shortcuts';
+import { neighbourGestureIds, reviewInput } from './review_shortcuts';
 
 /**
  * Loads the gestures around the current one (their review data and glyph backgrounds), so
@@ -14,11 +14,12 @@ import { neighbourGestureIds } from './review_shortcuts';
 export function usePreloadNeighbours(session: ReviewSession, enabled: boolean) {
   const trpc = useTRPC();
   const glyphs = useQueries({
-    queries: neighbourGestureIds(session).map((gesture_id) =>
-      trpc.agents.gesture_review.queryOptions(
-        { gesture_id, batch_id: session.batchId },
-        { enabled, retry: false, staleTime: ms('30s') }
-      )
+    queries: neighbourGestureIds(session).map((gestureId) =>
+      trpc.agents.gesture_review.queryOptions(reviewInput(session, gestureId), {
+        enabled,
+        retry: false,
+        staleTime: ms('30s')
+      })
     ),
     combine: (results) =>
       results.flatMap(({ data }) =>

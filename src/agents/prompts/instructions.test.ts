@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { FocusContext } from '~/agents/focus';
+import type { FocusContext, FocusGesture } from '~/agents/focus';
 import {
   agentContext,
   agentInstructionSections,
@@ -8,8 +8,19 @@ import {
 } from './instructions';
 import { styleGuideBlock, styleGuideMarkdown } from './style_guides';
 
+const gesture = (over: Partial<FocusGesture>): FocusGesture => ({
+  id: 8046,
+  text: 'का',
+  script_id: 1,
+  agent_notes: '',
+  font_family: 'Nirmala_UI',
+  is_draft: true,
+  variants: [],
+  ...over
+});
+
 const focusOn = (script: string, script_id: number, notes = ''): FocusContext => ({
-  gesture: { id: 8046, text: 'का', script_id, agent_notes: notes },
+  gesture: gesture({ script_id, agent_notes: notes }),
   script,
   siblings: []
 });
@@ -113,7 +124,13 @@ describe('system messages', () => {
     const b = toSystemMessages(
       agentInstructionSections('gesture_creator', {
         ...focusOn('Telugu', 2, 'Start with the loop.'),
-        gesture: { id: 8496, text: 'కి', script_id: 2, agent_notes: 'Start with the loop.' }
+        gesture: gesture({
+          id: 8496,
+          text: 'కి',
+          script_id: 2,
+          agent_notes: 'Start with the loop.',
+          font_family: 'Noto_Serif_Telugu'
+        })
       })
     );
     expect(b.slice(0, 4)).toEqual(a.slice(0, 4));

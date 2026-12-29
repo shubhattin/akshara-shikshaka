@@ -1,5 +1,5 @@
 import { Effect } from 'effect';
-import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, isNotNull, sql } from 'drizzle-orm';
 import {
   agent_batch_items,
   agent_batches,
@@ -8,19 +8,21 @@ import {
   gesture_text_key_lesson_category_join,
   lesson_categories,
   text_gesture_revisions,
+  text_gesture_variants,
   text_gestures,
   text_lessons
 } from '~/db/schema';
 import { dbRun } from '~/effect/database';
 import { DEFAULT_GESTURE_CATEGORY_LANG_ID } from '~/state/lang_list';
+import type { FontFamily } from '~/state/font_families';
 import { liveStreaming } from './chat_store';
-import { savedStrokeCount } from './stroke_count';
+import { loadVariantSummaries, summarizeVariants } from './gesture_variants';
 
 /**
  * The sidebar's Gestures tab: every gesture with focused chats or batch runs (a run's chat may
  * be deleted while its proposal waits), with its lesson category and lesson order (default
- * language), whether a proposal is waiting (from a batch or an unapplied chat run newer than
- * the latest saved revision), and the batches it ran in.
+ * language), what its fonts have, whether a proposal is waiting (from a batch or an unapplied chat
+ * run newer than the last save of the chat's font), and the batches it ran in.
  */
 export const listSidebarGestures = Effect.fn('agents.sidebar_gestures')(function* () {
   const [gestures, categories, batchItems] = yield* Effect.all(
@@ -37,30 +39,36 @@ export const listSidebarGestures = Effect.fn('agents.sidebar_gestures')(function
           .where(sql`${agent_chats.focus_gesture_id} is not null`)
           .groupBy(agent_chats.focus_gesture_id)
           .as('focused');
+        // Compare against revision created_at (timestamptz), never text_gestures.updated_at
+        // (which is timezone-less and also bumped by agent_notes edits). Only saves of a focused
+        // chat's own font replace its proposal; a free chat's can be in any font.
+        const lastSavedAt = sql`(
+          select max(${text_gesture_revisions.created_at}) from ${text_gesture_revisions}
+          inner join ${text_gesture_variants}
+            on ${text_gesture_variants.id} = ${text_gesture_revisions.text_gesture_variant_id}
+          where ${text_gesture_revisions.text_gesture_id} = ${agent_chat_gestures.text_gesture_id}
+            and (${agent_chats.focus_font_family} is null
+              or ${text_gesture_variants.font_family} = ${agent_chats.focus_font_family})
+        )`;
+        const isPendingChat = sql`(
+          (${agent_chat_gestures.applied_at} is null
+            or ${agent_chat_gestures.last_proposal_at} > ${agent_chat_gestures.applied_at})
+          and ${agent_chat_gestures.last_proposal_at} > coalesce(${lastSavedAt}, '-infinity')
+        )`;
         const chatProposals = client
           .select({
             gesture_id: agent_chat_gestures.text_gesture_id,
-            latest_unapplied_proposal:
-              sql<Date | null>`max(${agent_chat_gestures.last_proposal_at}) filter (
-              where ${agent_chat_gestures.last_proposal_at} is not null
-                and (${agent_chat_gestures.applied_at} is null or ${agent_chat_gestures.last_proposal_at} > ${agent_chat_gestures.applied_at})
-            )`.as('latest_unapplied_proposal')
+            pending: sql<boolean>`bool_or(${isPendingChat})`.as('pending'),
+            pending_font: sql<FontFamily | null>`(
+              array_agg(${agent_chats.focus_font_family} order by ${agent_chat_gestures.last_proposal_at} desc)
+              filter (where ${isPendingChat} and ${agent_chats.focus_font_family} is not null)
+            )[1]`.as('pending_font')
           })
           .from(agent_chat_gestures)
+          .innerJoin(agent_chats, eq(agent_chats.id, agent_chat_gestures.chat_id))
+          .where(isNotNull(agent_chat_gestures.last_proposal_at))
           .groupBy(agent_chat_gestures.text_gesture_id)
           .as('chat_proposals');
-        // Compare against revision created_at (timestamptz), never text_gestures.updated_at
-        // (which is timezone-less and also bumped by agent_notes edits).
-        const latestRevision = client
-          .select({
-            gesture_id: text_gesture_revisions.text_gesture_id,
-            last_saved_at: sql<Date | null>`max(${text_gesture_revisions.created_at})`.as(
-              'last_saved_at'
-            )
-          })
-          .from(text_gesture_revisions)
-          .groupBy(text_gesture_revisions.text_gesture_id)
-          .as('latest_revision');
         const batched = client
           .select({
             gesture_id: agent_batch_items.text_gesture_id,
@@ -78,9 +86,7 @@ export const listSidebarGestures = Effect.fn('agents.sidebar_gestures')(function
             text: text_gestures.text,
             text_key: text_gestures.text_key,
             script_id: text_gestures.script_id,
-            revision: text_gestures.revision,
             updated_at: text_gestures.updated_at,
-            strokes: savedStrokeCount,
             category_id: gesture_text_key_lesson_category_join.lesson_category_id,
             // Correlated min() avoids duplicate rows when two lessons share a text_key.
             lesson_order: sql<number | null>`(
@@ -92,15 +98,13 @@ export const listSidebarGestures = Effect.fn('agents.sidebar_gestures')(function
             chats: sql<number>`coalesce(${focused.chats}, 0)`,
             latest_activity: sql<Date>`coalesce(${focused.latest_activity}, ${batched.latest_run})`,
             streaming: sql<boolean>`coalesce(${focused.streaming}, false)`,
-            has_pending_chat_proposal: sql<boolean>`(
-              ${chatProposals.latest_unapplied_proposal} is not null
-              and (${latestRevision.last_saved_at} is null or ${chatProposals.latest_unapplied_proposal} > ${latestRevision.last_saved_at})
-            )`.mapWith(Boolean)
+            has_pending_chat_proposal:
+              sql<boolean>`coalesce(${chatProposals.pending}, false)`.mapWith(Boolean),
+            pending_chat_proposal_font: chatProposals.pending_font
           })
           .from(text_gestures)
           .leftJoin(focused, eq(focused.gesture_id, text_gestures.id))
           .leftJoin(chatProposals, eq(chatProposals.gesture_id, text_gestures.id))
-          .leftJoin(latestRevision, eq(latestRevision.gesture_id, text_gestures.id))
           .leftJoin(batched, eq(batched.gesture_id, text_gestures.id))
           .leftJoin(
             gesture_text_key_lesson_category_join,
@@ -127,6 +131,7 @@ export const listSidebarGestures = Effect.fn('agents.sidebar_gestures')(function
           .select({
             gesture_id: agent_batch_items.text_gesture_id,
             batch_id: agent_batch_items.batch_id,
+            font_family: agent_batch_items.font_family,
             status: agent_batch_items.status,
             chat_id: agent_batch_items.chat_id,
             /** Strokes of a proposal waiting for review (the sidebar shows saved → proposed) */
@@ -144,19 +149,31 @@ export const listSidebarGestures = Effect.fn('agents.sidebar_gestures')(function
     { concurrency: 'unbounded' }
   );
 
+  const variants = yield* loadVariantSummaries(gestures.map((gesture) => gesture.id));
   const batchesBy = new Map<number, Omit<(typeof batchItems)[number], 'gesture_id'>[]>();
   for (const { gesture_id, ...item } of batchItems) {
     batchesBy.set(gesture_id, [...(batchesBy.get(gesture_id) ?? []), item]);
   }
   return {
     categories,
-    gestures: gestures.map((gesture) => ({
-      ...gesture,
-      latest_activity: new Date(gesture.latest_activity),
-      streaming: !!gesture.streaming,
-      has_pending_chat_proposal: !!gesture.has_pending_chat_proposal,
-      /** Batches it ran in, newest first */
-      batches: batchesBy.get(gesture.id) ?? []
-    }))
+    gestures: gestures.map((gesture) => {
+      const { strokes, revision, current_font, is_draft, variant_count } = summarizeVariants(
+        variants.get(gesture.id) ?? [],
+        gesture.script_id
+      );
+      return {
+        ...gesture,
+        /** Of the font it is shown in */
+        strokes,
+        revision,
+        current_font,
+        is_draft,
+        variant_count,
+        latest_activity: new Date(gesture.latest_activity),
+        streaming: !!gesture.streaming,
+        /** Batches it ran in, newest first, each in one font */
+        batches: batchesBy.get(gesture.id) ?? []
+      };
+    })
   };
 });

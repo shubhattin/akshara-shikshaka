@@ -1,4 +1,5 @@
 import { ACTIVE_ITEM_STATUSES, type BatchItemStatus } from '~/agents/batch';
+import type { FontFamily } from '~/state/font_families';
 
 /** A gesture of the sidebar's Gestures tab, as `agents.sidebar_gestures` returns it. */
 export type SidebarGesture = {
@@ -6,18 +7,26 @@ export type SidebarGesture = {
   text: string;
   text_key: string;
   script_id: number;
+  /** Of the font it is shown in, like `strokes` */
   revision: number;
   updated_at: Date | string;
   strokes: number;
+  /** The font learners practice; null for a draft */
+  current_font: FontFamily | null;
+  is_draft: boolean;
+  variant_count: number;
   category_id: number | null;
   lesson_order: number | null;
   chats: number;
   latest_activity: Date | string;
   streaming: boolean;
   has_pending_chat_proposal: boolean;
+  /** Font of the newest focused chat holding an unapplied proposal (null if free chat or none) */
+  pending_chat_proposal_font?: FontFamily | null;
   /** Batches it ran in, newest first */
   batches: {
     batch_id: number;
+    font_family: FontFamily;
     status: BatchItemStatus;
     chat_id: string | null;
     /** Strokes of the item's proposal while it waits for review (null otherwise) */
@@ -65,6 +74,28 @@ export const hasActiveBatchRun = (g: Pick<SidebarGesture, 'batches'>) =>
 export const isAgentWorking = (g: Pick<SidebarGesture, 'batches' | 'streaming'>) =>
   g.streaming || hasActiveBatchRun(g);
 
+/**
+ * The font to open a gesture's review in: its run's in a batch, else the font a proposal waits in,
+ * which may not be the current one (undefined opens that).
+ */
+export function reviewFont(
+  gesture: Pick<
+    SidebarGesture,
+    'batches' | 'has_pending_chat_proposal' | 'pending_chat_proposal_font'
+  >,
+  /** Its focused chats, newest first */
+  chats: readonly { focus_font_family: FontFamily | null }[],
+  batchId?: number
+): FontFamily | undefined {
+  const { batches } = gesture;
+  if (batchId !== undefined) return batches.find((b) => b.batch_id === batchId)?.font_family;
+  const waiting = batches.find((b) => b.status === 'proposed');
+  if (waiting) return waiting.font_family;
+  return gesture.has_pending_chat_proposal
+    ? (gesture.pending_chat_proposal_font ?? chats[0]?.focus_font_family ?? undefined)
+    : undefined;
+}
+
 /** Does the gesture show under this status chip? */
 export function matchesStatus(g: SidebarGesture, status: SidebarStatus): boolean {
   if (status === 'to_review') return hasPendingProposal(g);
@@ -88,6 +119,8 @@ export type SidebarEntry = {
   state?: BatchRowState;
   /** Grouped by batch, a proposal waiting: its stroke count (saved → proposed) */
   proposedStrokes?: number | null;
+  /** Grouped by batch: strokes saved in the batch's font; null when only another font is counted */
+  savedStrokes?: number | null;
 };
 
 /**
@@ -264,7 +297,9 @@ function batchGroups(
         gesture,
         batchStatus: item.status,
         state,
-        proposedStrokes: state === 'to_review' ? (item.proposed_strokes ?? null) : null
+        proposedStrokes: state === 'to_review' ? (item.proposed_strokes ?? null) : null,
+        // `strokes` are the current font's
+        savedStrokes: item.font_family === gesture.current_font ? gesture.strokes : null
       };
       if (entryMatches(row, statuses)) batch.entries.push(row);
     });

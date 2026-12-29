@@ -35,6 +35,7 @@ import {
 import { loadFocusContext } from '~/agents/server/focus';
 import { MAX_AGENT_NOTES_LENGTH } from '~/agents/gesture_review';
 import { batch_title_schema, create_batch_input_schema, MAX_BATCH_GESTURES } from '~/agents/batch';
+import { FONT_FAMILIES } from '~/state/font_families';
 import {
   acceptItem,
   cancelBatch,
@@ -53,6 +54,9 @@ import {
 const chat_id_schema = z.string().min(1).max(64);
 
 const gesture_id_schema = z.int().positive();
+
+/** Which font of a gesture; left out, the one the gesture is shown in unless noted otherwise. */
+const font_family_schema = z.enum(FONT_FAMILIES);
 
 /** Every chat (chats are shared between admins), newest first. */
 const list_chats_route = protectedAdminProcedure.query(() => runTrpcEffect(listAgentChats()));
@@ -81,7 +85,9 @@ const create_chat_route = protectedAdminProcedure
       model: agent_model_id_schema,
       agent_kind: agent_kind_schema,
       /** A focused chat: works on this one gesture only (Gesture Creator). */
-      focus_gesture_id: gesture_id_schema.optional()
+      focus_gesture_id: gesture_id_schema.optional(),
+      /** The one font it draws; its variant may not exist yet. */
+      focus_font_family: font_family_schema.optional()
     })
   )
   .mutation(({ input, ctx }) => runTrpcEffect(createAgentChat({ ...input, user_id: ctx.user.id })));
@@ -102,7 +108,11 @@ const delete_chat_route = protectedAdminProcedure
 /** Everything the agent reads before the conversation, for the Context dialog. */
 const get_context_route = protectedAdminProcedure
   .input(
-    z.object({ agent_kind: agent_kind_schema, focus_gesture_id: gesture_id_schema.optional() })
+    z.object({
+      agent_kind: agent_kind_schema,
+      focus_gesture_id: gesture_id_schema.optional(),
+      focus_font_family: font_family_schema.optional()
+    })
   )
   .query(({ input }) =>
     runTrpcEffect(
@@ -111,7 +121,7 @@ const get_context_route = protectedAdminProcedure
         const focus =
           input.focus_gesture_id === undefined || input.agent_kind !== 'gesture_creator'
             ? null
-            : yield* loadFocusContext(input.focus_gesture_id);
+            : yield* loadFocusContext(input.focus_gesture_id, input.focus_font_family);
         return agentContext(input.agent_kind, focus);
       })
     )
@@ -122,20 +132,28 @@ const list_mentionable_gestures_route = protectedAdminProcedure.query(() =>
   runTrpcEffect(listMentionableGestures())
 );
 
-/** One gesture with its strokes and glyph settings: the Gesture Creator's tools read it. */
+/**
+ * One gesture in one font, with its strokes and glyph settings: the Gesture Creator's tools read
+ * it. A font it does not have yet comes back empty, with `variant_exists: false`.
+ */
 const get_gesture_route = protectedAdminProcedure
-  .input(z.object({ id: z.int().positive() }))
-  .query(({ input }) => runTrpcEffect(getGestureForAgent(input.id)));
+  .input(z.object({ id: z.int().positive(), font_family: font_family_schema.optional() }))
+  .query(({ input }) => runTrpcEffect(getGestureForAgent(input.id, input.font_family)));
 
-/** Save a Gesture Creator proposal (read from the stored chat) to its gesture. */
+/** Save a Gesture Creator proposal (read from the stored chat) to its gesture, in its font. */
 const apply_gesture_route = protectedAdminProcedure
   .input(
     z.object({
       chat_id: chat_id_schema,
       tool_call_id: z.string().min(1).max(200),
       replace_existing: z.boolean(),
-      /** The saved version the admin compared against; a newer save meanwhile is a conflict. */
-      expected_revision: z.int().positive()
+      /**
+       * The saved version of the proposal's font the admin compared against; a newer save
+       * meanwhile is a conflict. Null when the gesture had no variant in that font: it is added.
+       */
+      expected_revision: z.int().positive().nullable(),
+      /** Show the gesture to learners in this font if it is still a draft. */
+      set_current: z.boolean().optional()
     })
   )
   .mutation(({ input, ctx }) =>
@@ -145,26 +163,38 @@ const apply_gesture_route = protectedAdminProcedure
         toolCallId: input.tool_call_id,
         userId: ctx.user.id,
         replaceExisting: input.replace_existing,
-        expectedRevision: input.expected_revision
+        expectedRevision: input.expected_revision,
+        setCurrentIfNone: input.set_current
       })
     )
   );
 
-/** Chats about one gesture: focused on it, or free chats that mentioned or proposed it. */
+/**
+ * Chats about one gesture: focused on it (with a font, only those in it), or free chats that
+ * mentioned or proposed it.
+ */
 const chats_for_gesture_route = protectedAdminProcedure
-  .input(z.object({ gesture_id: gesture_id_schema }))
-  .query(({ input }) => runTrpcEffect(listChatsForGesture(input.gesture_id)));
+  .input(z.object({ gesture_id: gesture_id_schema, font_family: font_family_schema.optional() }))
+  .query(({ input }) => runTrpcEffect(listChatsForGesture(input.gesture_id, input.font_family)));
 
 /** Everything the Run-First Review Dialog (and editor agent panel) shows about one gesture. */
 const gesture_review_route = protectedAdminProcedure
   .input(
     z.object({
       gesture_id: gesture_id_schema,
-      batch_id: z.int().positive().optional()
+      batch_id: z.int().positive().optional(),
+      /** Left out: the font the batch ran it in, else the one it is shown in. */
+      font_family: font_family_schema.optional()
     })
   )
   .query(({ input }) =>
-    runTrpcEffect(getGestureReviewData({ gestureId: input.gesture_id, batchId: input.batch_id }))
+    runTrpcEffect(
+      getGestureReviewData({
+        gestureId: input.gesture_id,
+        batchId: input.batch_id,
+        fontFamily: input.font_family
+      })
+    )
   );
 
 /** The draft behind a chat's proposal, for the review dialog's Fix tab (loaded when it opens). */
@@ -174,15 +204,17 @@ const review_draft_route = protectedAdminProcedure
     runTrpcEffect(getProposalDraft({ chatId: input.chat_id, toolCallId: input.tool_call_id }))
   );
 
+/** Saved versions of one font, or of every font of the gesture when none is given. */
 const list_revisions_route = protectedAdminProcedure
-  .input(z.object({ gesture_id: gesture_id_schema }))
-  .query(({ input }) => runTrpcEffect(listGestureRevisions(input.gesture_id)));
+  .input(z.object({ gesture_id: gesture_id_schema, font_family: font_family_schema.optional() }))
+  .query(({ input }) => runTrpcEffect(listGestureRevisions(input.gesture_id, input.font_family)));
 
 const revert_revision_route = protectedAdminProcedure
   .input(
     z.object({
       gesture_id: gesture_id_schema,
       revision_id: z.int().positive(),
+      /** The saved version of the variant the revision belongs to. */
       expected_revision: z.int().positive()
     })
   )
@@ -237,10 +269,18 @@ const create_batch_route = protectedAdminProcedure
   .input(create_batch_input_schema)
   .mutation(({ input, ctx }) => runTrpcEffect(createBatch(input, ctx.user.id)));
 
-/** How many selected gestures build on a base akṣara that has strokes (shown before a batch). */
+/**
+ * How many selected gestures build on a base akṣara that has strokes (shown before a batch); with
+ * the batch's font, strokes in it.
+ */
 const batch_base_coverage_route = protectedAdminProcedure
-  .input(z.object({ gesture_ids: z.array(z.int().positive()).max(MAX_BATCH_GESTURES) }))
-  .query(({ input }) => runTrpcEffect(countGesturesWithBase(input.gesture_ids)));
+  .input(
+    z.object({
+      gesture_ids: z.array(z.int().positive()).max(MAX_BATCH_GESTURES),
+      font_family: font_family_schema.optional()
+    })
+  )
+  .query(({ input }) => runTrpcEffect(countGesturesWithBase(input.gesture_ids, input.font_family)));
 
 const list_batches_route = protectedAdminProcedure.query(() => runTrpcEffect(listBatches()));
 
@@ -288,13 +328,15 @@ const rerun_batch_items_route = protectedAdminProcedure
     runTrpcEffect(rerunItems({ batchId: input.batch_id, itemIds: input.item_ids }))
   );
 
-/** Save an item's proposal to its gesture. */
+/** Save an item's proposal to its gesture, in the item's font. */
 const accept_batch_item_route = protectedAdminProcedure
   .input(
     z.object({
       item_id: z.int().positive(),
       /** The proposal the admin looked at; a newer one on the item meanwhile is a conflict. */
-      expected_tool_call_id: z.string().min(1).max(200).nullable().optional()
+      expected_tool_call_id: z.string().min(1).max(200).nullable().optional(),
+      /** Show the gesture to learners in this font if it is still a draft. */
+      set_current: z.boolean().optional()
     })
   )
   .mutation(({ input, ctx }) =>
@@ -302,7 +344,8 @@ const accept_batch_item_route = protectedAdminProcedure
       acceptItem({
         itemId: input.item_id,
         userId: ctx.user.id,
-        expectedToolCallId: input.expected_tool_call_id
+        expectedToolCallId: input.expected_tool_call_id,
+        setCurrent: input.set_current
       })
     )
   );
@@ -332,6 +375,7 @@ const reorder_saved_strokes_route = protectedAdminProcedure
   .input(
     z.object({
       gesture_id: gesture_id_schema,
+      font_family: font_family_schema.optional(),
       order: stroke_order_schema,
       expected_revision: z.int().positive()
     })
@@ -340,6 +384,7 @@ const reorder_saved_strokes_route = protectedAdminProcedure
     runTrpcEffect(
       reorderSavedStrokes({
         gestureId: input.gesture_id,
+        fontFamily: input.font_family,
         order: input.order,
         expectedRevision: input.expected_revision,
         userId: ctx.user.id

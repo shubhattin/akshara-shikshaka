@@ -330,6 +330,7 @@ export function AgentChat({
   const { chat } = data;
   const isCreator = chat.agent_kind === 'gesture_creator';
   const focusGestureId = chat.focus_gesture_id;
+  const focusFontFamily = chat.focus_font_family;
   const panel = variant === 'panel';
   const trpc = useTRPC();
   const queryClient = useQueryClient();
@@ -527,7 +528,12 @@ export function AgentChat({
           </Button>
         </header>
         {focusGestureId === null ? null : (
-          <FocusBar gestureId={focusGestureId} messages={messages} compact={panel} />
+          <FocusBar
+            gestureId={focusGestureId}
+            fontFamily={focusFontFamily}
+            messages={messages}
+            compact={panel}
+          />
         )}
         <BackgroundReplyNotice show={backgroundReply} />
 
@@ -565,7 +571,11 @@ export function AgentChat({
             focused={focusGestureId !== null}
             extraTools={
               focusGestureId === null ? null : (
-                <SavedViewButton gestureId={focusGestureId} disabled={replying} />
+                <SavedViewButton
+                  gestureId={focusGestureId}
+                  fontFamily={focusFontFamily}
+                  disabled={replying}
+                />
               )
             }
             autoFocus={!panel}
@@ -584,6 +594,7 @@ export function AgentChat({
         onOpenChange={setContextOpen}
         agentKind={chat.agent_kind}
         focusGestureId={focusGestureId}
+        focusFontFamily={focusFontFamily}
       />
     </AgentChatProvider>
   );

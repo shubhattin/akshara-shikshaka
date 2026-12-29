@@ -1,6 +1,6 @@
 'use client';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useRouter } from '@tanstack/react-router';
+import { ClientOnly, Link, useNavigate, useRouter } from '@tanstack/react-router';
 import { Button } from '~/components/ui/button';
 import { Input } from '~/components/ui/input';
 import { Label } from '~/components/ui/label';
@@ -72,7 +72,7 @@ import {
 } from '@dnd-kit/sortable';
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai';
+import { useAtom, useAtomValue, useSetAtom } from 'jotai';
 import { useHydrateAtoms } from 'jotai/utils';
 import { Switch } from '@/components/ui/switch';
 import type { Gesture } from '~/tools/stroke_data/types';
@@ -98,33 +98,22 @@ import {
   current_gesture_recording_atom,
   not_to_clear_gestures_index_atom,
   font_family_atom,
-  saved_font_family_atom,
   script_atom,
   font_loaded_atom,
   RANGES,
-  canvas_text_center_offset_atoms
+  canvas_text_center_offset_atoms,
+  drawnStrokeCount
 } from './gesture_add_edit_state';
 import { Checkbox } from '~/components/ui/checkbox';
-import { transliterate } from 'lipilekhika';
 import { LANGUAGES_ADDED, loadGestureFont, type FontFamily } from '~/state/font_list';
-import {
-  fontAllowedForScript,
-  fontForScript,
-  fontLabel,
-  fontsForScript,
-  parseFontFamily
-} from '~/state/font_scripts';
-import { browserCanvasEnv } from '~/agents/gesture_creator/browser_canvas';
-import { matchGlyphInFont } from '~/agents/gesture_creator/glyph_raster';
 import {
   get_lang_from_id,
   get_script_from_id,
   lang_list_obj,
-  script_list_obj,
   type lang_list_type
 } from '~/state/lang_list';
 import type { InferSelectModel } from 'drizzle-orm';
-import type { text_gestures } from '~/db/schema';
+import type { text_gesture_variants, text_gestures } from '~/db/schema';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Cookie from 'js-cookie';
 import { get_lesson_lang_id_from_cookie, LESSON_LANG_ID_COOKIE_KEY } from '~/state/cookie';
@@ -153,47 +142,35 @@ const konvaCanvasFallback = (
   </div>
 );
 
-// Client-side only wrapper to prevent hydration mismatches
-const ClientOnly = ({
-  children,
-  fallback = null
-}: {
-  children: React.ReactNode;
-  fallback?: React.ReactNode;
-}) => {
-  const [hasMounted, setHasMounted] = useState(false);
+/** The gesture in one font: what the editor edits. */
+export type GestureVariant = Pick<
+  InferSelectModel<typeof text_gesture_variants>,
+  'id' | 'font_family' | 'font_size' | 'text_center_offset' | 'gestures' | 'revision' | 'is_current'
+>;
 
-  useEffect(() => {
-    // oxlint-disable-next-line react/set-state-in-effect -- intentional mount flag to avoid hydration mismatch; runs once on client
-    setHasMounted(true);
-  }, []);
-
-  if (!hasMounted) {
-    return <>{fallback}</>;
-  }
-
-  return <>{children}</>;
-};
-
-export type text_data_type = Omit<
+export type GestureEditData = Pick<
   InferSelectModel<typeof text_gestures>,
-  'created_at' | 'updated_at' | 'text_key' | 'id' | 'uuid'
+  'id' | 'uuid' | 'text' | 'text_key' | 'script_id'
 > & {
-  id?: number;
-  uuid?: string;
-  font_family: FontFamily;
+  /** One per font, in tab order (`sortGestureVariants`) */
+  variants: GestureVariant[];
   /** Lesson categories of its text_key, at most one per language */
-  categories?: GestureCategoryInfo[];
+  categories: GestureCategoryInfo[];
   /** Lessons that link this gesture, at most one per language */
-  lessons?: GestureLessonInfo[];
+  lessons: GestureLessonInfo[];
 };
+
+export type GestureSave = { variantId: number; revision: number; strokes: number };
 
 type Props = {
-  text_data: text_data_type & { id: number; uuid: string };
-  /** Unsaved changes in the editor (the agent panel asks before reloading over them) */
-  onDirtyChange?: (dirty: boolean) => void;
-  /** Saved here: the agent panel's views of this gesture refresh */
-  onSaved?: (gestureId: number) => void;
+  text_data: GestureEditData;
+  /** The font variant to edit. It is read once: remount (by key) to edit another version. */
+  variant: GestureVariant;
+  /** Is there something to lose: unsaved changes, or a stroke being recorded? */
+  onDirtyChange: (dirty: boolean) => void;
+  onSaved: (save: GestureSave) => void;
+  /** Drop the editor's changes for the latest saved version (after a conflict) */
+  onReload: () => void;
 };
 
 type GestureCategoryInfo = { id: number; name: string; lang_id: number };
@@ -202,21 +179,10 @@ type GestureLessonInfo = { id: number; text: string; lang_id: number };
 const GESTURE_HISTORY_ATOMS = {
   text: text_atom,
   script: script_atom,
-  font_family: font_family_atom,
   font_size: font_size_atom,
   text_center_offset: canvas_text_center_offset_atoms,
   gestures: gesture_data_atom
 };
-
-/**
- * The font the editor opens a gesture in: its saved font while that is one of its script's fonts,
- * else the script's default (a gesture saved in another font moves to it on its next save).
- */
-function initialFontFamily(text_data: Props['text_data']): FontFamily {
-  const saved = parseFontFamily(text_data.font_family);
-  if (saved && fontAllowedForScript(saved, text_data.script_id)) return saved;
-  return fontForScript(text_data.script_id) ?? saved ?? 'Noto_Sans_Devanagari';
-}
 
 const EditOrderDialog = deferredComponent(
   async () => (await import('./EditOrderDialog')).EditOrderDialog
@@ -224,33 +190,28 @@ const EditOrderDialog = deferredComponent(
 
 const PracticeComponent = lazy(() => import('../practice/Practice'));
 
-export default function AddEditTextDataWrapper(props: Props) {
+export default function AddEditTextDataWrapper({ text_data, variant, ...save }: Props) {
   useHydrateAtoms([
-    [text_atom, props.text_data.text],
-    [gesture_data_atom, props.text_data.gestures ?? []],
+    [text_atom, text_data.text],
+    [gesture_data_atom, variant.gestures],
     [selected_gesture_index_atom, null],
     [is_recording_atom, false],
     [is_playing_atom, false],
     [is_drawing_atom, false],
     [current_gesture_recording_atom, EMPTY_RECORDING],
-    [font_family_atom, initialFontFamily(props.text_data)],
-    [saved_font_family_atom, props.text_data.font_family],
+    [font_family_atom, variant.font_family],
     [font_loaded_atom, new Map<FontFamily, boolean>()],
-    [font_size_atom, props.text_data.font_size],
-    [canvas_text_center_offset_atoms, props.text_data.text_center_offset],
-    [script_atom, get_script_from_id(props.text_data.script_id)]
+    [font_size_atom, variant.font_size],
+    [canvas_text_center_offset_atoms, variant.text_center_offset],
+    [script_atom, get_script_from_id(text_data.script_id)]
   ]);
   const stageRef = useRef<Konva.Stage | null>(null);
 
   return (
     <EditorHistoryProvider atoms={GESTURE_HISTORY_ATOMS}>
-      <AddEditTextData text_data={props.text_data} stageRef={stageRef} />
-      <SaveEditMode
-        text_data={props.text_data}
-        onDirtyChange={props.onDirtyChange}
-        onSaved={props.onSaved}
-      />
-      <PracticeSection text_data={props.text_data} />
+      <AddEditTextData text_data={text_data} stageRef={stageRef} />
+      <SaveEditMode text_data={text_data} variant={variant} {...save} />
+      <PracticeSection text_data={text_data} variantId={variant.id} />
     </EditorHistoryProvider>
   );
 }
@@ -267,7 +228,7 @@ function AddEditTextData({
   const fontSizeHistory = useHistoryTextField();
   const [fontLoaded, setFontLoaded] = useAtom(font_loaded_atom);
   const [mainTextPathVisible, setMainTextPathVisible] = useAtom(main_text_path_visible_atom);
-  const [categories, setCategories] = useState<GestureCategoryInfo[]>(text_data.categories ?? []);
+  const { categories } = text_data;
 
   // Gesture Recording State
   const [gestureData, setGestureData] = useAtom(gesture_data_atom);
@@ -381,45 +342,7 @@ function AddEditTextData({
   const selectedGesture = gestureData.find((g) => g.index === selectedGestureIndex);
 
   const script = useAtomValue(script_atom);
-  const [fontFamily, setFontFamily] = useAtom(font_family_atom);
-  const scriptFonts = fontsForScript(text_data.script_id);
-  const savedFontFamily = useAtomValue(saved_font_family_atom);
-  const [switchingFont, setSwitchingFont] = useState(false);
-  const store = useStore();
-
-  /** Switch the glyph's font, rescaled and re-centred to keep about the size and place it had. */
-  const switchFont = async (next: FontFamily) => {
-    if (next === store.get(font_family_atom) || switchingFont) return;
-    setSwitchingFont(true);
-    try {
-      try {
-        await loadGestureFont(next);
-      } catch (err) {
-        console.error('Font loading failed:', err);
-        toast.error(`Could not load ${fontLabel(next)}`);
-        return;
-      }
-      // read the glyph now, not when the switch began: it may have been moved while the font loaded
-      const from = {
-        text: store.get(text_atom),
-        font_family: store.get(font_family_atom),
-        font_size: store.get(font_size_atom),
-        text_center_offset: store.get(canvas_text_center_offset_atoms)
-      };
-      const matched = await matchGlyphInFont(from, next, browserCanvasEnv).catch((err) => {
-        // the current font could not be measured: switch without rescaling
-        console.error('Glyph rescale failed:', err);
-        toast.warning(`Switched to ${fontLabel(next)} without keeping the glyph size`);
-        return { ...from, font_family: next };
-      });
-      // one history step: the three writes land in the same microtask
-      setFontFamily(matched.font_family);
-      setFontSize(matched.font_size);
-      setCanvasTextCenterOffset(matched.text_center_offset);
-    } finally {
-      setSwitchingFont(false);
-    }
-  };
+  const fontFamily = useAtomValue(font_family_atom);
 
   useEffect(() => {
     if (fontLoaded.get(fontFamily)) return;
@@ -465,46 +388,10 @@ function AddEditTextData({
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-4">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <div className="flex items-center gap-2">
           <Label className="font-bold">Script</Label>
           <span className="text-sm">{script}</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <Label className="font-bold">Font</Label>
-          {scriptFonts.length > 1 ? (
-            <Select
-              items={scriptFonts.map((font) => ({ label: fontLabel(font), value: font }))}
-              value={fontFamily}
-              disabled={switchingFont}
-              onValueChange={(value) => {
-                const next = value ? parseFontFamily(value) : undefined;
-                if (next) void switchFont(next);
-              }}
-            >
-              <SelectTrigger className="w-48 text-xs">
-                <SelectValue placeholder="Font" />
-              </SelectTrigger>
-              <SelectContent>
-                {scriptFonts.map((font, i) => (
-                  <SelectItem key={font} value={font}>
-                    {fontLabel(font)}
-                    {i === 0 ? <span className="text-muted-foreground"> (default)</span> : null}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          ) : (
-            <span className="text-sm">{fontLabel(fontFamily)}</span>
-          )}
-          {savedFontFamily !== fontFamily ? (
-            <span
-              className="rounded-md bg-amber-500/15 px-1.5 py-0.5 text-xs text-amber-700 dark:text-amber-400"
-              title="Saving moves it to this font: check the glyph size and position first"
-            >
-              saved in {fontLabel(savedFontFamily)}
-            </span>
-          ) : null}
         </div>
         <div className="flex items-center gap-2">
           <Label className="font-bold">Category</Label>
@@ -513,15 +400,11 @@ function AddEditTextData({
               ? categories.map((c) => `${c.name} (${get_lang_from_id(c.lang_id)})`).join(', ')
               : 'Uncategorized'}
           </span>
-          <CategoryChangeButton
-            text_data={text_data}
-            categories={categories}
-            onCategoriesChanged={setCategories}
-          />
+          <CategoryChangeButton text_data={text_data} />
         </div>
         <div className="flex items-center gap-2">
           <Label className="font-bold">Lesson</Label>
-          {text_data.lessons && text_data.lessons.length > 0 ? (
+          {text_data.lessons.length > 0 ? (
             <div className="flex flex-wrap items-center gap-1.5">
               {text_data.lessons.map((lesson) => (
                 <Link
@@ -546,7 +429,7 @@ function AddEditTextData({
           )}
         </div>
       </div>
-      <div className="flex items-center gap-5">
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
         <Label className="font-bold">Text</Label>
         <span className="text-base" style={{ fontFamily }}>
           {text}
@@ -1121,19 +1004,11 @@ function SortableGestureItem({ gesture, clearGestureVisualization }: SortableGes
   );
 }
 
-const CategoryChangeButton = ({
-  text_data,
-  categories,
-  onCategoriesChanged
-}: {
-  text_data: Props['text_data'];
-  categories: GestureCategoryInfo[];
-  onCategoriesChanged: (categories: GestureCategoryInfo[]) => void;
-}) => {
+const CategoryChangeButton = ({ text_data }: Pick<Props, 'text_data'>) => {
+  const { categories } = text_data;
   const trpc = useTRPC();
+  const router = useRouter();
   const queryClient = useQueryClient();
-  const script = useAtomValue(script_atom);
-  const text = useAtomValue(text_atom);
   const [open, setOpen] = useState(false);
   const [langId, setLangId] = useState<number>(() =>
     get_lesson_lang_id_from_cookie(Cookie.get(LESSON_LANG_ID_COOKIE_KEY))
@@ -1184,29 +1059,21 @@ const CategoryChangeButton = ({
     const nextCategoryId = selectedCategoryId === 0 ? null : selectedCategoryId;
 
     try {
-      // SAFETY: validated at boundary - type assertion is safe based on prior schema check.
-      const textKeyFromData = (text_data as text_data_type & { text_key?: string }).text_key;
-      const gesture_text_key =
-        textKeyFromData ?? (await transliterate(text.trim(), script, 'Normal'));
-
       await update_category_mut.mutateAsync({
-        gesture_text_key,
+        gesture_text_key: text_data.text_key,
         lang_id: langId,
         category_id: nextCategoryId
       });
 
-      const nextCategory = categoryOptions.find((c) => c.id === nextCategoryId);
-      onCategoriesChanged([
-        ...categories.filter((c) => c.lang_id !== langId),
-        ...(nextCategory ? [{ id: nextCategory.id, name: nextCategory.name, lang_id: langId }] : [])
+      await Promise.all([
+        router.invalidate(),
+        queryClient.invalidateQueries(trpc.text_gestures.categories.get_gestures.pathFilter())
       ]);
-
-      await queryClient.invalidateQueries(trpc.text_gestures.categories.get_gestures.pathFilter());
 
       toast.success('Category updated');
       setOpen(false);
     } catch {
-      // Mutation failures already toast via onError; cover transliterate / invalidate errors.
+      // Mutation failures already toast via onError; cover invalidate errors.
       if (!update_category_mut.isError) {
         toast.error('Failed to update category');
       }
@@ -1290,48 +1157,49 @@ const CategoryChangeButton = ({
   );
 };
 
-const SaveEditMode = ({
-  text_data,
-  onDirtyChange,
-  onSaved
-}: Pick<Props, 'text_data' | 'onDirtyChange' | 'onSaved'>) => {
+const SaveEditMode = ({ text_data, variant, onDirtyChange, onSaved, onReload }: Props) => {
   const queryClient = useQueryClient();
   const trpc = useTRPC();
-  const router = useRouter();
   const { beginSave, markSaved } = useEditorHistoryActions();
   const { isDirty } = useEditorHistoryState();
-  useEffect(() => onDirtyChange?.(isDirty), [isDirty, onDirtyChange]);
+  const isRecording = useAtomValue(is_recording_atom);
+  const unsaved = isDirty || isRecording;
+  useEffect(() => onDirtyChange(unsaved), [unsaved, onDirtyChange]);
   const chats_q = useQuery(
     trpc.agents.chats_for_gesture.queryOptions({ gesture_id: text_data.id })
   );
   const focusedChats = chats_q.data?.filter((chat) => chat.focused).length ?? 0;
   /** The version this editor holds: a save made elsewhere since then is a conflict. */
-  const revisionRef = useRef(text_data.revision);
+  const revisionRef = useRef(variant.revision);
   const gestureData = useAtomValue(gesture_data_atom);
-  const script = useAtomValue(script_atom);
-  const scriptID = script_list_obj[script]!;
-
-  const fontFamily = useAtomValue(font_family_atom);
-  const setSavedFontFamily = useSetAtom(saved_font_family_atom);
   const fontSize = useAtomValue(font_size_atom);
   const textCenterOffset = useAtomValue(canvas_text_center_offset_atoms);
 
   const navigate = useNavigate();
 
-  const update_text_data_mut = useMutation(
-    trpc.text_gestures.edit_text_gesture_data.mutationOptions({
-      onError(error) {
-        if (error.data?.code === 'CONFLICT') {
-          toast.error(error.message, {
-            duration: 15_000,
-            action: { label: 'Reload', onClick: () => void router.invalidate() }
-          });
-          return;
-        }
-        toast.error(error.message || 'Failed to update text');
+  const update_text_data_mut = useMutation({
+    ...trpc.text_gestures.edit_text_gesture_data.mutationOptions(),
+    // here rather than on `mutate`, so a save still lands after switching to another font
+    onSuccess(data, sent) {
+      revisionRef.current = data.revision;
+      markSaved();
+      onSaved({
+        variantId: data.variantId,
+        revision: data.revision,
+        strokes: drawnStrokeCount(sent.gestures)
+      });
+    },
+    onError(error) {
+      if (error.data?.code === 'CONFLICT') {
+        toast.error(error.message, {
+          duration: 15_000,
+          action: { label: 'Reload', onClick: onReload }
+        });
+        return;
       }
-    })
-  );
+      toast.error(error.message || 'Failed to save the strokes');
+    }
+  });
 
   const delete_text_data_mut = useMutation(
     trpc.text_gestures.delete_text_gesture_data.mutationOptions({
@@ -1354,34 +1222,22 @@ const SaveEditMode = ({
 
   const handle_save = () => {
     beginSave();
-    update_text_data_mut.mutate(
-      {
-        id: text_data.id,
-        uuid: text_data.uuid,
-        gestures: gestureData,
-        fontFamily,
-        fontSize,
-        textCenterOffset,
-        expectedRevision: revisionRef.current
-      },
-      {
-        onSuccess: (data) => {
-          if (!data.updated) return;
-          revisionRef.current = data.revision;
-          setSavedFontFamily(fontFamily);
-          markSaved();
-          onSaved?.(text_data.id);
-          toast.success(`Saved as v${data.revision}`);
-        }
-      }
-    );
+    update_text_data_mut.mutate({
+      id: text_data.id,
+      uuid: text_data.uuid,
+      gestures: gestureData,
+      fontFamily: variant.font_family,
+      fontSize,
+      textCenterOffset,
+      expectedRevision: revisionRef.current
+    });
   };
 
   const handleDelete = () => {
     delete_text_data_mut.mutate({
       id: text_data.id,
       uuid: text_data.uuid,
-      script_id: scriptID
+      script_id: text_data.script_id
     });
   };
 
@@ -1397,16 +1253,18 @@ const SaveEditMode = ({
             )}
           >
             <MdDeleteOutline className="text-base" />
-            Delete
+            Delete gesture
           </AlertDialogTrigger>
           <AlertDialogContent>
             <AlertDialogHeader>
-              <AlertDialogTitle>Sure to Delete</AlertDialogTitle>
+              <AlertDialogTitle>Delete {text_data.text}?</AlertDialogTitle>
               <AlertDialogDescription>
-                Are you sure to Delete this Text ?
+                {text_data.variants.length > 1
+                  ? `All ${text_data.variants.length} fonts and their version history are deleted with it`
+                  : 'Its version history is deleted with it'}
                 {focusedChats > 0
-                  ? ` Its ${focusedChats} focused agent ${focusedChats === 1 ? 'chat is' : 'chats are'} deleted with it, along with its version history.`
-                  : ' Its version history is deleted with it.'}
+                  ? `, along with ${focusedChats} focused agent ${focusedChats === 1 ? 'chat' : 'chats'}.`
+                  : '.'}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
@@ -1422,7 +1280,13 @@ const SaveEditMode = ({
   );
 };
 
-const PracticeSection = ({ text_data }: { text_data: text_data_type }) => {
+const PracticeSection = ({
+  text_data,
+  variantId
+}: {
+  text_data: GestureEditData;
+  variantId: number;
+}) => {
   const [open, setOpen] = useState(false);
   const gestures = useAtomValue(gesture_data_atom);
 
@@ -1445,7 +1309,7 @@ const PracticeSection = ({ text_data }: { text_data: text_data_type }) => {
             </DialogDescription>
           </DialogHeader>
           {open && (
-            <JotaiProvider key={`practice_dialog_edit_page-${text_data.id}`}>
+            <JotaiProvider key={`practice_dialog_edit_page-${text_data.id}-${variantId}`}>
               <Suspense
                 fallback={
                   <div className="flex h-[400px] items-center justify-center text-sm text-muted-foreground">
@@ -1456,8 +1320,8 @@ const PracticeSection = ({ text_data }: { text_data: text_data_type }) => {
                 <PracticeComponent
                   sandbox
                   text_data={{
-                    id: text_data.id!,
-                    uuid: text_data.uuid!,
+                    id: text_data.id,
+                    uuid: text_data.uuid,
                     text: text_data.text,
                     gestures: gestures,
                     script_id: text_data.script_id

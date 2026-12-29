@@ -8,15 +8,17 @@ import {
   gesture_text_key_lesson_category_join,
   lesson_categories,
   text_gesture_revisions,
+  text_gesture_variants,
   text_gestures,
   text_lessons
 } from '~/db/schema';
 import { dbRun, dbTransaction } from '~/effect/database';
 import { BadRequestError, ConflictError, NotFoundError } from '~/effect/errors';
-import { editTextGestureData } from '~/api/routers/text_gestures';
+import { saveGestureVariant } from '~/api/routers/text_gestures';
 import { resolveAuthUserNames } from '~/lib/auth_users.server';
 import { MAX_AGENT_NOTES_LENGTH, withNote } from '~/agents/gesture_review';
 import { AGENT_KIND_META } from '~/agents/agent_kinds';
+import { focusTitle } from '~/agents/focus';
 import { agent_model_id_schema, coerceAgentModelId, type AgentModelId } from '~/agents/models';
 import {
   ACTIVE_ITEM_STATUSES,
@@ -35,7 +37,9 @@ import {
   type DraftSource
 } from '~/agents/gesture_creator/draft_source';
 import type { AgentUIMessage } from '~/agents/ui_message';
-import { DEFAULT_GESTURE_CATEGORY_LANG_ID, get_script_from_id } from '~/state/lang_list';
+import type { FontFamily } from '~/state/font_families';
+import { fontLabel } from '~/state/font_scripts';
+import { DEFAULT_GESTURE_CATEGORY_LANG_ID } from '~/state/lang_list';
 import { getGestureForAgent } from './gestures';
 import {
   createAgentChat,
@@ -44,7 +48,7 @@ import {
   listChatsForGesture,
   loadAgentMessages
 } from './chat_store';
-import { savedStrokeCount } from './stroke_count';
+import { glyphInFont, loadVariantSummaries, summarizeVariants } from './gesture_variants';
 import {
   applyStrokeOrder,
   drawnStrokes,
@@ -58,12 +62,14 @@ const userNames = (ids: (string | null)[]) =>
     Effect.orElseSucceed(() => new Map<string, string>())
   );
 
-const strokeCount = savedStrokeCount;
-
-/** Latest successful `propose_gesture` for `gestureId` in a list of messages. */
+/**
+ * Latest successful `propose_gesture` for `gestureId` in a list of messages; with a font, the
+ * latest one drawn in it (a free chat can propose the same gesture in several).
+ */
 export function extractLatestProposal(
   messages: readonly Pick<AgentUIMessage, 'parts'>[],
-  gestureId: number
+  gestureId: number,
+  fontFamily?: FontFamily
 ): { proposal: ProposedGesture; toolCallId: string } | null {
   for (let i = messages.length - 1; i >= 0; i--) {
     const parts = messages[i]!.parts;
@@ -72,9 +78,9 @@ export function extractLatestProposal(
       if (part.type !== 'tool-propose_gesture' || part.state !== 'output-available') continue;
       if (!part.output.ok) continue;
       const parsed = proposed_gesture_schema.safeParse(part.output.proposal);
-      if (parsed.success && parsed.data.gesture_id === gestureId) {
-        return { proposal: parsed.data, toolCallId: part.toolCallId };
-      }
+      if (!parsed.success || parsed.data.gesture_id !== gestureId) continue;
+      if (fontFamily && parsed.data.font_family !== fontFamily) continue;
+      return { proposal: parsed.data, toolCallId: part.toolCallId };
     }
   }
   return null;
@@ -86,7 +92,8 @@ export function extractLatestProposal(
  */
 const loadLatestChatProposal = Effect.fn('gesture_review.latest_chat_proposal')(function* (
   chatId: string,
-  gestureId: number
+  gestureId: number,
+  fontFamily: FontFamily
 ) {
   const rows = yield* dbRun('gesture_review.latest_chat_proposal', (client) =>
     client
@@ -103,17 +110,24 @@ const loadLatestChatProposal = Effect.fn('gesture_review.latest_chat_proposal')(
       .limit(3)
   );
   // Rows are newest-first; reverse so extractLatestProposal scans newest first.
-  return extractLatestProposal([...rows].reverse(), gestureId);
+  return extractLatestProposal([...rows].reverse(), gestureId, fontFamily);
 });
 
-/** A gesture's saved versions, newest first, with who saved each. */
+/**
+ * A gesture's saved versions, newest first, with who saved each: of its variant in `fontFamily`,
+ * or without one of every variant (each counts its own `revision_no`).
+ */
 export const listGestureRevisions = Effect.fn('gesture_review.list_revisions')(function* (
-  gestureId: number
+  gestureId: number,
+  fontFamily?: FontFamily
 ) {
   const rows = yield* dbRun('gesture_review.list_revisions', (client) =>
     client
       .select({
         id: text_gesture_revisions.id,
+        text_gesture_variant_id: text_gesture_revisions.text_gesture_variant_id,
+        /** The variant's font; `font_family` is the one this version was drawn in */
+        variant_font_family: text_gesture_variants.font_family,
         revision_no: text_gesture_revisions.revision_no,
         gestures: text_gesture_revisions.gestures,
         font_family: text_gesture_revisions.font_family,
@@ -128,9 +142,21 @@ export const listGestureRevisions = Effect.fn('gesture_review.list_revisions')(f
         created_at: text_gesture_revisions.created_at
       })
       .from(text_gesture_revisions)
+      .innerJoin(
+        text_gesture_variants,
+        eq(text_gesture_variants.id, text_gesture_revisions.text_gesture_variant_id)
+      )
       .leftJoin(agent_chats, eq(agent_chats.id, text_gesture_revisions.chat_id))
-      .where(eq(text_gesture_revisions.text_gesture_id, gestureId))
-      .orderBy(desc(text_gesture_revisions.revision_no))
+      .where(
+        and(
+          eq(text_gesture_revisions.text_gesture_id, gestureId),
+          fontFamily ? eq(text_gesture_variants.font_family, fontFamily) : undefined
+        )
+      )
+      .orderBy(
+        ...(fontFamily ? [] : [desc(text_gesture_revisions.created_at)]),
+        desc(text_gesture_revisions.revision_no)
+      )
       .limit(100)
   );
   const names = yield* userNames(rows.map((row) => row.user_id));
@@ -140,17 +166,35 @@ export const listGestureRevisions = Effect.fn('gesture_review.list_revisions')(f
   }));
 });
 
-/** Save an older version again, as a new revision (history is never rewritten). */
+/**
+ * Save an older version again to its variant, as a new revision (history is never rewritten). The
+ * variant keeps its font: a version from before variants existed may have been drawn in another
+ * one, and then gets the glyph of the variant's font that its strokes were drawn over.
+ */
 export const revertGestureRevision = Effect.fn('gesture_review.revert')(function* (input: {
   gestureId: number;
   revisionId: number;
   expectedRevision: number;
   userId: string;
 }) {
-  const [revision] = yield* dbRun('gesture_review.find_revision', (client) =>
+  const [found] = yield* dbRun('gesture_review.find_revision', (client) =>
     client
-      .select()
+      .select({
+        revision: text_gesture_revisions,
+        gesture: { id: text_gestures.id, uuid: text_gestures.uuid, text: text_gestures.text },
+        variant: {
+          font_family: text_gesture_variants.font_family,
+          font_size: text_gesture_variants.font_size,
+          text_center_offset: text_gesture_variants.text_center_offset,
+          revision: text_gesture_variants.revision
+        }
+      })
       .from(text_gesture_revisions)
+      .innerJoin(text_gestures, eq(text_gestures.id, text_gesture_revisions.text_gesture_id))
+      .innerJoin(
+        text_gesture_variants,
+        eq(text_gesture_variants.id, text_gesture_revisions.text_gesture_variant_id)
+      )
       .where(
         and(
           eq(text_gesture_revisions.id, input.revisionId),
@@ -159,24 +203,28 @@ export const revertGestureRevision = Effect.fn('gesture_review.revert')(function
       )
       .limit(1)
   );
-  if (!revision) {
+  if (!found) {
     return yield* Effect.fail(
       NotFoundError.make({ resource: 'text_gesture_revision', message: 'Version not found' })
     );
   }
-  const current = yield* getGestureForAgent(input.gestureId);
-  if (revision.revision_no === current.revision) {
+  const { revision, gesture, variant } = found;
+  if (revision.revision_no === variant.revision) {
     return yield* Effect.fail(
       BadRequestError.make({ message: 'This is already the saved version' })
     );
   }
-  return yield* editTextGestureData({
-    id: current.id,
-    uuid: current.uuid,
+  const glyph =
+    revision.font_family === variant.font_family
+      ? revision
+      : ((yield* glyphInFont({ ...revision, text: gesture.text }, variant.font_family)) ?? variant);
+  return yield* saveGestureVariant({
+    id: gesture.id,
+    uuid: gesture.uuid,
     gestures: revision.gestures,
-    fontFamily: revision.font_family,
-    fontSize: revision.font_size,
-    textCenterOffset: revision.text_center_offset,
+    fontFamily: variant.font_family,
+    fontSize: glyph.font_size,
+    textCenterOffset: glyph.text_center_offset,
     expectedRevision: input.expectedRevision,
     provenance: { source: 'revert', userId: input.userId, revertedFrom: revision.id }
   });
@@ -188,11 +236,20 @@ export const revertGestureRevision = Effect.fn('gesture_review.revert')(function
  */
 export const reorderSavedStrokes = Effect.fn('gesture_review.reorder_saved')(function* (input: {
   gestureId: number;
+  /** The font whose strokes to change; the one the gesture is shown in when left out */
+  fontFamily?: FontFamily;
   order: readonly StrokeOrderEntry[];
   expectedRevision: number;
   userId: string;
 }) {
-  const current = yield* getGestureForAgent(input.gestureId);
+  const current = yield* getGestureForAgent(input.gestureId, input.fontFamily);
+  if (!current.variant_exists) {
+    return yield* Effect.fail(
+      BadRequestError.make({
+        message: `${current.text} has no saved strokes in ${fontLabel(current.font_family)}`
+      })
+    );
+  }
   const gestures = applyStrokeOrder(current.gestures, input.order);
   if (!gestures) {
     return yield* Effect.fail(
@@ -202,7 +259,7 @@ export const reorderSavedStrokes = Effect.fn('gesture_review.reorder_saved')(fun
   if (isIdentityOrder(drawnStrokes(current.gestures), input.order)) {
     return yield* Effect.fail(BadRequestError.make({ message: 'The order is unchanged' }));
   }
-  return yield* editTextGestureData({
+  return yield* saveGestureVariant({
     id: current.id,
     uuid: current.uuid,
     gestures,
@@ -280,18 +337,17 @@ export const addGestureAgentNote = Effect.fn('gesture_review.add_agent_note')(fu
   return { updated: true as const };
 });
 
-/** The same akṣara in the other scripts (shared `text_key`). */
+/** The same akṣara in the other scripts (shared `text_key`), with the strokes learners see. */
 export const listSiblingGestures = Effect.fn('gesture_review.siblings')(function* (gesture: {
   id: number;
   text_key: string;
 }) {
-  return yield* dbRun('gesture_review.siblings', (client) =>
+  const siblings = yield* dbRun('gesture_review.siblings', (client) =>
     client
       .select({
         id: text_gestures.id,
         text: text_gestures.text,
-        script_id: text_gestures.script_id,
-        strokes: strokeCount
+        script_id: text_gestures.script_id
       })
       .from(text_gestures)
       .where(
@@ -299,6 +355,11 @@ export const listSiblingGestures = Effect.fn('gesture_review.siblings')(function
       )
       .orderBy(text_gestures.script_id)
   );
+  const variants = yield* loadVariantSummaries(siblings.map((sibling) => sibling.id));
+  return siblings.map((sibling) => ({
+    ...sibling,
+    strokes: summarizeVariants(variants.get(sibling.id) ?? [], sibling.script_id).strokes
+  }));
 });
 
 export type LatestReviewProposal =
@@ -347,35 +408,39 @@ export type ChatProposalCandidate = {
   applied_at: Date | null;
 };
 
-/**
- * Pick which chat (if any) has an unapplied proposal that supersedes `lastSavedAt` (and, when a
- * pending batch item exists, supersedes the batch item itself — e.g. steering a zero-LLM transfer
- * item whose `chat_id` is null).
- */
-export function pickPendingChatCandidate(input: {
+type PendingChatInput = {
   chats: readonly ChatProposalCandidate[];
   lastSavedAt: Date | null;
   batchItem: PendingBatchCandidate | null;
-}): ChatProposalCandidate | null {
+};
+
+/**
+ * The chats with an unapplied proposal that supersedes `lastSavedAt` (and, when a pending batch
+ * item exists, supersedes the batch item itself — e.g. steering a zero-LLM transfer item whose
+ * `chat_id` is null), in the given order.
+ */
+export function pendingChatCandidates(input: PendingChatInput): ChatProposalCandidate[] {
   const savedMs = input.lastSavedAt?.getTime() ?? Number.NEGATIVE_INFINITY;
   const batchMs = input.batchItem
     ? (input.batchItem.finished_at ?? input.batchItem.created_at).getTime()
     : Number.NEGATIVE_INFINITY;
 
-  for (const chat of input.chats) {
-    if (!chat.last_proposal_at) continue;
+  return input.chats.filter((chat) => {
+    if (!chat.last_proposal_at) return false;
     const propMs = chat.last_proposal_at.getTime();
-    if (chat.applied_at && propMs <= chat.applied_at.getTime()) continue;
-    if (propMs <= savedMs) continue;
-    if (input.batchItem) {
-      // Only let a focused chat supersede a pending batch item if it is the run's own chat
-      // or a newer steered focused chat created after the batch item finished.
-      if (chat.id !== input.batchItem.chat_id && !(chat.focused && propMs > batchMs)) continue;
-    }
-    return chat;
-  }
-  return null;
+    if (chat.applied_at && propMs <= chat.applied_at.getTime()) return false;
+    if (propMs <= savedMs) return false;
+    // Only let a focused chat supersede a pending batch item if it is the run's own chat
+    // or a newer steered focused chat created after the batch item finished.
+    return (
+      !input.batchItem || chat.id === input.batchItem.chat_id || (chat.focused && propMs > batchMs)
+    );
+  });
 }
+
+/** The first of `pendingChatCandidates`. */
+export const pickPendingChatCandidate = (input: PendingChatInput): ChatProposalCandidate | null =>
+  pendingChatCandidates(input)[0] ?? null;
 
 /**
  * Pure proposal resolver for `getGestureReviewData`: decides between a pending batch item's own
@@ -432,21 +497,72 @@ export function resolveLatestReviewProposal(input: {
   return null;
 }
 
+/** The font a batch ran this gesture in. */
+const batchItemFont = Effect.fn('gesture_review.batch_item_font')(function* (input: {
+  gestureId: number;
+  batchId: number;
+}) {
+  const [item] = yield* dbRun('gesture_review.batch_item_font', (client) =>
+    client
+      .select({ font_family: agent_batch_items.font_family })
+      .from(agent_batch_items)
+      .where(
+        and(
+          eq(agent_batch_items.batch_id, input.batchId),
+          eq(agent_batch_items.text_gesture_id, input.gestureId)
+        )
+      )
+      .limit(1)
+  );
+  return item?.font_family ?? null;
+});
+
+/** Chats whose stored proposals are read to find one in the dialog's font (they can be large). */
+const MAX_CHATS_READ = 4;
+
 /**
- * Everything the Run-First Review Dialog (and editor agent panel) shows for one gesture:
- * saved strokes, the latest actionable proposal (pending batch item or newer chat proposal),
- * sibling scripts, and chats.
+ * The first of these chats that proposed the gesture in this font. A chat's proposal times are kept
+ * per gesture, so a free chat's newest proposal may turn out to be in another font.
+ */
+const findChatProposal = Effect.fn('gesture_review.find_chat_proposal')(function* (
+  candidates: readonly ChatProposalCandidate[],
+  gestureId: number,
+  fontFamily: FontFamily
+) {
+  for (const chat of candidates.slice(0, MAX_CHATS_READ)) {
+    const proposal = yield* loadLatestChatProposal(chat.id, gestureId, fontFamily);
+    if (proposal) return { chat, proposal };
+  }
+  return null;
+});
+
+/**
+ * Everything the Run-First Review Dialog (and editor agent panel) shows for one gesture in one
+ * font: saved strokes, the latest actionable proposal (pending batch item or newer chat proposal),
+ * sibling scripts, and chats. The font is `fontFamily`, else the one `batchId` ran it in, else the
+ * one the gesture is shown in; `gesture.font_family` tells which.
  */
 export const getGestureReviewData = Effect.fn('gesture_review.dialog')(function* (input: {
   gestureId: number;
   batchId?: number;
+  fontFamily?: FontFamily;
 }) {
-  const gesture = yield* getGestureForAgent(input.gestureId);
+  const { gestureId, batchId } = input;
+  const askedFont =
+    input.fontFamily ??
+    (batchId === undefined ? null : yield* batchItemFont({ gestureId, batchId }));
+  const gesture = yield* getGestureForAgent(gestureId, askedFont);
+  const fontFamily = gesture.font_family;
+  const ofGesture = and(
+    eq(agent_batch_items.text_gesture_id, gestureId),
+    eq(agent_batch_items.font_family, fontFamily)
+  );
+  const inBatch = batchId === undefined ? undefined : eq(agent_batch_items.batch_id, batchId);
   const [siblings, chats, pendingBatchRows, latestRevRows, activeBatchRows, newestItemRows] =
     yield* Effect.all(
       [
         listSiblingGestures(gesture),
-        listChatsForGesture(input.gestureId),
+        listChatsForGesture(gestureId, fontFamily),
         dbRun('gesture_review.pending_batch_item', (client) =>
           client
             .select({
@@ -463,15 +579,7 @@ export const getGestureReviewData = Effect.fn('gesture_review.dialog')(function*
             })
             .from(agent_batch_items)
             .innerJoin(agent_batches, eq(agent_batches.id, agent_batch_items.batch_id))
-            .where(
-              and(
-                eq(agent_batch_items.text_gesture_id, input.gestureId),
-                eq(agent_batch_items.status, 'proposed'),
-                input.batchId !== undefined
-                  ? eq(agent_batch_items.batch_id, input.batchId)
-                  : undefined
-              )
-            )
+            .where(and(ofGesture, eq(agent_batch_items.status, 'proposed'), inBatch))
             .orderBy(desc(agent_batch_items.id))
             .limit(1)
         ),
@@ -481,21 +589,25 @@ export const getGestureReviewData = Effect.fn('gesture_review.dialog')(function*
               last_saved_at: sql<Date | null>`max(${text_gesture_revisions.created_at})`
             })
             .from(text_gesture_revisions)
-            .where(eq(text_gesture_revisions.text_gesture_id, input.gestureId))
+            .innerJoin(
+              text_gesture_variants,
+              eq(text_gesture_variants.id, text_gesture_revisions.text_gesture_variant_id)
+            )
+            .where(
+              and(
+                eq(text_gesture_revisions.text_gesture_id, gestureId),
+                eq(text_gesture_variants.font_family, fontFamily)
+              )
+            )
         ),
         dbRun('gesture_review.active_batch_run', (client) =>
           client
             .select({ id: agent_batch_items.id })
             .from(agent_batch_items)
-            .where(
-              and(
-                eq(agent_batch_items.text_gesture_id, input.gestureId),
-                inArray(agent_batch_items.status, [...ACTIVE_ITEM_STATUSES])
-              )
-            )
+            .where(and(ofGesture, inArray(agent_batch_items.status, [...ACTIVE_ITEM_STATUSES])))
             .limit(1)
         ),
-        // the newest run of this gesture (in the batch reviewed): a rejected one can come back
+        // the newest run of this font (in the batch reviewed): a rejected one can come back
         dbRun('gesture_review.newest_batch_item', (client) =>
           client
             .select({
@@ -510,14 +622,7 @@ export const getGestureReviewData = Effect.fn('gesture_review.dialog')(function*
                 )
             })
             .from(agent_batch_items)
-            .where(
-              and(
-                eq(agent_batch_items.text_gesture_id, input.gestureId),
-                input.batchId !== undefined
-                  ? eq(agent_batch_items.batch_id, input.batchId)
-                  : undefined
-              )
-            )
+            .where(and(ofGesture, inBatch))
             .orderBy(desc(agent_batch_items.id))
             .limit(1)
         )
@@ -537,19 +642,15 @@ export const getGestureReviewData = Effect.fn('gesture_review.dialog')(function*
   const rawLastSaved = latestRevRows[0]?.last_saved_at ?? null;
   const lastSavedAt = rawLastSaved ? new Date(rawLastSaved) : null;
 
-  const chatCandidate = pickPendingChatCandidate({
-    chats: namedChats,
-    lastSavedAt,
-    batchItem
-  });
-  const chatProposal = chatCandidate
-    ? yield* loadLatestChatProposal(chatCandidate.id, input.gestureId)
-    : null;
-
+  const fromChat = yield* findChatProposal(
+    pendingChatCandidates({ chats: namedChats, lastSavedAt, batchItem }),
+    gestureId,
+    fontFamily
+  );
   const latest_proposal = resolveLatestReviewProposal({
     batchItem,
-    chatCandidate,
-    chatProposal
+    chatCandidate: fromChat?.chat ?? null,
+    chatProposal: fromChat?.proposal ?? null
   });
 
   const newestItem = newestItemRows[0];
@@ -640,6 +741,8 @@ const REVIEWED_STATUSES = ['applied', 'rejected', 'superseded'] as const;
  */
 const linkChatlessBatchItem = Effect.fn('gesture_review.steer_link_item')(function* (input: {
   gestureId: number;
+  /** The chat's font: items of the gesture's other fonts are not its to follow */
+  fontFamily: FontFamily;
   chatId: string;
   batchId?: number;
 }) {
@@ -659,6 +762,7 @@ const linkChatlessBatchItem = Effect.fn('gesture_review.steer_link_item')(functi
       .where(
         and(
           eq(agent_batch_items.text_gesture_id, input.gestureId),
+          eq(agent_batch_items.font_family, input.fontFamily),
           inArray(agent_batch_items.status, [...SETTLED_WITH_PROPOSAL]),
           relinkable,
           input.batchId !== undefined ? eq(agent_batch_items.batch_id, input.batchId) : undefined
@@ -689,13 +793,28 @@ function draftEditOutOfChat(
   return !targetChatId || targetChatId !== requestedChatId;
 }
 
+/** The chat to steer, when it still exists and is focused on this gesture. */
+const findSteerChat = Effect.fn('gesture_review.steer_chat')(function* (
+  chatId: string | null | undefined,
+  gestureId: number
+) {
+  if (!chatId) return null;
+  const chat = yield* findAgentChat(chatId).pipe(Effect.orElseSucceed(() => null));
+  return chat?.agent_kind === 'gesture_creator' && chat.focus_gesture_id === gestureId
+    ? chat
+    : null;
+});
+
 /**
- * Validate and prepare a focused chat for steering a gesture from the Review Dialog: a note, an
- * edit of the proposal's draft (reorder, reverse, rings with notes), or both.
+ * Validate and prepare a focused chat for steering a gesture in one font from the Review Dialog:
+ * a note, an edit of the proposal's draft (reorder, reverse, rings with notes), or both. Goes on in
+ * `chatId` when that chat works in the same font, else starts a new one.
  * Refuses to interrupt a live streaming reply or an active (queued/running) batch item.
  */
 export const prepareSteerGestureRun = Effect.fn('gesture_review.prepare_steer')(function* (input: {
   gestureId: number;
+  /** Left out: the batch's font, else the chat's, else the one the gesture is shown in */
+  fontFamily?: FontFamily;
   chatId?: string | null;
   text: string;
   /** An edit of the draft behind the proposal; it must be in `chatId` */
@@ -714,7 +833,16 @@ export const prepareSteerGestureRun = Effect.fn('gesture_review.prepare_steer')(
       BadRequestError.make({ message: 'That draft belongs to another gesture' })
     );
   }
-  const gesture = yield* getGestureForAgent(input.gestureId);
+  const steered = yield* findSteerChat(input.chatId, input.gestureId);
+  const batchFont =
+    input.batchId === undefined
+      ? null
+      : yield* batchItemFont({ gestureId: input.gestureId, batchId: input.batchId });
+  const gesture = yield* getGestureForAgent(
+    input.gestureId,
+    input.fontFamily ?? batchFont ?? steered?.focus_font_family
+  );
+  const targetFont = gesture.font_family;
 
   const activeBatch = yield* dbRun('gesture_review.steer_active_batch', (client) =>
     client
@@ -723,6 +851,7 @@ export const prepareSteerGestureRun = Effect.fn('gesture_review.prepare_steer')(
       .where(
         and(
           eq(agent_batch_items.text_gesture_id, input.gestureId),
+          eq(agent_batch_items.font_family, targetFont),
           inArray(agent_batch_items.status, [...ACTIVE_ITEM_STATUSES])
         )
       )
@@ -731,7 +860,8 @@ export const prepareSteerGestureRun = Effect.fn('gesture_review.prepare_steer')(
   if (activeBatch.length > 0) {
     return yield* Effect.fail(
       ConflictError.make({
-        message: 'A batch run for this gesture is already queued or running. Wait for it to finish.'
+        message:
+          'A batch run for this gesture and font is already queued or running. Wait for it to finish.'
       })
     );
   }
@@ -739,31 +869,21 @@ export const prepareSteerGestureRun = Effect.fn('gesture_review.prepare_steer')(
   let targetChatId: string | null = null;
   let targetModel: AgentModelId = input.model ?? AGENT_KIND_META.gesture_creator.defaultModel;
 
-  if (input.chatId) {
-    const existing = yield* Effect.result(findAgentChat(input.chatId));
-    if (
-      existing._tag === 'Success' &&
-      existing.success.agent_kind === 'gesture_creator' &&
-      existing.success.focus_gesture_id === input.gestureId
-    ) {
-      if (isChatStreaming(existing.success)) {
-        return yield* Effect.fail(
-          ConflictError.make({
-            message: 'This chat is already replying. Wait for it to finish or stop it in the chat.'
-          })
-        );
-      }
-      targetChatId = existing.success.id;
-      const parsedModel = agent_model_id_schema.safeParse(existing.success.model);
-      targetModel =
-        input.model ??
-        (parsedModel.success
-          ? parsedModel.data
-          : coerceAgentModelId(
-              existing.success.model,
-              AGENT_KIND_META.gesture_creator.defaultModel
-            ));
+  if (steered && steered.focus_font_family === targetFont) {
+    if (isChatStreaming(steered)) {
+      return yield* Effect.fail(
+        ConflictError.make({
+          message: 'This chat is already replying. Wait for it to finish or stop it in the chat.'
+        })
+      );
     }
+    targetChatId = steered.id;
+    const parsedModel = agent_model_id_schema.safeParse(steered.model);
+    targetModel =
+      input.model ??
+      (parsedModel.success
+        ? parsedModel.data
+        : coerceAgentModelId(steered.model, AGENT_KIND_META.gesture_creator.defaultModel));
   }
 
   if (draftEditOutOfChat(input.draftEdit, targetChatId, input.chatId)) {
@@ -775,20 +895,21 @@ export const prepareSteerGestureRun = Effect.fn('gesture_review.prepare_steer')(
   }
 
   if (!targetChatId) {
-    const script = get_script_from_id(gesture.script_id) ?? String(gesture.script_id);
     const created = yield* createAgentChat({
       id: crypto.randomUUID(),
       model: targetModel,
       agent_kind: 'gesture_creator',
       user_id: input.userId,
       focus_gesture_id: gesture.id,
-      title: `${gesture.text} (${script})`
+      focus_font_family: targetFont,
+      title: focusTitle(gesture)
     });
     targetChatId = created.id;
   }
 
   yield* linkChatlessBatchItem({
     gestureId: input.gestureId,
+    fontFamily: targetFont,
     chatId: targetChatId,
     batchId: input.batchId
   });
@@ -804,20 +925,14 @@ export const prepareSteerGestureRun = Effect.fn('gesture_review.prepare_steer')(
   };
 });
 
-/** Every gesture with its script, category, lesson order and stroke count, for the New Batch picker. */
+/**
+ * Every gesture with its script, category, lesson order, and what each of its fonts has (saved
+ * strokes, a proposal to review), for the New Batch picker.
+ */
 export const listBatchPickerGestures = Effect.fn('gesture_review.batch_picker')(function* () {
-  const [gestures, categories] = yield* Effect.all(
+  const [gestures, categories, variants, pending] = yield* Effect.all(
     [
       dbRun('gesture_review.picker_gestures', (client) => {
-        const pendingBatches = client
-          .select({
-            gesture_id: agent_batch_items.text_gesture_id,
-            pending: sql<boolean>`true`.as('pending')
-          })
-          .from(agent_batch_items)
-          .where(eq(agent_batch_items.status, 'proposed'))
-          .groupBy(agent_batch_items.text_gesture_id)
-          .as('pending_batches');
         // Correlated min() avoids duplicate rows when two lessons share a text_key.
         const lessonOrder = sql<number | null>`(
           select min(${text_lessons.order}) from ${text_lessons}
@@ -831,15 +946,11 @@ export const listBatchPickerGestures = Effect.fn('gesture_review.batch_picker')(
             text: text_gestures.text,
             text_key: text_gestures.text_key,
             script_id: text_gestures.script_id,
-            strokes: strokeCount,
-            revision: text_gestures.revision,
             category_id: gesture_text_key_lesson_category_join.lesson_category_id,
             category_order: lesson_categories.order,
-            lesson_order: lessonOrder,
-            has_pending_proposal: sql<boolean>`coalesce(${pendingBatches.pending}, false)`
+            lesson_order: lessonOrder
           })
           .from(text_gestures)
-          .leftJoin(pendingBatches, eq(pendingBatches.gesture_id, text_gestures.id))
           .leftJoin(
             gesture_text_key_lesson_category_join,
             and(
@@ -868,16 +979,47 @@ export const listBatchPickerGestures = Effect.fn('gesture_review.batch_picker')(
           .from(lesson_categories)
           .where(eq(lesson_categories.lang_id, DEFAULT_GESTURE_CATEGORY_LANG_ID))
           .orderBy(asc(lesson_categories.order))
+      ),
+      loadVariantSummaries(),
+      dbRun('gesture_review.picker_pending', (client) =>
+        client
+          .selectDistinct({
+            gesture_id: agent_batch_items.text_gesture_id,
+            font_family: agent_batch_items.font_family
+          })
+          .from(agent_batch_items)
+          .where(eq(agent_batch_items.status, 'proposed'))
+          .orderBy(asc(agent_batch_items.text_gesture_id), asc(agent_batch_items.font_family))
       )
     ],
     { concurrency: 'unbounded' }
   );
 
+  const pendingFonts = new Map<number, FontFamily[]>();
+  for (const { gesture_id, font_family } of pending) {
+    pendingFonts.set(gesture_id, [...(pendingFonts.get(gesture_id) ?? []), font_family]);
+  }
   return {
     categories,
-    gestures: gestures.map((g) => ({
-      ...g,
-      has_pending_proposal: !!g.has_pending_proposal
-    }))
+    gestures: gestures.map((g) => {
+      const { strokes, current_font, is_draft, strokes_by_font } = summarizeVariants(
+        variants.get(g.id) ?? [],
+        g.script_id
+      );
+      const pending_proposal_fonts = pendingFonts.get(g.id) ?? [];
+      return {
+        ...g,
+        /** Its place among its category's lessons (`lesson_order`) */
+        order: g.lesson_order,
+        /** Saved strokes of the font it is shown in, and of every font it has */
+        strokes,
+        strokes_by_font,
+        current_font,
+        is_draft,
+        /** Fonts with a batch proposal waiting for review */
+        pending_proposal_fonts,
+        has_pending_proposal: pending_proposal_fonts.length > 0
+      };
+    })
   };
 });

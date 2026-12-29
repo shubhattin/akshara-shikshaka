@@ -61,6 +61,8 @@ import { Skeleton } from '~/components/ui/skeleton';
 import { Spinner } from '~/components/ui/spinner';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '~/components/ui/tabs';
 import { cn } from '~/lib/utils';
+import type { FontFamily } from '~/state/font_families';
+import { fontLabel } from '~/state/font_scripts';
 import { get_script_from_id } from '~/state/lang_list';
 import type { StrokeOrderEntry } from '~/tools/stroke_data/stroke_order';
 import type { Gesture } from '~/tools/stroke_data/types';
@@ -76,8 +78,16 @@ import { AgentNotesEditor } from '../gesture_hub/GestureReview';
 import { useRefreshGesture } from '../gesture_hub/use_refresh_gesture';
 import type { ReviewSession, SetReviewSession } from './ReviewDialogContext';
 import { KeyHint } from './KeyHint';
-import { advanceSessionAfterSettle, resolveReviewShortcut } from './review_shortcuts';
+import { PublishDraftsToggle, usePublishDrafts } from './PublishDraftsToggle';
+import { ReviewVariantBar } from './ReviewVariantBar';
+import {
+  advanceSessionAfterSettle,
+  resolveReviewShortcut,
+  reviewInput,
+  withReviewFont
+} from './review_shortcuts';
 import { usePreloadNeighbours } from './use_preload_neighbours';
+import { expectedRevisionOf, isStaleProposal, staleProposalText } from './variant_state';
 
 type ReviewTab = 'review' | 'fix' | 'practice' | 'details';
 type RouterOutputs = inferRouterOutputs<AppRouter>;
@@ -87,15 +97,22 @@ type LatestProposal = NonNullable<ReviewData['latest_proposal']>;
 const savedStrokesOf = (gestures: Gesture[]) =>
   [...gestures].sort((a, b) => a.index - b.index).filter((g) => g.points.length > 0);
 
+/** Would the proposal's strokes no longer line up? A new variant takes the proposal's own glyph. */
 function didGlyphChange(
-  current: { font_family: string; font_size: number; text_center_offset: [number, number] },
+  current: {
+    variant_exists: boolean;
+    font_family: string;
+    font_size: number;
+    text_center_offset: [number, number];
+  },
   proposal: ProposedGesture
 ) {
+  if (current.font_family !== proposal.font_family) return true;
   return (
-    current.font_family !== proposal.font_family ||
-    current.font_size !== proposal.font_size ||
-    current.text_center_offset[0] !== proposal.text_center_offset[0] ||
-    current.text_center_offset[1] !== proposal.text_center_offset[1]
+    current.variant_exists &&
+    (current.font_size !== proposal.font_size ||
+      current.text_center_offset[0] !== proposal.text_center_offset[0] ||
+      current.text_center_offset[1] !== proposal.text_center_offset[1])
   );
 }
 
@@ -114,6 +131,7 @@ const steer_response_schema = z.object({ chat_id: z.string() });
 
 async function postSteerRequest(body: {
   gesture_id: number;
+  font_family?: FontFamily;
   chat_id: string | null;
   text: string;
   draft_edit?: DraftEditData;
@@ -173,7 +191,8 @@ function ReviewHeader({
   activeChatId,
   index,
   total,
-  onOpenChat
+  onOpenChat,
+  onSelectFont
 }: {
   gestureId: number;
   gesture: ReviewData['gesture'] | undefined;
@@ -184,10 +203,19 @@ function ReviewHeader({
   index: number;
   total: number;
   onOpenChat: (chatId: string) => void;
+  /** Review another font of the gesture (not from a batch: it reviews one font) */
+  onSelectFont?: (font: FontFamily) => void;
 }) {
-  const script = gesture
-    ? (get_script_from_id(gesture.script_id) ?? String(gesture.script_id))
-    : '';
+  const details = gesture
+    ? [
+        `${get_script_from_id(gesture.script_id) ?? gesture.script_id} #${gesture.id}`,
+        gesture.variant_exists ? `v${gesture.revision}` : 'new font variant',
+        gesture.category,
+        savedCount > 0 ? `${savedCount} saved strokes` : gesture.variant_exists && 'empty'
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : `#${gestureId}`;
   return (
     <DialogHeader className="flex flex-row items-center gap-3 border-b border-border/70 px-4 py-3 text-left">
       <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-muted/40 text-2xl leading-none font-semibold">
@@ -203,11 +231,10 @@ function ReviewHeader({
             </span>
           ) : null}
         </DialogTitle>
-        <p className="truncate text-xs text-muted-foreground">
-          {gesture ? `${script} #${gesture.id} · v${gesture.revision}` : `#${gestureId}`}
-          {gesture?.category ? ` · ${gesture.category}` : ''}
-          {savedCount > 0 ? ` · ${savedCount} saved strokes` : ' · empty'}
-        </p>
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <p className="truncate text-xs text-muted-foreground">{details}</p>
+          {gesture ? <ReviewVariantBar gesture={gesture} onSelectFont={onSelectFont} /> : null}
+        </div>
       </div>
       <div className="mr-6 flex shrink-0 items-center gap-1">
         {activeChatId ? (
@@ -221,7 +248,12 @@ function ReviewHeader({
           variant="outline"
           nativeButton={false}
           render={
-            <a href={`/gestures/edit/${gestureId}?agent=list`} target="_blank" rel="noreferrer" />
+            <Link
+              to="/gestures/edit/$id"
+              params={{ id: String(gestureId) }}
+              search={{ agent: 'list', font: gesture?.font_family }}
+              target="_blank"
+            />
           }
         >
           Editor
@@ -260,6 +292,25 @@ function ProposalFrame({ dimmed, children }: { dimmed: boolean; children: ReactN
     >
       {children}
     </div>
+  );
+}
+
+/** The font was saved, added or deleted since the run: the proposal can't be accepted as it is. */
+function StaleNote({
+  basedOn,
+  gesture
+}: {
+  basedOn: number | null;
+  gesture: ReviewData['gesture'];
+}) {
+  return (
+    <p className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+      <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" />
+      {staleProposalText(basedOn, gesture)}
+      {gesture.variant_exists
+        ? ' Open the chat to apply manually or steer a fresh trace below.'
+        : ''}
+    </p>
   );
 }
 
@@ -393,12 +444,7 @@ function ReviewStage({
           ) : null}
 
           {changedSinceRun && latest.kind === 'batch' ? (
-            <p className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
-              <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" />
-              Saved again since this run (now v{gesture.revision}, run saw v
-              {latest.based_on_revision}). Open the chat to apply manually or steer a fresh trace
-              below.
-            </p>
+            <StaleNote basedOn={latest.based_on_revision} gesture={gesture} />
           ) : null}
         </>
       ) : saved.length > 0 ? (
@@ -417,8 +463,10 @@ function ReviewStage({
           />
         </div>
       ) : (
-        <p className="mx-auto flex aspect-square w-full max-w-xs items-center justify-center rounded-xl border border-dashed text-sm text-muted-foreground">
-          No strokes saved or proposed yet
+        <p className="mx-auto flex aspect-square w-full max-w-xs items-center justify-center rounded-xl border border-dashed p-4 text-center text-sm text-muted-foreground">
+          {gesture.variant_exists
+            ? 'No strokes saved or proposed yet'
+            : `No ${fontLabel(gesture.font_family)} variant yet. Accepting a proposal adds it.`}
         </p>
       )}
 
@@ -656,7 +704,11 @@ function ReviewDetailsTab({
 
       <section className="flex flex-col gap-2 rounded-xl border border-border/70 p-3">
         <h3 className="text-sm font-semibold">History (1-click Undo / Restore)</h3>
-        <GestureHistory gestureId={gesture.id} text={gesture.text} />
+        <GestureHistory
+          gestureId={gesture.id}
+          fontFamily={gesture.font_family}
+          text={gesture.text}
+        />
       </section>
 
       <div className="grid gap-3 sm:grid-cols-2">
@@ -716,6 +768,7 @@ function ReviewFooter({
   acceptPending,
   rejectPending,
   busy,
+  isDraft,
   onPrev,
   onNext,
   onAccept,
@@ -731,6 +784,8 @@ function ReviewFooter({
   acceptPending: boolean;
   rejectPending: boolean;
   busy: boolean;
+  /** The gesture has no current font: accepting can publish it */
+  isDraft: boolean;
   onPrev: () => void;
   onNext: () => void;
   onAccept: () => void;
@@ -756,6 +811,7 @@ function ReviewFooter({
       <span className="flex-1" />
       {hasProposal ? (
         <>
+          {isDraft ? <PublishDraftsToggle className="mr-1" /> : null}
           {canReject ? (
             <Button
               size="sm"
@@ -886,15 +942,17 @@ function ReviewTabsBody({
   }
   const { gesture, latest_proposal: latest } = data;
   const practiceStrokes = latest ? proposed : saved;
+  /** What is shown: another gesture, or another of its fonts, starts afresh */
+  const shownKey = `${gesture.id}-${gesture.font_family}`;
   return (
     <>
       <TabsContent value="review" className="mt-0 flex flex-col gap-3">
         {data.restorable_item ? (
-          <RestoreNote key={gesture.id} item={data.restorable_item} text={gesture.text} />
+          <RestoreNote key={shownKey} item={data.restorable_item} text={gesture.text} />
         ) : null}
         <ReviewStage
           // a replay of the gesture before must not run on into this one
-          key={gesture.id}
+          key={shownKey}
           gesture={gesture}
           latest={latest}
           saved={saved}
@@ -917,7 +975,7 @@ function ReviewTabsBody({
 
       <TabsContent value="fix" className="mt-0">
         <ReviewFixTab
-          key={gesture.id}
+          key={shownKey}
           gesture={gesture}
           latest={latest}
           saved={saved}
@@ -934,7 +992,7 @@ function ReviewTabsBody({
 
       <TabsContent value="practice" className="mt-0 flex justify-center">
         {tab === 'practice' && practiceStrokes.length > 0 ? (
-          <JotaiProvider key={`${gesture.id}-${latest?.tool_call_id ?? gesture.revision}`}>
+          <JotaiProvider key={`${shownKey}-${latest?.tool_call_id ?? gesture.revision}`}>
             <Practice
               sandbox
               play_gesture_on_mount
@@ -993,7 +1051,12 @@ function useSaveOrder({
       return;
     }
     reorderSaved_mut.mutate(
-      { gesture_id: capturedId, order, expected_revision: gesture.revision },
+      {
+        gesture_id: capturedId,
+        font_family: gesture.font_family,
+        order,
+        expected_revision: gesture.revision
+      },
       { onSuccess, onError }
     );
   };
@@ -1026,10 +1089,7 @@ function proposalFlags(gesture: ReviewData['gesture'] | undefined, latest: Lates
   if (!gesture || !latest) return { glyphChanged: false, changedSinceRun: false };
   return {
     glyphChanged: didGlyphChange(gesture, latest.proposal),
-    changedSinceRun:
-      latest.kind === 'batch' &&
-      latest.based_on_revision !== null &&
-      gesture.revision !== latest.based_on_revision
+    changedSinceRun: latest.kind === 'batch' && isStaleProposal(latest.based_on_revision, gesture)
   };
 }
 
@@ -1107,19 +1167,18 @@ function useReviewDialogController(
   }
 
   const review_q = useQuery(
-    trpc.agents.gesture_review.queryOptions(
-      { gesture_id: gestureId, batch_id: session.batchId },
-      {
-        retry: false,
-        // show what was preloaded at once, but always check for a newer proposal
-        staleTime: 0,
-        refetchInterval: (query) => {
-          const d = query.state.data;
-          if (!d) return false;
-          return d.has_active_batch_run || d.chats.some((c) => c.streaming) ? 2500 : false;
-        }
+    trpc.agents.gesture_review.queryOptions(reviewInput(session, gestureId), {
+      retry: false,
+      // show what was preloaded at once, but always check for a newer proposal
+      staleTime: 0,
+      // another font of the same gesture replaces this one once it is loaded
+      placeholderData: (prev) => (prev?.gesture.id === gestureId ? prev : undefined),
+      refetchInterval: (query) => {
+        const d = query.state.data;
+        if (!d) return false;
+        return d.has_active_batch_run || d.chats.some((c) => c.streaming) ? 2500 : false;
       }
-    )
+    })
   );
 
   const data = review_q.data;
@@ -1130,26 +1189,29 @@ function useReviewDialogController(
   const currentBg = useGlyphBackground(gesture ?? null);
   const proposalBg = useGlyphBackground(latest?.proposal ?? null);
 
+  const [publishDrafts] = usePublishDrafts();
+
   const settle = useCallback(
     (settledGestureId: number, acceptedStrokes?: Gesture[]) => {
       // the proposal is gone right away, not when the refetch lands: another A or R meanwhile
       // (on the last gesture, or after stepping back) must not send it again
       queryClient.setQueryData(
-        trpc.agents.gesture_review.queryKey({
-          gesture_id: settledGestureId,
-          batch_id: session.batchId
-        }),
+        trpc.agents.gesture_review.queryKey(reviewInput(session, settledGestureId)),
         (prev) =>
           prev && {
             ...prev,
             latest_proposal: null,
-            gesture: { ...prev.gesture, gestures: acceptedStrokes ?? prev.gesture.gestures }
+            gesture: {
+              ...prev.gesture,
+              gestures: acceptedStrokes ?? prev.gesture.gestures,
+              variant_exists: prev.gesture.variant_exists || acceptedStrokes !== undefined
+            }
           }
       );
       refreshGesture(settledGestureId);
       onSessionChange((prev) => advanceSessionAfterSettle(prev, settledGestureId));
     },
-    [onSessionChange, queryClient, refreshGesture, session.batchId, trpc]
+    [onSessionChange, queryClient, refreshGesture, session, trpc]
   );
 
   const acceptBatch_mut = useMutation(trpc.agents.accept_batch_item.mutationOptions());
@@ -1159,13 +1221,17 @@ function useReviewDialogController(
 
   const acceptPending = acceptBatch_mut.isPending || applyChat_mut.isPending;
   const rejectPending = rejectBatch_mut.isPending;
-  const busy = acceptPending || rejectPending;
+  // (or another font is still loading: what is shown is the one before)
+  const busy = acceptPending || rejectPending || review_q.isPlaceholderData;
   // a steer on its way will replace this proposal
   const agentBusy = runActive || steer_mut.isPending;
   const canAccept =
     !!gesture && !!latest && !glyphChanged && !changedSinceRun && !agentBusy && !busy;
   const canReject = latest?.kind === 'batch' && !agentBusy && !busy;
   const canFix = !!latest || saved.length > 0;
+
+  const selectFont = (font: FontFamily) =>
+    onSessionChange((prev) => prev && withReviewFont(prev, gestureId, font));
 
   const goPrev = () => {
     if (hasPrev) onSessionChange((prev) => (prev ? { ...prev, index: prev.index - 1 } : null));
@@ -1191,7 +1257,11 @@ function useReviewDialogController(
     };
     if (latest.kind === 'batch') {
       acceptBatch_mut.mutate(
-        { item_id: latest.item_id, expected_tool_call_id: latest.tool_call_id },
+        {
+          item_id: latest.item_id,
+          expected_tool_call_id: latest.tool_call_id,
+          set_current: publishDrafts
+        },
         callbacks
       );
       return;
@@ -1201,7 +1271,8 @@ function useReviewDialogController(
         chat_id: latest.chat_id,
         tool_call_id: latest.tool_call_id,
         replace_existing: true,
-        expected_revision: gesture.revision
+        expected_revision: expectedRevisionOf(gesture),
+        set_current: publishDrafts
       },
       callbacks
     );
@@ -1248,6 +1319,7 @@ function useReviewDialogController(
     steer_mut.mutate(
       {
         gesture_id: capturedId,
+        font_family: gesture?.font_family,
         chat_id: activeChatId,
         text: input.text,
         // a text steer after Save order: show the agent the saved order, or it re-proposes its trace
@@ -1350,6 +1422,7 @@ function useReviewDialogController(
     reviewTabLabel: view.reviewTabLabel,
     goPrev,
     goNext,
+    selectFont,
     handleAccept,
     requestAccept,
     requestReject,
@@ -1404,6 +1477,7 @@ export function GestureReviewDialog({
             onClose();
             void navigate({ to: '/admin/agents/$chatId', params: { chatId } });
           }}
+          onSelectFont={session.batchId === undefined ? c.selectFont : undefined}
         />
 
         <Tabs
@@ -1427,7 +1501,8 @@ export function GestureReviewDialog({
                 Practice
               </TabsTrigger>
               <TabsTrigger value="details">
-                Notes &amp; History{c.gesture ? ` (v${c.gesture.revision})` : ''}
+                Notes &amp; History
+                {c.gesture?.variant_exists ? ` (v${c.gesture.revision})` : ''}
               </TabsTrigger>
             </TabsList>
           </div>
@@ -1475,6 +1550,7 @@ export function GestureReviewDialog({
           acceptPending={c.acceptPending}
           rejectPending={c.rejectPending}
           busy={c.busy}
+          isDraft={c.gesture?.is_draft ?? false}
           onPrev={c.goPrev}
           onNext={c.goNext}
           onAccept={c.requestAccept}

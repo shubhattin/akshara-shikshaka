@@ -1,6 +1,6 @@
 import { Effect } from 'effect';
 import { and, eq, inArray, isNull, like, ne, or, sql } from 'drizzle-orm';
-import { agent_batch_items, text_gestures } from '~/db/schema';
+import { agent_batch_items, text_gesture_variants, text_gestures } from '~/db/schema';
 import { dbRun } from '~/effect/database';
 import {
   DEFAULT_BATCH_PROMPT,
@@ -18,12 +18,16 @@ import {
   type TransferGestureInput,
   type TransferOutcome
 } from '~/agents/gesture_creator/sign_transfer';
+import type { FontFamily } from '~/state/font_families';
 import { savedStrokeCount } from './stroke_count';
 
 /** Try at most this many approved donors (e.g. narrow + wide) before falling back to the LLM. */
 const MAX_DONORS = 3;
 
-/** Bounded in-memory template cache keyed by donor+base ids & revisions (warm across a batch). */
+/**
+ * Bounded in-memory template cache keyed by donor+base variant ids & revisions (warm across a
+ * batch). Variants, not gestures: every font of a gesture counts its own revisions.
+ */
 const MAX_TEMPLATE_CACHE = 64;
 const templateCache = new Map<string, SignTemplate | null>();
 
@@ -47,23 +51,30 @@ function setCachedTemplate(key: string, value: SignTemplate | null) {
 
 const metaColumns = {
   id: text_gestures.id,
+  variant_id: text_gesture_variants.id,
   text: text_gestures.text,
-  font_family: text_gestures.font_family,
-  font_size: text_gestures.font_size,
-  revision: text_gestures.revision
+  font_size: text_gesture_variants.font_size,
+  revision: text_gesture_variants.revision
 };
 
 const gestureColumns = {
   id: text_gestures.id,
+  variant_id: text_gesture_variants.id,
   uuid: text_gestures.uuid,
   text: text_gestures.text,
   script_id: text_gestures.script_id,
-  font_family: text_gestures.font_family,
-  font_size: text_gestures.font_size,
-  text_center_offset: text_gestures.text_center_offset,
-  gestures: text_gestures.gestures,
-  revision: text_gestures.revision
+  font_family: text_gesture_variants.font_family,
+  font_size: text_gesture_variants.font_size,
+  text_center_offset: text_gesture_variants.text_center_offset,
+  gestures: text_gesture_variants.gestures
 };
+
+const variantOfGesture = eq(text_gesture_variants.text_gesture_id, text_gestures.id);
+
+type DonorPair = Record<'donorTarget' | 'donorBase', { variant_id: number; revision: number }>;
+
+const templateKey = ({ donorTarget, donorBase }: DonorPair) =>
+  `${donorBase.variant_id}:${donorBase.revision}|${donorTarget.variant_id}:${donorTarget.revision}`;
 
 export type ServerTransferResult = Extract<TransferOutcome, { ok: true }> & {
   donorId: number;
@@ -93,32 +104,37 @@ const yieldEventLoop = () => new Promise<void>((resolve) => setImmediate(resolve
 
 /**
  * Attempt deterministic sign transfer for `target` using a saved donor with the same trailing
- * sign in the same script. Because batch proposals are never auto-applied, every saved gesture
- * was manually drawn or explicitly accepted. Returns null whenever no suitable donor passes all
- * conservative geometry & grading gates (caller falls back to the LLM Gesture Creator).
+ * sign in the same script and font (sign and base geometry are only comparable within one font,
+ * see `applySignTemplate`). `target` may be a font the gesture has no variant in yet. Because
+ * batch proposals are never auto-applied, every saved gesture was manually drawn or explicitly
+ * accepted. Returns null whenever no suitable donor passes all conservative geometry & grading
+ * gates (caller falls back to the LLM Gesture Creator).
  */
 export const trySignTransferForGesture = Effect.fn('agents.try_sign_transfer')(function* (
-  target: TransferGestureInput & { agent_notes: string }
+  target: TransferGestureInput & { agent_notes: string; font_family: FontFamily }
 ) {
   if (target.agent_notes.trim() !== '') return null;
   const split = splitSignText(target.text);
   if (!split) return null;
 
+  /** Gestures of the target's script drawn in the target's font */
+  const drawnInFont = and(
+    eq(text_gestures.script_id, target.script_id),
+    eq(text_gesture_variants.font_family, target.font_family),
+    sql`${savedStrokeCount} > 0`
+  );
+
   // Lightweight queries first (no `gestures` JSONB for candidate donors) + check if an earlier
-  // deterministic transfer for this gesture was explicitly rejected (if so, let the LLM handle it).
+  // deterministic transfer for this gesture and font was explicitly rejected (if so, let the LLM handle it).
   const [targetBaseRows, donorMeta, rejectedTransfer] = yield* Effect.all(
     [
       dbRun('agents.sign_transfer.target_base', (client) =>
         client
           .select(gestureColumns)
           .from(text_gestures)
+          .innerJoin(text_gesture_variants, variantOfGesture)
           .where(
-            and(
-              eq(text_gestures.script_id, target.script_id),
-              eq(text_gestures.text, split.base),
-              ne(text_gestures.id, target.id),
-              sql`${savedStrokeCount} > 0`
-            )
+            and(drawnInFont, eq(text_gestures.text, split.base), ne(text_gestures.id, target.id))
           )
           .limit(1)
       ),
@@ -126,13 +142,8 @@ export const trySignTransferForGesture = Effect.fn('agents.try_sign_transfer')(f
         client
           .select(metaColumns)
           .from(text_gestures)
-          .where(
-            and(
-              eq(text_gestures.script_id, target.script_id),
-              ne(text_gestures.id, target.id),
-              sql`${savedStrokeCount} > 0`
-            )
-          )
+          .innerJoin(text_gesture_variants, variantOfGesture)
+          .where(and(drawnInFont, ne(text_gestures.id, target.id)))
       ),
       dbRun('agents.sign_transfer.rejected_check', (client) =>
         client
@@ -141,6 +152,7 @@ export const trySignTransferForGesture = Effect.fn('agents.try_sign_transfer')(f
           .where(
             and(
               eq(agent_batch_items.text_gesture_id, target.id),
+              eq(agent_batch_items.font_family, target.font_family),
               eq(agent_batch_items.status, 'rejected'),
               or(
                 isNull(agent_batch_items.chat_id),
@@ -161,8 +173,6 @@ export const trySignTransferForGesture = Effect.fn('agents.try_sign_transfer')(f
 
   const baseRow = targetBaseRows[0];
   if (!baseRow) return null;
-  // the sign and base geometry are only comparable within one font (see applySignTemplate)
-  if (baseRow.font_family !== target.font_family) return null;
 
   // Keep saved gestures sharing the exact same trailing sign (NFC-normalized)
   const matchingDonors = donorMeta
@@ -183,24 +193,15 @@ export const trySignTransferForGesture = Effect.fn('agents.try_sign_transfer')(f
     client
       .select(metaColumns)
       .from(text_gestures)
-      .where(
-        and(
-          eq(text_gestures.script_id, target.script_id),
-          inArray(text_gestures.text, donorBaseTexts),
-          sql`${savedStrokeCount} > 0`
-        )
-      )
+      .innerJoin(text_gesture_variants, variantOfGesture)
+      .where(and(drawnInFont, inArray(text_gestures.text, donorBaseTexts)))
   );
   const donorBaseMetaByText = new Map(donorBaseMeta.map((row) => [row.text.normalize('NFC'), row]));
 
   const chosenMeta = matchingDonors
     .flatMap(({ row, parts }) => {
       const donorBase = donorBaseMetaByText.get(parts.base);
-      return donorBase &&
-        row.font_family === target.font_family &&
-        donorBase.font_family === target.font_family
-        ? [{ donorTarget: row, donorBase }]
-        : [];
+      return donorBase ? [{ donorTarget: row, donorBase }] : [];
     })
     .sort(
       (a, b) =>
@@ -215,22 +216,22 @@ export const trySignTransferForGesture = Effect.fn('agents.try_sign_transfer')(f
   // Fetch full stroke JSON only for the <= 3 chosen donor pairs (and skip pairs whose templates
   // are already cached, though we still need nothing more when cached!).
   const uncachedIds = new Set<number>();
-  for (const { donorTarget, donorBase } of chosenMeta) {
-    const key = `${donorBase.id}:${donorBase.revision}|${donorTarget.id}:${donorTarget.revision}`;
-    if (getCachedTemplate(key) === undefined) {
-      uncachedIds.add(donorTarget.id);
-      uncachedIds.add(donorBase.id);
+  for (const pair of chosenMeta) {
+    if (getCachedTemplate(templateKey(pair)) === undefined) {
+      uncachedIds.add(pair.donorTarget.variant_id);
+      uncachedIds.add(pair.donorBase.variant_id);
     }
   }
-  const fullById = new Map<number, typeof baseRow>();
+  const fullByVariant = new Map<number, typeof baseRow>();
   if (uncachedIds.size > 0) {
     const fullRows = yield* dbRun('agents.sign_transfer.donors_full', (client) =>
       client
         .select(gestureColumns)
         .from(text_gestures)
-        .where(inArray(text_gestures.id, [...uncachedIds]))
+        .innerJoin(text_gesture_variants, variantOfGesture)
+        .where(inArray(text_gesture_variants.id, [...uncachedIds]))
     );
-    for (const row of fullRows) fullById.set(row.id, row);
+    for (const row of fullRows) fullByVariant.set(row.variant_id, row);
   }
 
   // Geometry & grading runs purely on the server canvas; log reasons & fall back cleanly on error.
@@ -244,13 +245,14 @@ export const trySignTransferForGesture = Effect.fn('agents.try_sign_transfer')(f
       const targetGraph = buildSkeletonGraph(targetMask);
       const reasons: string[] = [];
 
-      for (const { donorTarget: dtMeta, donorBase: dbMeta } of chosenMeta) {
+      for (const pair of chosenMeta) {
         await yieldEventLoop();
-        const cacheKey = `${dbMeta.id}:${dbMeta.revision}|${dtMeta.id}:${dtMeta.revision}`;
+        const { donorTarget: dtMeta, donorBase: dbMeta } = pair;
+        const cacheKey = templateKey(pair);
         let template = getCachedTemplate(cacheKey);
         if (template === undefined) {
-          const donorTarget = fullById.get(dtMeta.id);
-          const donorBase = fullById.get(dbMeta.id);
+          const donorTarget = fullByVariant.get(dtMeta.variant_id);
+          const donorBase = fullByVariant.get(dbMeta.variant_id);
           if (!donorTarget || !donorBase) {
             reasons.push(`${dtMeta.id}:missing_row`);
             continue;

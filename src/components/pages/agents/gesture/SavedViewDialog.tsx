@@ -22,6 +22,8 @@ import { Skeleton } from '~/components/ui/skeleton';
 import { Textarea } from '~/components/ui/textarea';
 import { Tooltip, TooltipContent, TooltipTrigger } from '~/components/ui/tooltip';
 import { cn } from '~/lib/utils';
+import { shortFontLabel } from '~/components/gesture/short_font_label';
+import type { FontFamily } from '~/state/font_families';
 import { get_script_from_id } from '~/state/lang_list';
 import { wholePiece } from '~/tools/stroke_data/stroke_order';
 import type { Gesture } from '~/tools/stroke_data/types';
@@ -29,6 +31,7 @@ import type { AgentUIMessage } from '~/agents/ui_message';
 import { useAgentChatContext } from '../chat/agent_chat_context';
 import { DraftCanvas } from './DraftCanvas';
 import { nextMarkId, strokesInMark, type DraftStroke } from './draft_state';
+import { useGestureInFont } from './use_gesture_in_font';
 import { useGlyphBackground } from './use_glyph_background';
 
 const noop = () => {};
@@ -111,18 +114,23 @@ function SourcePicker({
 function SavedViewDialog({
   open,
   onOpenChange,
-  focusId
+  focusId,
+  fontFamily
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   focusId: number;
+  fontFamily: FontFamily | null;
 }) {
-  const trpc = useTRPC();
   const { sendSavedView, replying } = useAgentChatContext();
   const [source, setSource] = useState<Source>({ gesture_id: focusId, purpose: 'critique' });
   const [marks, setMarks] = useState<DraftMark[]>([]);
   const [note, setNote] = useState('');
-  const gesture_q = useQuery(trpc.agents.get_gesture.queryOptions({ id: source.gesture_id }));
+  // a sibling script has fonts of its own: it is shown in its current one
+  const gesture_q = useGestureInFont(
+    source.gesture_id,
+    source.gesture_id === focusId ? fontFamily : null
+  );
   const gesture = gesture_q.data;
   const background = useGlyphBackground(gesture ?? null);
   const strokes = gesture ? savedAsDraft(gesture.gestures) : [];
@@ -245,7 +253,16 @@ function SavedViewDialog({
 }
 
 /** The composer's "show saved strokes" button in a focused chat. */
-export function SavedViewButton({ gestureId, disabled }: { gestureId: number; disabled: boolean }) {
+export function SavedViewButton({
+  gestureId,
+  fontFamily,
+  disabled
+}: {
+  gestureId: number;
+  /** The font the chat draws */
+  fontFamily: FontFamily | null;
+  disabled: boolean;
+}) {
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -267,7 +284,9 @@ export function SavedViewButton({ gestureId, disabled }: { gestureId: number; di
         </TooltipTrigger>
         <TooltipContent>Show saved strokes: critique, or a sibling script’s order</TooltipContent>
       </Tooltip>
-      {open ? <SavedViewDialog open onOpenChange={setOpen} focusId={gestureId} /> : null}
+      {open ? (
+        <SavedViewDialog open onOpenChange={setOpen} focusId={gestureId} fontFamily={fontFamily} />
+      ) : null}
     </>
   );
 }
@@ -297,7 +316,8 @@ export function SentSavedView({ part, message }: { part: SavedViewPart; message:
           {view.purpose === 'critique' ? 'Shared the saved strokes' : 'Shared a sibling’s strokes'}
           {view.text ? (
             <span className="font-normal text-muted-foreground">
-              {view.text} {script} · v{view.revision}
+              {view.text} {script}
+              {view.font_family ? ` · ${shortFontLabel(view.font_family)}` : ''} · v{view.revision}
             </span>
           ) : null}
         </p>

@@ -752,6 +752,11 @@ const Lesson = ({
     )
   );
 
+  // a draft gesture (none of its fonts is current) has no data: same as no gesture for learners
+  const practiceNotFound = selected_gesture
+    ? text_gesture_data_q.isSuccess && !text_gesture_data_q.data
+    : !!lesson?.gestures && !text_gesture_data_q.isLoading;
+
   // tell the app bar menu what is shown, for its admin "Edit …" links
   const selectedCategoryId = useAtomValue(selected_category_id_atom);
   const categories_q = useQuery(
@@ -980,7 +985,7 @@ const Lesson = ({
         <div className="min-w-0">
           {(text_gesture_data_q.isLoading || (!selected_gesture && !lesson?.gestures)) &&
             LOADING_SKELETONS.gesture_canavs()}
-          {lesson?.gestures && !selected_gesture && !text_gesture_data_q.isLoading && (
+          {practiceNotFound && (
             <LessonPracticeNotFound varna={varnaTransliterated} lessonText={lesson?.text} />
           )}
           {selected_gesture &&

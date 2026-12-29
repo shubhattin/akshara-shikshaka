@@ -255,7 +255,8 @@ export function loopIssues(built: readonly BuiltStroke[]): string[] {
 
 export function createGestureHarness(deps: {
   env: CanvasEnv;
-  loadGesture: (id: number) => Promise<HarnessGesture>;
+  /** The gesture in this font; without one, in the font the caller works in. */
+  loadGesture: (id: number, fontFamily?: string) => Promise<HarnessGesture>;
   /** The base akṣara the gesture builds on (का → क), if it has saved strokes. */
   loadBase?: (gesture: HarnessGesture) => Promise<HarnessBaseGesture | null>;
   /** An earlier trace of this chat by its tool call id (what a proposal refers to). */
@@ -268,8 +269,8 @@ export function createGestureHarness(deps: {
   /** Rendered glyph + skeleton per gesture and glyph settings (stable node/edge ids across calls). */
   const sessions = new Map<string, Promise<Session>>();
 
-  const openSession = async (id: number): Promise<Session> => {
-    const gesture = await deps.loadGesture(id);
+  const openSession = async (id: number, fontFamily?: string): Promise<Session> => {
+    const gesture = await deps.loadGesture(id, fontFamily);
     const key = `${id}|${glyphKey(glyphOf(gesture))}`;
     let session = sessions.get(key);
     if (!session) {
@@ -293,7 +294,7 @@ export function createGestureHarness(deps: {
     input: InspectGlyphInput,
     signal: AbortSignal
   ): Promise<InspectGlyphOutput> {
-    const { gesture, mask, graph, base } = await openSession(input.gesture_id);
+    const { gesture, mask, graph, base } = await openSession(input.gesture_id, input.font_family);
     if (signal.aborted) throw new HarnessCancelledError();
     // The strokes saved for the gesture are never shown: the agent works from the glyph alone
     // (and from its base akṣara's strokes, when it builds on one).
@@ -343,7 +344,10 @@ export function createGestureHarness(deps: {
 
   /** Build and check a plan's strokes; the images are left to the caller. */
   async function traceCore(input: TraceStrokesInput, signal: AbortSignal) {
-    const { gesture, mask, graph, onInk, clearance, base } = await openSession(input.gesture_id);
+    const { gesture, mask, graph, onInk, clearance, base } = await openSession(
+      input.gesture_id,
+      input.font_family
+    );
     if (signal.aborted) throw new HarnessCancelledError();
     const onStrictInk = inkLookup(mask, 0.5);
     const built = input.strokes.map((spec, index) => {
@@ -419,7 +423,9 @@ export function createGestureHarness(deps: {
     },
     signal: AbortSignal
   ): Promise<TracedEdit> {
-    const gesture = await deps.loadGesture(input.gesture_id);
+    // the font the draft was traced in (a chat kept to another font loads that one: refused below)
+    const fontFamily = input.base?.glyph.font_family;
+    const gesture = await deps.loadGesture(input.gesture_id, fontFamily);
     if (input.base && glyphKey(glyphOf(gesture)) !== glyphKey(input.base.glyph)) {
       return {
         ok: false,
@@ -428,7 +434,7 @@ export function createGestureHarness(deps: {
     }
     try {
       const { output, mask, graph, drawn, gaps } = await traceCore(
-        { gesture_id: input.gesture_id, strokes: input.strokes },
+        { gesture_id: input.gesture_id, font_family: fontFamily, strokes: input.strokes },
         signal
       );
       const strokes = output.strokes.map((s) => s.points);
@@ -452,7 +458,7 @@ export function createGestureHarness(deps: {
         error: `No finished trace_strokes call with id ${input.trace_id} in this chat`
       };
     }
-    const gesture = await deps.loadGesture(traced.gesture_id);
+    const gesture = await deps.loadGesture(traced.gesture_id, traced.glyph.font_family);
     if (glyphKey(glyphOf(gesture)) !== glyphKey(traced.glyph)) {
       return {
         ok: false,

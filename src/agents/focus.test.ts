@@ -1,8 +1,22 @@
 import { describe, expect, it } from 'vitest';
-import { focusInstructions, focusedRefs, savedViewAllowed } from './focus';
+import {
+  focusInstructions,
+  focusTitle,
+  focusedRefs,
+  savedViewAllowed,
+  type FocusGesture
+} from './focus';
 import type { AgentUIMessage } from './ui_message';
 
-const focus = { id: 12, text: 'क', script_id: 1, agent_notes: '' };
+const focus: FocusGesture = {
+  id: 12,
+  text: 'क',
+  script_id: 1,
+  agent_notes: '',
+  font_family: 'Noto_Sans_Devanagari',
+  is_draft: false,
+  variants: [{ font_family: 'Noto_Sans_Devanagari', is_current: true, strokes: 3 }]
+};
 
 const userWithRef = (id: number): AgentUIMessage => ({
   id: 'u1',
@@ -53,5 +67,36 @@ describe('focusInstructions', () => {
     });
     expect(text).toContain('Headline last.');
     expect(text).toContain('ক in Bengali (#40): no strokes yet');
+  });
+
+  const instructions = (gesture: Partial<FocusGesture>) =>
+    focusInstructions({ gesture: { ...focus, ...gesture }, script: 'Devanagari', siblings: [] });
+
+  it('names the font, and nothing more when it is the only one', () => {
+    const text = instructions({});
+    expect(text).toContain('Font: Noto Sans Devanagari.');
+    expect(text).not.toContain('It also has');
+    expect(text).not.toContain('draft');
+  });
+
+  it('tells what the other fonts have when the chat adds a new one', () => {
+    const text = instructions({ font_family: 'Adobe_Devanagari' });
+    expect(text).toContain('Font: Adobe Devanagari.');
+    expect(text).toContain(
+      'It also has: Noto Sans Devanagari (shown to learners, 3 saved strokes).'
+    );
+  });
+
+  it('says when learners do not see the gesture yet', () => {
+    expect(instructions({ is_draft: true })).toContain('The gesture is a draft');
+  });
+});
+
+describe('focusTitle', () => {
+  it('names the font only when it is not the script’s default', () => {
+    expect(focusTitle(focus)).toBe('क (Devanagari)');
+    expect(focusTitle({ ...focus, font_family: 'Noto_Serif_Devanagari' })).toBe(
+      'क (Devanagari · Noto Serif Devanagari)'
+    );
   });
 });

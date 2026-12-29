@@ -3,6 +3,8 @@ import {
   advanceSessionAfterSettle,
   neighbourGestureIds,
   resolveReviewShortcut,
+  reviewInput,
+  withReviewFont,
   type ReviewShortcutInput
 } from './review_shortcuts';
 
@@ -114,5 +116,31 @@ describe('advanceSessionAfterSettle', () => {
 
   it('returns null when the dialog was closed before the mutation resolved', () => {
     expect(advanceSessionAfterSettle(null, 10)).toBeNull();
+  });
+});
+
+describe('review fonts', () => {
+  it('asks for each gesture in its own font, and in none when it has none', () => {
+    const session = {
+      gestureIds: [1, 2],
+      index: 0,
+      batchId: 7,
+      fonts: { 1: 'Noto_Sans_Telugu' as const }
+    };
+    expect(reviewInput(session, 1)).toEqual({
+      gesture_id: 1,
+      batch_id: 7,
+      font_family: 'Noto_Sans_Telugu'
+    });
+    expect(reviewInput(session, 2).font_family).toBeUndefined();
+  });
+
+  it('switches the font of one gesture only', () => {
+    const session = { gestureIds: [1, 2], index: 1, fonts: { 1: 'Nirmala_UI' as const } };
+    expect(withReviewFont(session, 2, 'Adobe_Telugu')).toEqual({
+      gestureIds: [1, 2],
+      index: 1,
+      fonts: { 1: 'Nirmala_UI', 2: 'Adobe_Telugu' }
+    });
   });
 });

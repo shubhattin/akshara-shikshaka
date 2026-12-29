@@ -4,7 +4,11 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertCircleIcon, FileImageIcon, FileTextIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTRPCClient } from '~/api/client';
-import type { GesturePreviewRow } from '~/components/gesture/useGesturePreviewById';
+import { shortFontLabel } from '~/components/gesture/short_font_label';
+import {
+  gesturePreviewKey,
+  type GesturePreviewRow
+} from '~/components/gesture/useGesturePreviewById';
 import { Button } from '~/components/ui/button';
 import { Checkbox } from '~/components/ui/checkbox';
 import {
@@ -16,9 +20,18 @@ import {
   DialogTitle
 } from '~/components/ui/dialog';
 import { Label } from '~/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue
+} from '~/components/ui/select';
 import { Spinner } from '~/components/ui/spinner';
 import { Switch } from '~/components/ui/switch';
 import { cn } from '~/lib/utils';
+import type { FontFamily } from '~/state/font_families';
+import { fontsForScript, parseFontFamily } from '~/state/font_scripts';
 import { COLUMN_CHOICES, sheetFileName } from './sheet_layout';
 import {
   downloadSheetPdf,
@@ -34,6 +47,7 @@ export type SheetGestureItem = {
   id: number;
   text: string;
   updated_at: Date | string;
+  /** In the list's font (`initialFont`): shown until the sheet's own strokes are loaded */
   stroke_count: number;
 };
 
@@ -42,6 +56,9 @@ type Props = {
   onOpenChange: (open: boolean) => void;
   /** The category's gestures, in the list's order */
   gestures: SheetGestureItem[];
+  scriptId: number;
+  /** The font to start with; each gesture's current one by default */
+  initialFont?: FontFamily;
   scriptName: string;
   categoryName: string;
 };
@@ -62,28 +79,31 @@ export function GestureSheetDialog({ open, onOpenChange, ...rest }: Props) {
 }
 
 const PREVIEW_ID_BATCH = 50;
-const previewKey = (g: SheetGestureItem) => [
-  'gesture_preview',
-  g.id,
-  new Date(g.updated_at).getTime()
-];
+
+type SheetGesture = {
+  cell: SheetCell;
+  /** The gesture does not have the asked font: it is drawn in another one */
+  otherFont: boolean;
+};
 
 /**
- * Every recorded gesture of the list made ready to draw, by id. Saved strokes come from the
- * cards' preview cache where they are loaded already, the rest in batches of the same endpoint.
+ * The list's gestures in one font, made ready to draw, by id. Saved strokes come from the cards'
+ * preview cache where they are loaded already, the rest in batches of the same endpoint.
  */
-function useSheetCells(recorded: SheetGestureItem[]) {
+function useSheetGestures(gestures: SheetGestureItem[], fontFamily: FontFamily | undefined) {
   const client = useTRPCClient();
   const queryClient = useQueryClient();
   return useQuery({
     queryKey: [
       'gesture_sheet_cells',
-      recorded.map((g) => [g.id, new Date(g.updated_at).getTime()])
+      fontFamily ?? 'default',
+      gestures.map((g) => [g.id, new Date(g.updated_at).getTime()])
     ],
     queryFn: async () => {
+      const previewKey = (g: SheetGestureItem) => gesturePreviewKey(g.id, g.updated_at, fontFamily);
       const rows = new Map<number, GesturePreviewRow>();
       const missing: SheetGestureItem[] = [];
-      for (const g of recorded) {
+      for (const g of gestures) {
         const hit = queryClient.getQueryData<GesturePreviewRow | null>(previewKey(g));
         if (hit) rows.set(g.id, hit);
         else missing.push(g);
@@ -91,7 +111,8 @@ function useSheetCells(recorded: SheetGestureItem[]) {
       for (let i = 0; i < missing.length; i += PREVIEW_ID_BATCH) {
         const chunk = missing.slice(i, i + PREVIEW_ID_BATCH);
         const got = await client.text_gestures.get_gesture_previews.query({
-          ids: chunk.map((g) => g.id)
+          ids: chunk.map((g) => g.id),
+          fontFamily
         });
         const byId = new Map(got.map((row) => [row.id, row]));
         for (const g of chunk) {
@@ -101,12 +122,16 @@ function useSheetCells(recorded: SheetGestureItem[]) {
           queryClient.setQueryData(previewKey(g), row);
         }
       }
-      const cells = await Promise.all(
-        [...rows.values()].map((row) => prepareSheetCell(queryClient, row))
+      const drawn = [...rows.values()].filter((row) => row.gestures.some((s) => s.points.length));
+      const ready = await Promise.all(
+        drawn.map(async (row): Promise<SheetGesture> => ({
+          cell: await prepareSheetCell(queryClient, row),
+          otherFont: fontFamily !== undefined && row.font_family !== fontFamily
+        }))
       );
-      return new Map(cells.map((cell) => [cell.id, cell]));
+      return new Map(ready.map((gesture) => [gesture.cell.id, gesture]));
     },
-    enabled: recorded.length > 0,
+    enabled: gestures.length > 0,
     staleTime: Infinity,
     gcTime: 5 * 60_000,
     // holds canvas images: keep the Map as it is
@@ -144,24 +169,32 @@ function sheetText(script: string, category: string, count: number, options: She
 
 function SheetDialogBody({
   gestures,
+  scriptId,
+  initialFont,
   scriptName,
   categoryName
 }: Omit<Props, 'open' | 'onOpenChange'>) {
-  const recorded = useMemo(() => gestures.filter((g) => g.stroke_count > 0), [gestures]);
-  const cells_q = useSheetCells(recorded);
+  const [font, setFont] = useState(initialFont);
+  const cells_q = useSheetGestures(gestures, font);
+  const loaded = cells_q.data;
+  const strokesOf = (g: SheetGestureItem) =>
+    loaded ? (loaded.get(g.id)?.cell.strokes.length ?? 0) : g.stroke_count;
+  const recorded = gestures.filter((g) => strokesOf(g) > 0);
   const [excluded, setExcluded] = useState<ReadonlySet<number>>(new Set());
   const [options, setOptions] = useState<SheetOptions>(DEFAULT_OPTIONS);
   const [exporting, setExporting] = useState<'png' | 'pdf' | null>(null);
 
   const chosen = recorded.filter((g) => !excluded.has(g.id));
-  const cells = useMemo(() => {
-    const byId = cells_q.data;
-    if (!byId) return [];
-    return recorded
-      .filter((g) => !excluded.has(g.id))
-      .map((g) => byId.get(g.id))
-      .filter((c): c is SheetCell => !!c);
-  }, [cells_q.data, recorded, excluded]);
+  const printed = useMemo(
+    () =>
+      gestures
+        .filter((g) => !excluded.has(g.id))
+        .map((g) => loaded?.get(g.id))
+        .filter((g): g is SheetGesture => !!g),
+    [loaded, gestures, excluded]
+  );
+  const cells = useMemo(() => printed.map((g) => g.cell), [printed]);
+  const otherFonts = printed.filter((g) => g.otherFont).length;
   const text = useMemo(
     () => sheetText(scriptName, categoryName, cells.length, options),
     [scriptName, categoryName, cells.length, options]
@@ -178,7 +211,8 @@ function SheetDialogBody({
   const download = async (kind: 'png' | 'pdf') => {
     setExporting(kind);
     try {
-      const fileName = sheetFileName(scriptName, categoryName, kind);
+      const name = font ? `${categoryName} ${shortFontLabel(font)}` : categoryName;
+      const fileName = sheetFileName(scriptName, name, kind);
       if (kind === 'png') await downloadSheetPng(cells, options, text, fileName);
       else await downloadSheetPdf(cells, options, text, fileName);
     } catch (err) {
@@ -191,6 +225,10 @@ function SheetDialogBody({
   };
 
   const ready = cells_q.isSuccess && cells.length > 0;
+  const fontItems = [
+    { label: 'Current / Default', value: 'default' },
+    ...fontsForScript(scriptId).map((family) => ({ label: shortFontLabel(family), value: family }))
+  ];
 
   return (
     <>
@@ -204,6 +242,32 @@ function SheetDialogBody({
       <div className="grid min-h-0 flex-1 gap-4 overflow-y-auto md:grid-cols-[17rem_minmax(0,1fr)] md:overflow-hidden">
         <div className="flex min-h-0 flex-col gap-3">
           <div className="flex flex-col gap-3 rounded-lg border bg-card/50 p-3">
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-medium">Font</span>
+                <Select
+                  items={fontItems}
+                  value={font ?? 'default'}
+                  onValueChange={(value) => setFont(parseFontFamily(String(value)))}
+                >
+                  <SelectTrigger size="sm" className="w-44" aria-label="Font">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {fontItems.map((item) => (
+                      <SelectItem key={item.value} value={item.value}>
+                        {item.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              {font && otherFonts > 0 ? (
+                <p className="text-xs text-amber-700 dark:text-amber-400">
+                  {otherFonts} without {shortFontLabel(font)}, shown in another font
+                </p>
+              ) : null}
+            </div>
             <div className="flex items-center justify-between gap-2">
               <span className="text-sm font-medium">Columns</span>
               <div className="flex items-center rounded-lg border bg-background p-0.5" role="group">
@@ -255,7 +319,9 @@ function SheetDialogBody({
             </div>
             <ul className="max-h-64 min-h-0 flex-1 overflow-y-auto p-1 md:max-h-none">
               {gestures.map((g) => {
-                const empty = g.stroke_count === 0;
+                const strokes = strokesOf(g);
+                const empty = strokes === 0;
+                const otherFont = font !== undefined && loaded?.get(g.id)?.otherFont;
                 return (
                   <li key={g.id}>
                     <Label
@@ -271,13 +337,18 @@ function SheetDialogBody({
                         onCheckedChange={(on) => toggle(g.id, on)}
                       />
                       <span className="truncate text-base leading-tight">{g.text}</span>
+                      {otherFont ? (
+                        <span className="text-xs text-amber-700 dark:text-amber-400">
+                          other font
+                        </span>
+                      ) : null}
                       <span
                         className={cn(
                           'ml-auto shrink-0 text-xs tabular-nums',
                           empty ? 'text-amber-700 dark:text-amber-400' : 'text-muted-foreground'
                         )}
                       >
-                        {empty ? 'empty' : `${g.stroke_count} str`}
+                        {empty ? 'empty' : `${strokes} str`}
                       </span>
                     </Label>
                   </li>
@@ -288,9 +359,7 @@ function SheetDialogBody({
         </div>
 
         <div className="min-h-64 overflow-y-auto rounded-lg border bg-muted/40 p-3 md:min-h-0">
-          {recorded.length === 0 ? (
-            <PreviewNote>No gestures in this category have strokes recorded yet.</PreviewNote>
-          ) : cells_q.isError ? (
+          {cells_q.isError ? (
             <PreviewNote error>
               Could not load the gestures.{' '}
               <Button
@@ -306,6 +375,8 @@ function SheetDialogBody({
             <PreviewNote>
               <Spinner /> Preparing the sheet…
             </PreviewNote>
+          ) : recorded.length === 0 ? (
+            <PreviewNote>No gestures in this category have strokes recorded yet.</PreviewNote>
           ) : cells.length === 0 ? (
             <PreviewNote>Select at least one gesture.</PreviewNote>
           ) : (

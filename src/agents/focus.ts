@@ -1,10 +1,13 @@
+import type { FontFamily } from '~/state/font_families';
+import { fontForScript, fontLabel } from '~/state/font_scripts';
+import { get_script_from_id } from '~/state/lang_list';
 import { mentionToken } from './gesture_refs';
 import type { AgentUIMessage, GestureRefData } from './ui_message';
 
 /**
- * Focused chats: a Gesture Creator chat bound to one gesture of one script. The server keeps it
- * there — its mention rides with the first message, other gestures cannot be mentioned, and the
- * tools refuse any other gesture.
+ * Focused chats: a Gesture Creator chat bound to one gesture of one script, in one font. The server
+ * keeps it there — its mention rides with the first message, other gestures cannot be mentioned,
+ * and the tools refuse any other gesture or font.
  */
 
 export type FocusGesture = {
@@ -12,7 +15,24 @@ export type FocusGesture = {
   text: string;
   script_id: number;
   agent_notes: string;
+  /** The font the chat draws it in */
+  font_family: FontFamily;
+  /** Learners do not see it in any font yet */
+  is_draft: boolean;
+  /** The fonts it has now (the chat's may not be one of them yet) */
+  variants: { font_family: FontFamily; is_current: boolean; strokes: number }[];
 };
+
+/** Its gesture and font, which a focused chat's tools never leave. */
+export type FocusTarget = Pick<FocusGesture, 'id' | 'font_family'>;
+
+/** A focused chat's gesture for titles, e.g. "क (Devanagari)", with a font other than the default. */
+export function focusTitle(gesture: Pick<FocusGesture, 'text' | 'script_id' | 'font_family'>) {
+  const script = get_script_from_id(gesture.script_id) ?? String(gesture.script_id);
+  return gesture.font_family === fontForScript(gesture.script_id)
+    ? `${gesture.text} (${script})`
+    : `${gesture.text} (${script} · ${fontLabel(gesture.font_family)})`;
+}
 
 export type FocusSibling = {
   id: number;
@@ -30,11 +50,29 @@ export type FocusContext = {
 
 export const FOCUS_TAG = 'focused_gesture';
 
-/** The instruction section of a focused chat (its gesture, notes and sibling scripts). */
+const drawn = (strokes: number) => (strokes > 0 ? `${strokes} saved strokes` : 'no strokes yet');
+
+/** The chat's font, and what its gesture has in the others, in one line. */
+function fontLine({ font_family, is_draft, variants }: FocusGesture): string {
+  const others = variants
+    .filter((variant) => variant.font_family !== font_family)
+    .map(
+      (variant) =>
+        `${fontLabel(variant.font_family)} (${variant.is_current ? 'shown to learners, ' : ''}${drawn(variant.strokes)})`
+    );
+  return [
+    `Font: ${fontLabel(font_family)}. Every font has its own strokes; trace this one's glyph.`,
+    others.length > 0 ? ` It also has: ${others.join(', ')}.` : '',
+    is_draft ? ' The gesture is a draft: learners do not see it yet.' : ''
+  ].join('');
+}
+
+/** The instruction section of a focused chat (its gesture, font, notes and sibling scripts). */
 export function focusInstructions({ gesture, script, siblings }: FocusContext): string {
   const lines = [
     `<${FOCUS_TAG} id="${gesture.id}" mention="${mentionToken(gesture)}">`,
-    `This chat is focused on one gesture: ${gesture.text} in ${script} (#${gesture.id}). Work on it alone: inspect, trace and propose only this gesture. The admin cannot mention other gestures here, and the tools refuse them.`
+    `This chat is focused on one gesture: ${gesture.text} in ${script} (#${gesture.id}). Work on it alone: inspect, trace and propose only this gesture. The admin cannot mention other gestures here, and the tools refuse them.`,
+    fontLine(gesture)
   ];
   const notes = gesture.agent_notes.trim();
   lines.push(
@@ -45,10 +83,7 @@ export function focusInstructions({ gesture, script, siblings }: FocusContext): 
   if (siblings.length > 0) {
     lines.push(
       'The same akṣara in other scripts (the admin can show you how one is written):',
-      ...siblings.map(
-        (s) =>
-          `- ${s.text} in ${s.script} (#${s.id}): ${s.strokes > 0 ? `${s.strokes} saved strokes` : 'no strokes yet'}`
-      )
+      ...siblings.map((s) => `- ${s.text} in ${s.script} (#${s.id}): ${drawn(s.strokes)}`)
     );
   }
   lines.push(`</${FOCUS_TAG}>`);

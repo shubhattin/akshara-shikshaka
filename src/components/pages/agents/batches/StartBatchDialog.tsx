@@ -4,6 +4,7 @@ import { useNavigate } from '@tanstack/react-router';
 import { SearchIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTRPC } from '~/api/client';
+import type { AppRouter } from '~/api/trpc_router';
 import {
   BATCH_PARALLELISM,
   BATCH_REFERENCE_META,
@@ -32,19 +33,176 @@ import { Skeleton } from '~/components/ui/skeleton';
 import { Spinner } from '~/components/ui/spinner';
 import { Textarea } from '~/components/ui/textarea';
 import { cn } from '~/lib/utils';
+import type { FontFamily } from '~/state/font_families';
+import {
+  fontAllowedForScript,
+  fontForScript,
+  fontLabel,
+  parseFontFamily
+} from '~/state/font_scripts';
 import { get_script_from_id, script_list_obj } from '~/state/lang_list';
+import type { inferRouterOutputs } from '@trpc/server';
 import { ModelPicker } from '../chat/ModelPicker';
 import { FilterSelect, type FilterOption } from '../gesture_hub/FilterSelect';
+import { FontPill } from '../gesture_hub/FontPill';
+import { batchFontChoice, batchFontHint, strokesInFont } from './batch_fonts';
 import { buildPickerLayout } from './batch_picker_groups';
+
+type PickerGesture =
+  inferRouterOutputs<AppRouter>['agents']['batch_picker_gestures']['gestures'][number];
 
 type StrokeFilter = 'empty' | 'saved' | 'all';
 
 const DEFAULT_SCRIPT = script_list_obj.Devanagari;
 const INITIAL_VISIBLE_LIMIT = 180;
 
+const scriptName = (id: number) => get_script_from_id(id) ?? String(id);
+
+/**
+ * The one font the batch draws, kept to those every selected gesture's script can use. With
+ * nothing selected yet it follows the script filter.
+ */
+function useBatchFont(all: PickerGesture[], selectedIds: number[], script: number | 'all') {
+  const [picked, setPicked] = useState<FontFamily | null>(null);
+  const scriptIds = useMemo(() => {
+    const selected = new Set(selectedIds);
+    const ofSelection = all.filter((g) => selected.has(g.id));
+    if (ofSelection.length > 0) return [...new Set(ofSelection.map((g) => g.script_id))];
+    return script === 'all' ? [...new Set(all.map((g) => g.script_id))] : [script];
+  }, [all, selectedIds, script]);
+  const { fonts, font } = useMemo(() => batchFontChoice(scriptIds, picked), [scriptIds, picked]);
+  const defaultFont = scriptIds.length === 1 ? fontForScript(scriptIds[0]!) : null;
+  return {
+    font,
+    setFont: setPicked,
+    options: fonts.map((value): FilterOption => ({
+      value,
+      label: `${fontLabel(value)}${value === defaultFont ? ' (default)' : ''}`
+    })),
+    hint: batchFontHint({ scriptIds, fonts, font, browsing: script, scriptName })
+  };
+}
+
+/** One gesture of the picker: its strokes in the batch's font, or that the font is new to it. */
+function PickerTile({
+  gesture,
+  font,
+  checked,
+  onToggle
+}: {
+  gesture: PickerGesture;
+  font: FontFamily | null;
+  checked: boolean;
+  onToggle: () => void;
+}) {
+  const { strokes, exists } = strokesInFont(gesture, font);
+  const usable = font !== null && fontAllowedForScript(font, gesture.script_id);
+  const label = `${gesture.text} (${scriptName(gesture.script_id)} #${gesture.id})`;
+  return (
+    <button
+      type="button"
+      aria-pressed={checked}
+      onClick={onToggle}
+      title={
+        usable && !exists
+          ? `${label} — accepting a proposal adds its ${fontLabel(font)} variant`
+          : label
+      }
+      className={cn(
+        'relative flex cursor-pointer flex-col items-center justify-center rounded-lg border px-1 py-1.5 transition-colors',
+        checked
+          ? 'border-primary bg-primary/12 text-foreground ring-1 ring-primary/50'
+          : 'border-border/60 bg-card text-foreground hover:bg-muted/60'
+      )}
+    >
+      {font && gesture.pending_proposal_fonts.includes(font) ? (
+        <span
+          title="Already has a pending batch proposal in this font"
+          className="absolute top-1 right-1 size-1.5 rounded-full bg-amber-500"
+        />
+      ) : null}
+      <span className="text-lg leading-tight font-medium">{gesture.text}</span>
+      <span
+        className={cn(
+          'text-[10px] tabular-nums',
+          usable && !exists ? 'text-primary/80' : 'text-muted-foreground'
+        )}
+      >
+        {strokes > 0 ? `${strokes} str` : exists ? 'empty' : usable ? 'new' : '–'}
+      </span>
+    </button>
+  );
+}
+
+/** How many gestures are picked, and picking or dropping them all. */
+function SelectionBar({
+  selected,
+  drawn,
+  visible,
+  onSelectVisible,
+  onClear
+}: {
+  selected: number;
+  /** Of those, the ones that have strokes in the batch's font already */
+  drawn: number;
+  visible: number;
+  onSelectVisible: () => void;
+  onClear: () => void;
+}) {
+  return (
+    <div className="flex items-center gap-2 text-xs text-muted-foreground">
+      <span>
+        <strong className="text-foreground tabular-nums">{selected}</strong> selected
+        {selected > MAX_BATCH_GESTURES ? ` (max ${MAX_BATCH_GESTURES})` : ''}
+        {drawn > 0 ? ` · ${drawn} already drawn` : ''}
+      </span>
+      <span className="flex-1" />
+      <Button size="xs" variant="outline" disabled={visible === 0} onClick={onSelectVisible}>
+        Select visible ({visible})
+      </Button>
+      {selected > 0 ? (
+        <Button size="xs" variant="ghost" onClick={onClear}>
+          Clear
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+/** The font every run draws, with why the choice is narrowed when it is. */
+function FontField({
+  font,
+  options,
+  hint,
+  onChange
+}: {
+  font: FontFamily | null;
+  options: FilterOption[];
+  hint: string | null;
+  onChange: (font: FontFamily | null) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <Label>Font</Label>
+      <FilterSelect
+        label="Font"
+        value={font ?? ''}
+        options={options}
+        onChange={(value) => onChange(parseFontFamily(value) ?? null)}
+        className="w-full"
+      />
+      {hint ? (
+        <p role="status" className="text-xs text-amber-700 dark:text-amber-300">
+          {hint}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 /**
  * Self-contained `+ New Batch` dialog with built-in gesture picker (Script, Category, Empty/Saved,
- * Search) and run settings.
+ * Search) and run settings. A batch draws one font: the picker counts strokes in it.
  */
 export function StartBatchDialog({
   open,
@@ -78,6 +236,8 @@ export function StartBatchDialog({
 
   const all = useMemo(() => picker_q.data?.gestures ?? [], [picker_q.data]);
 
+  const { font, setFont, options: fontOptions, hint } = useBatchFont(all, selectedIds, script);
+
   const inScript = useMemo(
     () => (script === 'all' ? all : all.filter((g) => g.script_id === script)),
     [all, script]
@@ -91,13 +251,15 @@ export function StartBatchDialog({
   const visible = useMemo(() => {
     const needle = search.trim().toLowerCase();
     return inCategory.filter((g) => {
-      if (strokeFilter === 'empty' && g.strokes > 0) return false;
-      if (strokeFilter === 'saved' && g.strokes === 0) return false;
+      const drawn = strokesInFont(g, font).strokes > 0;
+      if (strokeFilter === 'empty' && drawn) return false;
+      if (strokeFilter === 'saved' && !drawn) return false;
       if (!needle) return true;
-      const scriptLabel = get_script_from_id(g.script_id) ?? '';
-      return `${g.text} ${g.text_key} #${g.id} ${scriptLabel}`.toLowerCase().includes(needle);
+      return `${g.text} ${g.text_key} #${g.id} ${scriptName(g.script_id)}`
+        .toLowerCase()
+        .includes(needle);
     });
-  }, [inCategory, search, strokeFilter]);
+  }, [inCategory, search, strokeFilter, font]);
 
   const pickerLayout = useMemo(
     () =>
@@ -110,14 +272,25 @@ export function StartBatchDialog({
   );
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
-  const cappedIds = useMemo(() => selectedIds.slice(0, MAX_BATCH_GESTURES), [selectedIds]);
-  const deferredCappedIds = useDeferredValue(cappedIds);
+  const selectedDrawn = useMemo(
+    () => all.filter((g) => selectedSet.has(g.id) && strokesInFont(g, font).strokes > 0).length,
+    [all, selectedSet, font]
+  );
+  // deferred together: the font follows the selection
+  const coverageInput = useDeferredValue(
+    useMemo(
+      () => ({
+        gesture_ids: selectedIds.slice(0, MAX_BATCH_GESTURES),
+        font_family: font ?? undefined
+      }),
+      [selectedIds, font]
+    )
+  );
 
   const base_q = useQuery(
-    trpc.agents.batch_base_coverage.queryOptions(
-      { gesture_ids: deferredCappedIds },
-      { enabled: open && deferredCappedIds.length > 0 }
-    )
+    trpc.agents.batch_base_coverage.queryOptions(coverageInput, {
+      enabled: open && coverageInput.gesture_ids.length > 0 && !!coverageInput.font_family
+    })
   );
 
   const create_mut = useMutation(
@@ -142,7 +315,7 @@ export function StartBatchDialog({
       .sort((a, b) => a - b)
       .map((id) => ({
         value: String(id),
-        label: get_script_from_id(id) ?? String(id),
+        label: scriptName(id),
         count: all.filter((g) => g.script_id === id).length
       }))
   ];
@@ -161,7 +334,7 @@ export function StartBatchDialog({
     }
   ];
 
-  const emptyCount = inCategory.filter((g) => g.strokes === 0).length;
+  const emptyCount = inCategory.filter((g) => strokesInFont(g, font).strokes === 0).length;
   const savedCount = inCategory.length - emptyCount;
 
   const toggleOne = (id: number) =>
@@ -203,6 +376,10 @@ export function StartBatchDialog({
       toast.error(`A batch takes at most ${MAX_BATCH_GESTURES} gestures; select fewer.`);
       return;
     }
+    if (!font) {
+      toast.error('The selected gestures share no font; select fewer scripts.');
+      return;
+    }
     const trimmedPrompt = prompt.trim();
     if (!trimmedPrompt) {
       toast.error('The prompt cannot be empty.');
@@ -216,6 +393,7 @@ export function StartBatchDialog({
     );
     create_mut.mutate({
       gesture_ids: orderedGestureIds,
+      font_family: font,
       model,
       prompt: trimmedPrompt,
       reference,
@@ -280,7 +458,13 @@ export function StartBatchDialog({
                   <span className="ml-1 tabular-nums opacity-70">{option.count}</span>
                 </button>
               ))}
-              <div className="relative ml-auto min-w-32 flex-1 sm:max-w-44">
+              {font ? (
+                <span className="flex items-center gap-1 text-xs text-muted-foreground">
+                  in
+                  <FontPill font={font} />
+                </span>
+              ) : null}
+              <div className="relative ml-auto min-w-28 flex-1 sm:max-w-44">
                 <SearchIcon className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
                 <Input
                   value={search}
@@ -291,27 +475,13 @@ export function StartBatchDialog({
               </div>
             </div>
 
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <span>
-                <strong className="text-foreground tabular-nums">{selectedIds.length}</strong>{' '}
-                selected
-                {selectedIds.length > MAX_BATCH_GESTURES ? ` (max ${MAX_BATCH_GESTURES})` : ''}
-              </span>
-              <span className="flex-1" />
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={visible.length === 0}
-                onClick={selectVisible}
-              >
-                Select visible ({visible.length})
-              </Button>
-              {selectedIds.length > 0 ? (
-                <Button size="xs" variant="ghost" onClick={() => setSelectedIds([])}>
-                  Clear
-                </Button>
-              ) : null}
-            </div>
+            <SelectionBar
+              selected={selectedIds.length}
+              drawn={selectedDrawn}
+              visible={visible.length}
+              onSelectVisible={selectVisible}
+              onClear={() => setSelectedIds([])}
+            />
 
             <div className="min-h-48 flex-1 overflow-y-auto rounded-lg border border-border/60 bg-muted/20 p-2">
               {picker_q.isPending ? (
@@ -328,34 +498,15 @@ export function StartBatchDialog({
                 <div className="flex flex-col gap-3">
                   {pickerLayout.sections.map((section) => {
                     const showSectionHeading = pickerLayout.sections.length > 1;
-                    const renderTile = (g: (typeof visible)[number]) => {
-                      const checked = selectedSet.has(g.id);
-                      return (
-                        <button
-                          key={g.id}
-                          type="button"
-                          onClick={() => toggleOne(g.id)}
-                          title={`${g.text} (${get_script_from_id(g.script_id) ?? g.script_id} #${g.id})`}
-                          className={cn(
-                            'relative flex cursor-pointer flex-col items-center justify-center rounded-lg border px-1 py-1.5 transition-colors',
-                            checked
-                              ? 'border-primary bg-primary/12 text-foreground ring-1 ring-primary/50'
-                              : 'border-border/60 bg-card text-foreground hover:bg-muted/60'
-                          )}
-                        >
-                          {g.has_pending_proposal ? (
-                            <span
-                              title="Already has a pending batch proposal"
-                              className="absolute top-1 right-1 size-1.5 rounded-full bg-amber-500"
-                            />
-                          ) : null}
-                          <span className="text-lg leading-tight font-medium">{g.text}</span>
-                          <span className="text-[10px] text-muted-foreground tabular-nums">
-                            {g.strokes > 0 ? `${g.strokes} str` : 'empty'}
-                          </span>
-                        </button>
-                      );
-                    };
+                    const renderTile = (g: PickerGesture) => (
+                      <PickerTile
+                        key={g.id}
+                        gesture={g}
+                        font={font}
+                        checked={selectedSet.has(g.id)}
+                        onToggle={() => toggleOne(g.id)}
+                      />
+                    );
 
                     if (section.kind === 'grid') {
                       return (
@@ -400,7 +551,7 @@ export function StartBatchDialog({
                                 </span>
                                 {script === 'all' ? (
                                   <span className="text-[11px] text-muted-foreground">
-                                    · {get_script_from_id(group.script_id) ?? group.script_id}
+                                    · {scriptName(group.script_id)}
                                   </span>
                                 ) : null}
                                 <span className="ml-auto text-[11px] text-muted-foreground tabular-nums">
@@ -454,6 +605,8 @@ export function StartBatchDialog({
                 placeholder="e.g. Devanagari Guṇitākṣara क–च"
               />
             </div>
+
+            <FontField font={font} options={fontOptions} hint={hint} onChange={setFont} />
 
             <div className="flex flex-wrap items-center gap-3">
               <div className="flex flex-col gap-1.5">
@@ -521,6 +674,7 @@ export function StartBatchDialog({
             onClick={submit}
             disabled={
               create_mut.isPending ||
+              !font ||
               title.trim() === '' ||
               selectedIds.length === 0 ||
               selectedIds.length > MAX_BATCH_GESTURES

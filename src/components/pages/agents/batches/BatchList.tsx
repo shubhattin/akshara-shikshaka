@@ -14,6 +14,7 @@ import { cn } from '~/lib/utils';
 import { get_script_from_id } from '~/state/lang_list';
 import type { inferRouterOutputs } from '@trpc/server';
 import { FilterSelect, type FilterOption } from '../gesture_hub/FilterSelect';
+import { FontPill } from '../gesture_hub/FontPill';
 import { MobileHistoryButton } from '../sidebar/AgentsSidebar';
 import { timeAgo } from '../gesture_hub/time';
 import { useReviewDialog } from '../review/ReviewDialogContext';
@@ -171,7 +172,10 @@ function BatchCard({ batch, matched }: { batch: BatchRow; matched: ReadonlySet<n
         <span className="tabular-nums">
           {done}/{batch.total} done
         </span>
-        <span className="ml-auto">{timeAgo(batch.created_at)}</span>
+        <span className="ml-auto flex items-center gap-2">
+          {batch.font_family ? <FontPill font={batch.font_family} /> : null}
+          {timeAgo(batch.created_at)}
+        </span>
       </p>
     </li>
   );

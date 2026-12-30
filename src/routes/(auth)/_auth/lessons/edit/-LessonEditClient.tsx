@@ -97,6 +97,12 @@ export default function LessonEditClient({
     session.restart();
   };
 
+  /** What the editor holds is on the server, now at `revision` */
+  const syncRevision = (revision: number) => {
+    session.markSaved(revision);
+    refreshLesson(id, revision);
+  };
+
   const editor: LessonEditorLink = {
     lessonId: id,
     expectedRevision: Math.max(lesson.revision, session.held, applied),
@@ -162,10 +168,9 @@ export default function LessonEditClient({
             words={words}
             text_lesson_info={text_lesson_info}
             onDirtyChange={session.onDirtyChange}
-            onSaved={(revision) => {
-              session.markSaved(revision);
-              refreshLesson(id, revision);
-            }}
+            onSaved={syncRevision}
+            onImageRevisionSync={syncRevision}
+            onReloadLesson={() => void loadLatest()}
             focusedChats={focusedChats}
           />
         </JotaiProvider>

@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { useStoredValue } from '~/hooks/use_stored_value';
+import { ImageBatchList } from '../image_batches/ImageBatchList';
 import { WordBatchList } from '../word_batches/WordBatchList';
 import { BatchKindTabs } from './BatchKindTabs';
 import { batchTabOf, type BatchTab } from './batch_kind';
@@ -34,9 +35,7 @@ export function BatchesPage({
       }}
     />
   );
-  return tab === 'words' ? (
-    <WordBatchList kindTabs={kindTabs} />
-  ) : (
-    <BatchList kindTabs={kindTabs} />
-  );
+  if (tab === 'words') return <WordBatchList kindTabs={kindTabs} />;
+  if (tab === 'images') return <ImageBatchList kindTabs={kindTabs} />;
+  return <BatchList kindTabs={kindTabs} />;
 }

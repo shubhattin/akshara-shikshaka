@@ -304,6 +304,7 @@ export function ProposalWordRow({
   copies,
   disabled,
   extraBadges,
+  imageSlot,
   onEdit
 }: {
   row: ProposalRow;
@@ -314,6 +315,8 @@ export function ProposalWordRow({
   disabled: boolean;
   /** Shown after the row's own badges */
   extraBadges?: ReactNode;
+  /** The word's picture and its controls: at the right, or below on a narrow screen */
+  imageSlot?: ReactNode;
   onEdit: (edit: WordEdit) => void;
 }) {
   const errorId = useId();
@@ -321,6 +324,7 @@ export function ProposalWordRow({
     <li
       className={cn(
         'flex gap-2.5 rounded-lg border px-2.5 py-2 transition-colors',
+        imageSlot && 'max-sm:flex-wrap',
         row.picked ? 'border-primary/30 bg-primary/5' : 'border-border/60'
       )}
     >
@@ -378,6 +382,9 @@ export function ProposalWordRow({
           </p>
         ) : null}
       </div>
+      {imageSlot ? (
+        <div className="shrink-0 empty:hidden max-sm:basis-full max-sm:pl-6.5">{imageSlot}</div>
+      ) : null}
     </li>
   );
 }

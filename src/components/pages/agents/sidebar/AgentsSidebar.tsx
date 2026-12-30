@@ -5,6 +5,7 @@ import { Link, useParams } from '@tanstack/react-router';
 import {
   ArrowLeftIcon,
   BookOpenIcon,
+  ImageIcon,
   LayersIcon,
   MoreHorizontalIcon,
   PanelLeftIcon,
@@ -156,7 +157,7 @@ function ChatHistory({ onNavigate }: { onNavigate?: () => void }) {
   const trpc = useTRPC();
   const params = useParams({ strict: false });
   const queryClient = useQueryClient();
-  const { openNewBatch, openNewWordBatch, activeGestureId } = useReviewDialog();
+  const { openNewBatch, openNewWordBatch, openNewImageBatch, activeGestureId } = useReviewDialog();
 
   const chats_q = useQuery(
     trpc.agents.list_chats.queryOptions(undefined, {
@@ -176,6 +177,10 @@ function ChatHistory({ onNavigate }: { onNavigate?: () => void }) {
     void queryClient.invalidateQueries({ queryKey: trpc.agents.sidebar_gestures.queryKey() });
     void queryClient.invalidateQueries({ queryKey: trpc.agents.list_batches.queryKey() });
     void queryClient.invalidateQueries({ queryKey: trpc.agents.list_word_batches.queryKey() });
+    void queryClient.invalidateQueries({ queryKey: trpc.agents.list_image_batches.queryKey() });
+    void queryClient.invalidateQueries({
+      queryKey: trpc.agents.staged_image_queue_summary.queryKey()
+    });
   };
   const [search, setSearch] = useState('');
   const [renaming, setRenaming] = useState<ChatRef | null>(null);
@@ -248,7 +253,7 @@ function ChatHistory({ onNavigate }: { onNavigate?: () => void }) {
               <SparklesIcon />
               Batch
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-48">
+            <DropdownMenuContent align="end" className="w-52">
               <DropdownMenuItem
                 onClick={() => {
                   onNavigate?.();
@@ -266,6 +271,15 @@ function ChatHistory({ onNavigate }: { onNavigate?: () => void }) {
               >
                 <BookOpenIcon />
                 Find lesson words
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => {
+                  onNavigate?.();
+                  openNewImageBatch();
+                }}
+              >
+                <ImageIcon />
+                Generate word images
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>

@@ -28,3 +28,14 @@ export const invalidateProposals = (queryClient: QueryClient, trpc: TRPC, batchI
   queryClient.invalidateQueries({
     queryKey: trpc.agents.word_batch_proposals.queryKey({ batch_id: batchId })
   });
+
+/** After an image of the batch changed: its counts, the pictures on the board, and OpenAI's queue. */
+export function invalidateCoupledImages(queryClient: QueryClient, trpc: TRPC, batchId: number) {
+  void queryClient.invalidateQueries({
+    queryKey: trpc.agents.staged_image_queue_summary.queryKey()
+  });
+  return Promise.all([
+    invalidateWordBatch(queryClient, trpc, batchId),
+    invalidateProposals(queryClient, trpc, batchId)
+  ]);
+}

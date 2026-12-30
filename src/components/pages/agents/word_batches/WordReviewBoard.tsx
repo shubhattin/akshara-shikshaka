@@ -1,5 +1,14 @@
 import { useState } from 'react';
-import { CheckIcon, ExpandIcon, ImageIcon, StepForwardIcon, Volume2Icon } from 'lucide-react';
+import {
+  CheckIcon,
+  ExpandIcon,
+  FlowerIcon,
+  ImageIcon,
+  RecycleIcon,
+  StepForwardIcon,
+  Volume2Icon
+} from 'lucide-react';
+import { WORD_IMAGE_JOB_STATUS_META } from '~/agents/image_batch';
 import { Button } from '~/components/ui/button';
 import { Checkbox } from '~/components/ui/checkbox';
 import { Skeleton } from '~/components/ui/skeleton';
@@ -9,6 +18,8 @@ import { highlightAksharaClusters } from '~/util/akshara_matcher';
 import type { ProposalRow } from '../word/proposal_words';
 import { blockedReason, wordCount } from '../word/review_controls';
 import { ConfirmDialog } from './ConfirmDialog';
+import type { ImageSlot } from './coupled_image';
+import { CoupledImageThumb, ImageStatusDot } from './CoupledImageThumb';
 import type { BulkAcceptTarget, WordBatchActions } from './use_word_batch_actions';
 import { ConflictBadge, CostTag, OverlapBadge, RevisingBadge } from './WordItemBadges';
 import type { WordBatchDetail, WordBatchItem, WordBatchProposal } from './word_batch_queries';
@@ -30,21 +41,86 @@ function acceptBlocked({ row, item, review }: BoardEntry): string | null {
   return blockedReason(review.plan);
 }
 
+/** Why there is no picture to show, for the frame's tooltip. */
+function frameTitle(slot: ImageSlot): string | undefined {
+  switch (slot.kind) {
+    case 'active': {
+      const { label, hint } = WORD_IMAGE_JOB_STATUS_META[slot.image.status];
+      return `${label}: ${hint}`;
+    }
+    case 'failed':
+      return `Failed: ${slot.image.error ?? WORD_IMAGE_JOB_STATUS_META.failed.hint}`;
+    case 'plaque':
+      return 'A $0 lotus plaque of the letter is drawn when it is accepted';
+    case 'reuse':
+      return `Reuses the image of ${slot.lessonText}`;
+    case 'kept':
+      return 'Keeps the image it has in the lesson';
+    default:
+      return undefined;
+  }
+}
+
+function FrameIcon({ slot }: { slot: ImageSlot }) {
+  switch (slot.kind) {
+    case 'active':
+    case 'failed':
+      return <ImageStatusDot status={slot.image.status} />;
+    case 'plaque':
+      return <FlowerIcon className="size-3.5" aria-label="Lotus plaque" />;
+    case 'reuse':
+      return <RecycleIcon className="size-3.5" aria-label="Reuses an image" />;
+    case 'kept':
+      return <ImageIcon className="size-3.5" aria-label="Has an image" />;
+    default:
+      return null;
+  }
+}
+
+/** What the word's picture is, in the 32×32 before the word. */
+function WordImage({ slot }: { slot: ImageSlot }) {
+  return slot.kind === 'ready' ? (
+    <CoupledImageThumb
+      image={slot.image}
+      size={32}
+      className={cn(
+        'size-8 shrink-0 rounded-md ring-1 ring-foreground/10',
+        !slot.included && 'opacity-40'
+      )}
+    />
+  ) : (
+    <span
+      title={frameTitle(slot)}
+      className="grid size-8 shrink-0 place-items-center rounded-md border border-dashed border-border/70 text-muted-foreground"
+    >
+      <FrameIcon slot={slot} />
+    </span>
+  );
+}
+
 function WordLine({
   row,
   lessonText,
-  reuse
+  reuse,
+  slot
 }: {
   row: ProposalRow;
   lessonText: string;
   reuse: boolean;
+  /** Left out when the batch makes no pictures */
+  slot?: ImageSlot;
 }) {
   const media = reuse && !row.in_lesson ? row.reusable : null;
   return (
     <li
       title={row.in_lesson ? `${row.word}: already in the lesson` : undefined}
-      className={cn('flex min-w-0 items-baseline gap-2', row.in_lesson && 'opacity-60')}
+      className={cn(
+        'flex min-w-0 gap-2',
+        slot ? 'items-center' : 'items-baseline',
+        row.in_lesson && 'opacity-60'
+      )}
     >
+      {slot ? <WordImage slot={slot} /> : null}
       <span className="max-w-[60%] shrink-0 truncate py-0.5 text-base leading-snug font-medium">
         {highlightAksharaClusters(row.word, lessonText).map((part, index) => (
           <span key={index} className={cn(part.highlighted && 'text-primary')}>
@@ -61,7 +137,7 @@ function WordLine({
           title={`Reuses the ${[media.image && 'image', media.audio && 'audio'].filter(Boolean).join(' and ')} of ${row.item.cross_lesson_match?.lesson_text ?? 'another lesson'}`}
           className="flex shrink-0 gap-0.5 self-center text-muted-foreground"
         >
-          {media.image ? <ImageIcon className="size-3" aria-label="Has an image" /> : null}
+          {media.image && !slot ? <ImageIcon className="size-3" aria-label="Has an image" /> : null}
           {media.audio ? <Volume2Icon className="size-3" aria-label="Has audio" /> : null}
         </span>
       ) : null}
@@ -117,6 +193,7 @@ function CardActions({
 function LessonCard({
   entry,
   reuse,
+  withImages,
   overlaps,
   selected,
   pending,
@@ -128,6 +205,8 @@ function LessonCard({
 }: {
   entry: BoardEntry;
   reuse: boolean;
+  /** The batch makes pictures with its words */
+  withImages: boolean;
   overlaps: ReturnType<typeof siblingOverlaps>;
   selected: boolean;
   pending: ReturnType<WordBatchActions['pendingOf']>;
@@ -141,6 +220,7 @@ function LessonCard({
   const recommended = review.rows.filter((word) => word.item.recommended);
   const extra = review.rows.length - recommended.length;
   const text = row.lesson_text;
+  const showImages = withImages || row.coupled_images.length > 0;
   const hasBadges = item.chat_streaming || item.revision_conflict || overlaps.length > 0;
   return (
     <li
@@ -181,10 +261,20 @@ function LessonCard({
       {recommended.length > 0 ? (
         <ul
           aria-label={`Recommended words for ${text}`}
-          className={cn('flex flex-col gap-0.5', item.chat_streaming && 'opacity-50')}
+          className={cn(
+            'flex flex-col',
+            showImages ? 'gap-1' : 'gap-0.5',
+            item.chat_streaming && 'opacity-50'
+          )}
         >
           {recommended.map((word) => (
-            <WordLine key={word.index} row={word} lessonText={text} reuse={reuse} />
+            <WordLine
+              key={word.index}
+              row={word}
+              lessonText={text}
+              reuse={reuse}
+              slot={showImages ? review.slots[word.index] : undefined}
+            />
           ))}
         </ul>
       ) : (
@@ -268,9 +358,10 @@ export function WordReviewBoard({
   const [picked, setPicked] = useState<ReadonlySet<number>>(new Set());
   const [confirm, setConfirm] = useState<Confirm | null>(null);
 
+  const reuse = config.reuse_cross_lesson_media;
   const entries = rows.flatMap((row): BoardEntry[] => {
     const item = itemOf(row.id);
-    return item ? [{ row, item, review: reviewPlan(row, config.apply_mode) }] : [];
+    return item ? [{ row, item, review: reviewPlan(row, config.apply_mode, {}, { reuse }) }] : [];
   });
   const [first] = entries;
   if (!first) {
@@ -293,7 +384,7 @@ export function WordReviewBoard({
   const { bulk } = actions;
 
   const acceptOne = ({ row, review }: BoardEntry) =>
-    actions.accept(row, review, { reuseMedia: config.reuse_cross_lesson_media });
+    actions.accept(row, review, { reuseMedia: reuse });
   const acceptMany = async (items: readonly BulkAcceptTarget[]) => {
     const accepted = new Set(await actions.acceptAll(items));
     // what is left stays selected, to look at
@@ -361,7 +452,8 @@ export function WordReviewBoard({
             <LessonCard
               key={id}
               entry={entry}
-              reuse={config.reuse_cross_lesson_media}
+              reuse={reuse}
+              withImages={config.image_mode === 'on_proposal'}
               overlaps={siblingOverlaps(entry.row.proposal.words, isWaiting)}
               selected={picked.has(id)}
               pending={actions.pendingOf(id)}

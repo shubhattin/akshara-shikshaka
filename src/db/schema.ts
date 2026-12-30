@@ -27,8 +27,15 @@ import type { AgentMessageMetadata, AgentUIMessage } from '~/agents/ui_message';
 import type { RevisionSource } from '~/agents/gesture_review';
 import type { BatchItemStatus, BatchReference, BatchReuseConfig } from '~/agents/batch';
 import type { ProposedGesture } from '~/agents/gesture_creator/schemas';
+import type {
+  ImageBatchConfig,
+  ImageTransport,
+  OpenAiBatchStatus,
+  WordImageJobStatus
+} from '~/agents/image_batch';
 import type { BatchKind, WordBatchConfig } from '~/agents/word_batch';
 import type { ProposeLessonWordsOutput } from '~/agents/word_creator/schemas';
+import type { OPENAI_BATCH_IMAGE_MODEL } from '~/effect/openai_batch';
 
 /** One akṣara of one script. Its strokes and glyph live in `text_gesture_variants`, one per font. */
 export const text_gestures = pgTable(
@@ -449,8 +456,9 @@ export const agent_chat_lessons = pgTable(
 );
 
 /**
- * A mass run of a creator agent, queued through QStash: one focused chat per gesture
- * (`agent_batch_items`) or per lesson (`word_batch_items`), depending on `kind`.
+ * A mass run, queued through QStash: one focused chat of a creator agent per gesture
+ * (`agent_batch_items`) or per lesson (`word_batch_items`), or one generated picture per lesson word
+ * (`word_image_jobs`), depending on `kind`.
  */
 export const agent_batches = pgTable('agent_batches', {
   id: serial().primaryKey(),
@@ -459,18 +467,24 @@ export const agent_batches = pgTable('agent_batches', {
   title: text().notNull().default(''),
   /** Better Auth user id of the admin who started it. */
   user_id: text().notNull(),
-  model: text().notNull().$type<AgentModelId>(),
-  /** The first message of every run's chat. */
+  /** The agents' model, or the image model of an image batch. */
+  model: text().notNull().$type<AgentModelId | typeof OPENAI_BATCH_IMAGE_MODEL>(),
+  /** The first message of every run's chat; empty for image batches (each job has its own). */
   prompt: text().notNull(),
   reference: text().notNull().default('none').$type<BatchReference>(),
   /** The font every run draws; null only for older batches whose items mixed fonts. */
   font_family: text().$type<FontFamily>(),
   /** Optional part-reuse settings (base reuse, sign transfer, donor preferences). */
   reuse_config: jsonb().$type<BatchReuseConfig>(),
-  /** Word batches: a run's recommended words are saved to the lesson without a review. */
+  /**
+   * Word batches: a run's recommended words are saved to the lesson without a review. Image
+   * batches: so is each picture to its word.
+   */
   auto_accept: boolean().notNull().default(false),
-  /** Word batches: how accepted words are saved; null for gesture batches. */
+  /** Word batches: how accepted words are saved; null for the other kinds. */
   word_config: jsonb().$type<WordBatchConfig>(),
+  /** Image batches: how the pictures are made; null for the other kinds. */
+  image_config: jsonb().$type<ImageBatchConfig>(),
   parallelism: smallint().notNull(),
   /** No run starts once the batch has cost this much (USD). */
   budget_usd: real(),
@@ -566,6 +580,116 @@ export const word_batch_items = pgTable(
     unique('word_batch_items_batch_lesson_unique').on(table.batch_id, table.text_lesson_id),
     index('word_batch_items_lesson_idx').on(table.text_lesson_id),
     index('word_batch_items_batch_status_idx').on(table.batch_id, table.status)
+  ]
+);
+
+/**
+ * One batch sent to OpenAI's Batch API: up to 40 of the staged `word_image_jobs`, of any image or
+ * word batch. The row is written before the batch is sent, so none is ever paid for unrecorded.
+ */
+export const openai_batches = pgTable(
+  'openai_batches',
+  {
+    /** Ours; OpenAI keeps it as the batch's `akshara_local_batch_id` metadata. */
+    id: text().primaryKey(),
+    /** OpenAI's; null until it accepted the batch. */
+    openai_batch_id: text().unique(),
+    input_file_id: text(),
+    output_file_id: text(),
+    error_file_id: text(),
+    /** OpenAI's status. A final one is stored only once the batch's results are saved. */
+    status: text().notNull().default('submitting').$type<OpenAiBatchStatus>(),
+    request_count: integer().notNull().default(0),
+    completed_count: integer().notNull().default(0),
+    failed_count: integer().notNull().default(0),
+    /** Polls done so far. */
+    poll_attempt: smallint().notNull().default(0),
+    /** When the next poll is due; one long overdue was lost, and is scheduled again. */
+    next_poll_at: timestamp({ withTimezone: true }),
+    error: text(),
+    created_at: timestamp({ withTimezone: true }).notNull().defaultNow(),
+    updated_at: timestamp({ withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+    finished_at: timestamp({ withTimezone: true })
+  },
+  (table) => [index('openai_batches_status_idx').on(table.status)]
+);
+
+/**
+ * One picture to generate for one word: of an image batch (`batch_id`), of a word batch's proposal
+ * (`word_batch_item_id`, whose word may not be saved yet), or of a single word (neither).
+ */
+export const word_image_jobs = pgTable(
+  'word_image_jobs',
+  {
+    id: serial().primaryKey(),
+    /** The image batch; null for the others. */
+    batch_id: integer().references(() => agent_batches.id, { onDelete: 'cascade' }),
+    /** The word batch item whose proposal the word is from. */
+    word_batch_item_id: integer().references(() => word_batch_items.id, { onDelete: 'set null' }),
+    /** That proposal's `word_batch_items.tool_call_id`: the item may hold a newer one by now. */
+    proposal_tool_call_id: text(),
+    text_lesson_id: integer().references(() => text_lessons.id, { onDelete: 'set null' }),
+    /** Null while the word is only proposed, or once it is deleted. */
+    word_id: integer().references(() => text_lesson_words.id, { onDelete: 'set null' }),
+    lang_id: smallint().notNull(),
+    word_script_id: smallint().notNull(),
+    /** The word when the job was made (NFC, trimmed). */
+    word_snapshot: text().notNull(),
+    text_en_snapshot: text().notNull(),
+    prompt_snapshot: text().notNull(),
+    /** The picture made (or reused); null again once it is rejected. */
+    image_asset_id: integer().references(() => image_assets.id, { onDelete: 'set null' }),
+    /** The picture the word had before this one was applied, to go back to. */
+    replaced_image_id: integer().references(() => image_assets.id, { onDelete: 'set null' }),
+    /**
+     * The picture the word had when the job was (re)started or given its word: another one by the
+     * time this one is done was chosen meanwhile, and is not replaced without a review. No foreign
+     * key: only compared.
+     */
+    initial_image_id: integer(),
+    transport: text().notNull().default('openai_batch').$type<ImageTransport>(),
+    openai_batch_local_id: text().references(() => openai_batches.id, { onDelete: 'set null' }),
+    /** Save the picture to the word without a review. */
+    auto_apply: boolean().notNull().default(false),
+    status: text().notNull().default('staged').$type<WordImageJobStatus>(),
+    /** Instant generation attempts (QStash retries). */
+    attempts: smallint().notNull().default(0),
+    qstash_message_id: text(),
+    /** USD all pictures generated for this job cost, roughly; 0 for a reused one. */
+    cost: real().notNull().default(0),
+    error_code: text(),
+    /** Why it failed, or why a finished picture was not applied. */
+    error: text(),
+    started_at: timestamp({ withTimezone: true }),
+    finished_at: timestamp({ withTimezone: true }),
+    reviewed_by: text(),
+    reviewed_at: timestamp({ withTimezone: true }),
+    created_at: timestamp({ withTimezone: true }).notNull().defaultNow(),
+    updated_at: timestamp({ withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date())
+  },
+  (table) => [
+    index('word_image_jobs_batch_status_idx').on(table.batch_id, table.status),
+    index('word_image_jobs_word_batch_item_idx').on(table.word_batch_item_id),
+    index('word_image_jobs_openai_batch_idx').on(table.openai_batch_local_id),
+    index('word_image_jobs_word_idx').on(table.word_id),
+    index('word_image_jobs_status_idx').on(table.status),
+    // at most one picture on its way per word (`ACTIVE_IMAGE_JOB_STATUSES`)
+    uniqueIndex('word_image_jobs_one_active_word_idx')
+      .on(table.word_id)
+      .where(
+        sql`${table.word_id} is not null and ${table.status} in ('staged', 'queued', 'submitted', 'processing')`
+      ),
+    uniqueIndex('word_image_jobs_one_active_proposal_word_idx')
+      .on(table.word_batch_item_id, table.word_snapshot)
+      .where(
+        sql`${table.word_batch_item_id} is not null and ${table.word_id} is null and ${table.status} in ('staged', 'queued', 'submitted', 'processing')`
+      )
   ]
 );
 
@@ -726,10 +850,49 @@ export const agentMessagesRelations = relations(agent_messages, ({ one }) => ({
 }));
 
 export const agentBatchesRelations = relations(agent_batches, ({ many }) => ({
-  word_items: many(word_batch_items)
+  word_items: many(word_batch_items),
+  image_jobs: many(word_image_jobs)
 }));
 
-export const wordBatchItemsRelations = relations(word_batch_items, ({ one }) => ({
+export const openaiBatchesRelations = relations(openai_batches, ({ many }) => ({
+  jobs: many(word_image_jobs)
+}));
+
+export const wordImageJobsRelations = relations(word_image_jobs, ({ one }) => ({
+  batch: one(agent_batches, {
+    fields: [word_image_jobs.batch_id],
+    references: [agent_batches.id]
+  }),
+  word_batch_item: one(word_batch_items, {
+    fields: [word_image_jobs.word_batch_item_id],
+    references: [word_batch_items.id]
+  }),
+  openai_batch: one(openai_batches, {
+    fields: [word_image_jobs.openai_batch_local_id],
+    references: [openai_batches.id]
+  }),
+  lesson: one(text_lessons, {
+    fields: [word_image_jobs.text_lesson_id],
+    references: [text_lessons.id]
+  }),
+  word: one(text_lesson_words, {
+    fields: [word_image_jobs.word_id],
+    references: [text_lesson_words.id]
+  }),
+  image: one(image_assets, {
+    fields: [word_image_jobs.image_asset_id],
+    references: [image_assets.id],
+    relationName: 'image'
+  }),
+  replaced_image: one(image_assets, {
+    fields: [word_image_jobs.replaced_image_id],
+    references: [image_assets.id],
+    relationName: 'replaced_image'
+  })
+}));
+
+export const wordBatchItemsRelations = relations(word_batch_items, ({ one, many }) => ({
+  image_jobs: many(word_image_jobs),
   batch: one(agent_batches, {
     fields: [word_batch_items.batch_id],
     references: [agent_batches.id]

@@ -22,6 +22,7 @@ import { agent_model_id_schema, coerceAgentModelId, type AgentModelId } from '~/
 import type { AgentUIMessage } from '~/agents/ui_message';
 import {
   DEFAULT_WORD_BATCH_CONFIG,
+  word_batch_config_schema,
   type CreateWordBatchInput,
   type WordBatchAcceptWord,
   type WordBatchApplyMode,
@@ -45,6 +46,7 @@ import {
   prepareLessonWords,
   refreshLessonCache,
   saveWordsToLockedLesson,
+  type AppliedLessonWord,
   type NewLessonWord
 } from './apply_lesson_words';
 import {
@@ -65,7 +67,22 @@ import {
   selectImageKeys
 } from './chat_store';
 import { chatCost } from './cost';
+import {
+  addImageSummaries,
+  cancelUnsentCoupledJobs,
+  coupledImagesOf,
+  coupledImageSummaries,
+  dropCoupledJobs,
+  lockCoupledJobs,
+  pickReadyImages,
+  queueAcceptedWordImages,
+  queueProposalImages,
+  rejectCoupledJobs,
+  settleCoupledJobs
+} from './coupled_images';
 import { deleteImagesQuietly } from './image_attachments';
+import { discardImageAssets } from './image_job_assets';
+import { healImageQueueInBackground } from './image_openai_batches';
 import { crossLessonMatch, loadFocusLesson, selectCrossLessonWords } from './lessons';
 import { startAgentTurn } from './run_turn';
 import { wordBatchHooks, type ResolvePlaqueAsset, type WordBatchHooks } from './word_batch_hooks';
@@ -109,8 +126,9 @@ const updateItem = (itemId: number, set: Partial<typeof word_batch_items.$inferI
     client.update(word_batch_items).set(set).where(eq(word_batch_items.id, itemId))
   );
 
+/** Parsed, as batches from before a setting have none stored for it. */
 const configOf = (batch: Pick<Batch, 'word_config'>): WordBatchConfig =>
-  batch.word_config ?? DEFAULT_WORD_BATCH_CONFIG;
+  word_batch_config_schema.parse(batch.word_config ?? {});
 
 const staleBefore = () => new Date(Date.now() - STALE_RUN_MS);
 
@@ -375,6 +393,11 @@ const createLessonChat = (input: {
     title: input.title
   });
 
+type AutoAcceptOutcome =
+  | { status: 'proposed' }
+  | { status: 'applied'; words: readonly AppliedLessonWord[] };
+const STILL_PROPOSED = { status: 'proposed' as const };
+
 /**
  * Save a finished run's recommended words. The proposal is on the board already, so whatever goes
  * wrong here (the lesson was edited meanwhile, the save failed) just leaves it there to review.
@@ -386,23 +409,51 @@ const autoAccept = Effect.fn('word_batches.auto_accept')(function* (
   hooks: WordBatchHooks
 ) {
   const words = recommendedWords(proposal, configOf(batch).apply_mode);
-  if (!batch.auto_accept || words.length === 0) return 'proposed' as const;
+  if (!batch.auto_accept || words.length === 0) return STILL_PROPOSED;
   return yield* Effect.gen(function* () {
     // nothing is saved for a batch cancelled while this run went on
-    if ((yield* findBatch(batch.id)).cancelled_at) return 'proposed' as const;
-    yield* acceptWordBatchItem({
+    if ((yield* findBatch(batch.id)).cancelled_at) return STILL_PROPOSED;
+    // Omit `words` so `acceptWordBatchItem` uses `recommendedWords` and preserves existing meanings on Replace.
+    const accepted = yield* acceptWordBatchItem({
       itemId,
       userId: batch.user_id,
-      words,
       resolvePlaqueAsset: hooks.resolvePlaqueAsset
     });
-    return 'applied' as const;
+    return { status: 'applied' as const, words: accepted.words };
   }).pipe(
     Effect.catch((error) =>
       (error._tag === 'ConflictError' || error._tag === 'BadRequestError'
         ? Effect.void
         : reportSwallowedEffect(error, 'word_batch.auto_accept', { item_id: itemId })
-      ).pipe(Effect.as('proposed' as const))
+      ).pipe(Effect.as(STILL_PROPOSED))
+    )
+  );
+});
+
+/**
+ * Have pictures made for a run's words: those just saved to the lesson, or those of the proposal
+ * now waiting for a review. The proposal is safe already, so a failure here never costs it.
+ */
+const queueRunImages = Effect.fn('word_batches.queue_images')(function* (
+  batch: Batch,
+  item: Pick<Item, 'id' | 'text_lesson_id'>,
+  found: { proposal: ProposeLessonWordsOutput; toolCallId: string },
+  outcome: AutoAcceptOutcome
+) {
+  const config = configOf(batch);
+  if (config.image_mode !== 'on_proposal') return;
+  yield* (
+    outcome.status === 'applied'
+      ? queueAcceptedWordImages({
+          item,
+          ...found,
+          words: outcome.words,
+          transport: config.image_transport
+        })
+      : queueProposalImages({ batchId: batch.id, item, ...found, config })
+  ).pipe(
+    Effect.catch((error) =>
+      reportSwallowedEffect(error, 'word_batch.queue_images', { item_id: item.id })
     )
   );
 });
@@ -459,7 +510,9 @@ export const runWordBatchItem = Effect.fn('word_batches.run_item')(function* (
         tool_call_id: found.toolCallId,
         based_on_revision: lesson.revision
       });
-      return { ...proposed, status: yield* autoAccept(batch, item.id, found.proposal, hooks) };
+      const outcome = yield* autoAccept(batch, item.id, found.proposal, hooks);
+      yield* queueRunImages(batch, item, found, outcome);
+      return { ...proposed, status: outcome.status };
     });
     if (made) return yield* propose(made, 0);
 
@@ -592,8 +645,8 @@ const wordsWithPlaques = Effect.fn('word_batches.resolve_plaques')(function* (
 
 /**
  * Save an item's words to its lesson and settle the board, all in one transaction: the lesson's
- * words and revision, the chat's link, this item, and the lesson's other waiting proposals. Refused
- * when the lesson was edited since the run, unless forced.
+ * words and revision, the chat's link, this item with the pictures made for it, and the lesson's
+ * other waiting proposals. Refused when the lesson was edited since the run, unless forced.
  */
 export const acceptWordBatchItem = Effect.fn('word_batches.accept')(function* (
   input: AcceptWordBatchItemInput
@@ -638,8 +691,9 @@ export const acceptWordBatchItem = Effect.fn('word_batches.accept')(function* (
   if (refused) return yield* Effect.fail(refused);
 
   // pictures first: no lock is held while they are drawn and uploaded
+  const picks = input.words ?? recommendedWords(row.proposal, mode);
   const words = yield* wordsWithPlaques(
-    input.words ?? recommendedWords(row.proposal, mode),
+    picks,
     row.lesson_text,
     input.resolvePlaqueAsset ?? wordBatchHooks.resolvePlaqueAsset
   );
@@ -663,8 +717,13 @@ export const acceptWordBatchItem = Effect.fn('word_batches.accept')(function* (
       expected
     );
     if (error) return { ok: false as const, error };
-    return await saveWordsToLockedLesson(tx, lesson, {
-      words,
+    const jobs = await lockCoupledJobs(tx, [input.itemId]);
+    const images = pickReadyImages(jobs, words, picks, item.tool_call_id);
+    const saved = await saveWordsToLockedLesson(tx, lesson, {
+      words: words.map((word, index) => ({
+        ...word,
+        image_id: images[index]?.assetId ?? word.image_id
+      })),
       mode,
       reuseCrossLessonMedia: input.reuseCrossLessonMedia ?? config.reuse_cross_lesson_media,
       // Bulk & auto-accept don't send explicit edits: keep existing hand-written meanings on Replace.
@@ -673,10 +732,30 @@ export const acceptWordBatchItem = Effect.fn('word_batches.accept')(function* (
       userId: input.userId,
       batchItemId: input.itemId
     });
+    if (!saved.ok) return saved;
+    const coupled = await settleCoupledJobs(tx, {
+      jobs,
+      accepted: words.map((word, index) => ({
+        word,
+        pick: picks[index] ?? {},
+        image: images[index] ?? null
+      })),
+      saved: saved.result.words,
+      toolCallId: item.tool_call_id,
+      userId: input.userId
+    });
+    return { ok: true as const, result: { ...saved.result, words: coupled.words }, coupled };
   });
   if (!outcome.ok) return yield* Effect.fail(outcome.error);
   yield* refreshLessonCache(lessonId);
-  return { item_id: input.itemId, ...outcome.result };
+  yield* discardImageAssets(outcome.coupled.discardAssetIds);
+  return {
+    item_id: input.itemId,
+    ...outcome.result,
+    /** Pictures made for the words: saved with them, and still being made for them */
+    attached_images: outcome.coupled.attached,
+    pending_images: outcome.coupled.pending
+  };
 });
 
 type NotAccepted = { item_id: number; reason: string };
@@ -746,22 +825,25 @@ export const bulkAcceptWordBatchItems = Effect.fn('word_batches.bulk_accept')(fu
   return { accepted, skipped, conflicts };
 });
 
-/** Keep the proposal (in the item and its chat) without saving it. */
+/** Keep the proposal (in the item and its chat) without saving it; the pictures made for it go. */
 export const rejectWordBatchItem = Effect.fn('word_batches.reject')(function* (input: {
   itemId: number;
   userId: string;
 }) {
-  const [rejected] = yield* dbRun('word_batches.reject', (client) =>
-    client
+  const discardAssetIds = yield* dbTransaction('word_batches.reject', async (tx) => {
+    const [rejected] = await tx
       .update(word_batch_items)
       .set({ status: 'rejected', reviewed_by: input.userId, reviewed_at: new Date() })
       .where(and(eq(word_batch_items.id, input.itemId), eq(word_batch_items.status, 'proposed')))
-      .returning({ id: word_batch_items.id })
-  );
-  if (!rejected) {
+      .returning({ id: word_batch_items.id });
+    if (!rejected) return null;
+    return await rejectCoupledJobs(tx, { itemIds: [rejected.id], userId: input.userId });
+  });
+  if (!discardAssetIds) {
     yield* findItem(input.itemId);
     return yield* Effect.fail(BadRequestError.make({ message: 'Nothing to reject here' }));
   }
+  yield* discardImageAssets(discardAssetIds);
   return { rejected: true as const };
 });
 
@@ -932,6 +1014,7 @@ export const cancelWordBatch = Effect.fn('word_batches.cancel')(function* (batch
       .update(word_batch_items)
       .set({ status: 'cancelled', error: 'The batch was cancelled', finished_at: new Date() })
       .where(and(eq(word_batch_items.batch_id, batchId), eq(word_batch_items.status, 'queued')));
+    await cancelUnsentCoupledJobs(tx, batchId);
     return await tx
       .select({ chat_id: word_batch_items.chat_id })
       .from(word_batch_items)
@@ -950,11 +1033,15 @@ export const cancelWordBatch = Effect.fn('word_batches.cancel')(function* (batch
 
 /** Delete a settled batch with its items and their run chats (applied words stay). */
 export const deleteWordBatch = Effect.fn('word_batches.delete')(function* (batchId: number) {
-  yield* findBatch(batchId);
+  const batch = yield* findBatch(batchId);
   const outcome = yield* dbTransaction('word_batches.delete', async (tx) => {
     // locked, so no re-run queues an item in between
     const items = await tx
-      .select({ status: word_batch_items.status, chat_id: word_batch_items.chat_id })
+      .select({
+        status: word_batch_items.status,
+        chat_id: word_batch_items.chat_id,
+        id: word_batch_items.id
+      })
       .from(word_batch_items)
       .where(eq(word_batch_items.batch_id, batchId))
       .for('update');
@@ -967,9 +1054,13 @@ export const deleteWordBatch = Effect.fn('word_batches.delete')(function* (batch
       chatIds.length === 0
         ? []
         : await selectImageKeys(tx, inArray(agent_messages.chat_id, chatIds));
+    const discardAssetIds = await dropCoupledJobs(tx, {
+      itemIds: items.map(({ id }) => id),
+      userId: batch.user_id
+    });
     await tx.delete(agent_batches).where(eq(agent_batches.id, batchId));
     if (chatIds.length > 0) await tx.delete(agent_chats).where(inArray(agent_chats.id, chatIds));
-    return { ok: true as const, imageKeys };
+    return { ok: true as const, imageKeys, discardAssetIds };
   });
   if (!outcome.ok) {
     return yield* Effect.fail(
@@ -977,6 +1068,7 @@ export const deleteWordBatch = Effect.fn('word_batches.delete')(function* (batch
     );
   }
   yield* deleteImagesQuietly(outcome.imageKeys);
+  yield* discardImageAssets(outcome.discardAssetIds);
   return { deleted: true as const };
 });
 
@@ -1094,14 +1186,23 @@ export const listWordBatches = Effect.fn('word_batches.list')(function* () {
             .where(inArray(word_batch_items.batch_id, batchIds))
             .orderBy(asc(word_batch_items.id))
         );
+  const imagesOf = yield* coupledImageSummaries(batchIds);
   const itemsByBatch = groupBy(itemRows, ({ batch_id }) => batch_id);
   const names = yield* userNames([...new Set(rows.map(({ user_id }) => user_id))]);
-  return rows.map((row) => ({
-    ...row,
-    word_config: configOf(row),
-    user_name: names.get(row.user_id) ?? null,
-    items: (itemsByBatch.get(row.id) ?? []).map(({ batch_id: _batch, ...item }) => item)
-  }));
+  return rows.map((row) => {
+    const items = (itemsByBatch.get(row.id) ?? []).map(({ batch_id: _batch, ...item }) => ({
+      ...item,
+      image_summary: imagesOf(item.id)
+    }));
+    return {
+      ...row,
+      word_config: configOf(row),
+      user_name: names.get(row.user_id) ?? null,
+      /** Pictures made for the proposed words, over all items */
+      image_summary: addImageSummaries(items.map(({ image_summary }) => image_summary)),
+      items
+    };
+  });
 });
 
 const nfc = (word: string) => word.trim().normalize('NFC');
@@ -1252,11 +1353,19 @@ export const listWordBatchProposals = Effect.fn('word_batches.list_proposals')(f
   const wanted = input.itemIds ? new Set(input.itemIds) : null;
   const items = wanted ? all.filter(({ id }) => wanted.has(id)) : waiting;
   const live = new Map((yield* withLiveWords(items, waiting)).map((item) => [item.id, item]));
+  const imagesOf = yield* coupledImagesOf(items.map(({ id }) => id));
   return items.flatMap((item) => {
     const words = live.get(item.id);
-    return words
-      ? [{ ...item, proposal: words.proposal, existing_words: words.existing_words }]
-      : [];
+    if (!words) return [];
+    return [
+      {
+        ...item,
+        proposal: words.proposal,
+        existing_words: words.existing_words,
+        /** Pictures made for the item's words, newest first: a word may have several */
+        coupled_images: imagesOf(item.id)
+      }
+    ];
   });
 });
 
@@ -1328,6 +1437,9 @@ export const getWordBatch = Effect.fn('word_batches.get')(function* (
     { concurrency: 'unbounded' }
   );
   const names = yield* userNames([batch.user_id]);
+  const imagesOf = yield* coupledImageSummaries([batchId]);
+  const imageSummary = addImageSummaries(items.map(({ id }) => imagesOf(id)));
+  if (imageSummary.active > 0) yield* healImageQueueInBackground();
   const proposalOf = new Map(proposals.map(({ id, proposal }) => [id, proposal]));
   const counts = countRows[0]!;
   const remaining = counts.queued + counts.running;
@@ -1336,7 +1448,9 @@ export const getWordBatch = Effect.fn('word_batches.get')(function* (
     batch: {
       ...batch,
       word_config: configOf(batch),
-      user_name: names.get(batch.user_id) ?? null
+      user_name: names.get(batch.user_id) ?? null,
+      /** Pictures made for the proposed words, over all items */
+      image_summary: imageSummary
     },
     counts,
     /** Rough seconds left: remaining runs / parallelism × mean run time */
@@ -1350,7 +1464,8 @@ export const getWordBatch = Effect.fn('word_batches.get')(function* (
       revision_conflict:
         item.status === 'proposed' && item.based_on_revision !== item.current_revision,
       stuck: item.status === 'running' && item.started_at !== null && item.started_at < stale,
-      proposal: proposalOf.get(item.id) ?? null
+      proposal: proposalOf.get(item.id) ?? null,
+      image_summary: imagesOf(item.id)
     }))
   };
 });

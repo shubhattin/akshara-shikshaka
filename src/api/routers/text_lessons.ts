@@ -1,6 +1,7 @@
 import { Effect } from 'effect';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { lesson_gestures, text_lesson_words, text_lessons } from '~/db/schema';
+import { detachJobsOfDeletedWords } from '~/agents/server/image_jobs';
 import { dbRun, dbTransaction, type DbTransaction } from '~/effect/database';
 import { BadRequestError, ConflictError, NotFoundError } from '~/effect/errors';
 import { CACHE, invalidateAndRefreshCache } from '~/util/cache.server/cache_loaders';
@@ -203,6 +204,7 @@ export const updateTextLesson = Effect.fn('updateTextLesson')(function* (input: 
     );
 
     if (to_delete_word_ids.length > 0) {
+      await detachJobsOfDeletedWords(tx, to_delete_word_ids);
       await tx
         .delete(text_lesson_words)
         .where(
@@ -311,6 +313,15 @@ export const deleteTextLesson = Effect.fn('deleteTextLesson')(function* (input: 
       return { ok: false as const };
     }
 
+    // its words go with it
+    const words = await tx
+      .select({ id: text_lesson_words.id })
+      .from(text_lesson_words)
+      .where(eq(text_lesson_words.text_lesson_id, id));
+    await detachJobsOfDeletedWords(
+      tx,
+      words.map((word) => word.id)
+    );
     await tx.delete(text_lessons).where(and(eq(text_lessons.id, id), eq(text_lessons.uuid, uuid)));
     if (text_lesson_.category_id) {
       await reorder_text_lesson_in_category(text_lesson_.category_id, id, tx);

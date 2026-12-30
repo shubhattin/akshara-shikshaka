@@ -15,7 +15,10 @@ import { cn } from '~/lib/utils';
 import {
   base_word_script_id_atom,
   lang_id_atom,
+  revision_atom,
+  saved_image_ids_atom,
   type image_type,
+  type saved_word_image,
   type text_lesson_word_type
 } from './lesson_add_edit_state';
 import { FaExternalLinkAlt, FaImage } from 'react-icons/fa';
@@ -27,10 +30,20 @@ import { Label } from '~/components/ui/label';
 import { useQuery } from '@tanstack/react-query';
 import { useMutation } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
+import {
+  QueueWordImageButton,
+  useLessonWordImage,
+  WordImageJobBanner
+} from '~/components/pages/agents/image_batches/LessonWordImageQueue';
 
 type Props = {
   onImageSelect: (image: image_type) => void;
+  /** The server saved an image to this word, which the editor lacks */
+  onSavedImage: (saved: saved_word_image) => void;
+  /** Start again from the lesson as saved now, dropping unsaved edits */
+  onReloadLesson?: () => void;
   wordItem: text_lesson_word_type;
+  lessonId: number;
 };
 
 const selected_image_atom = atom<image_type | null>(null);
@@ -226,7 +239,7 @@ const ImageList = () => {
   );
 };
 
-const ImageCreation = ({ wordItem }: Props) => {
+const ImageCreation = ({ wordItem, lessonId, onSavedImage, onReloadLesson }: Props) => {
   const trpc = useTRPC();
   const [, setSelectedImage] = useAtom(selected_image_atom);
   const queryClient = useQueryClient();
@@ -252,6 +265,15 @@ const ImageCreation = ({ wordItem }: Props) => {
   );
   const lang_id = useAtomValue(lang_id_atom);
   const word_script_id = useAtomValue(base_word_script_id_atom);
+  const saved_image_ids = useAtomValue(saved_image_ids_atom);
+  const queued_image = useLessonWordImage({
+    lessonId,
+    word: wordItem,
+    revision: useAtomValue(revision_atom),
+    baseImageId: wordItem.id === undefined ? null : (saved_image_ids.get(wordItem.id) ?? null),
+    onSavedImage,
+    onReloadLesson
+  });
 
   const hasMeaning = wordItem.text_en.trim().length > 0;
 
@@ -332,23 +354,30 @@ const ImageCreation = ({ wordItem }: Props) => {
 
   return (
     <div className="my-6 flex flex-col items-center justify-center space-y-4">
-      <div className="flex items-center justify-center">
-        {!create_image_mut.isSuccess && (
-          <Button
-            className="gap-4 text-lg font-semibold text-amber-600 dark:text-amber-400"
-            variant={'outline'}
-            disabled={create_image_mut.isPending || !hasMeaning}
-            onClick={() => handleCreateImage()}
-          >
-            <FaImage className="size-7 text-sky-600 dark:text-sky-500" />
-            Create Image for Word "{wordItem.word}"
-          </Button>
-        )}
-      </div>
-      {!hasMeaning && (
-        <p className="text-sm text-muted-foreground">
-          Add the English meaning of the word first, the image is made from it.
-        </p>
+      <WordImageJobBanner image={queued_image} />
+      {!create_image_mut.isSuccess && (
+        <div className="flex max-w-3xl flex-col items-center gap-3 text-center">
+          <h3 className="text-lg font-semibold">New image for “{wordItem.word}”</h3>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <QueueWordImageButton image={queued_image} />
+            <Button
+              size="lg"
+              variant="outline"
+              disabled={create_image_mut.isPending || !hasMeaning}
+              onClick={() => handleCreateImage()}
+              className="h-auto min-h-9 max-w-full shrink py-1.5 whitespace-normal"
+            >
+              <FaImage className="text-sky-600 dark:text-sky-500" />
+              Create Image Now (Instant · ~2× cost)
+            </Button>
+          </div>
+          <p className="text-xs text-pretty text-muted-foreground">
+            {!hasMeaning
+              ? 'Add the English meaning of the word first, the image is made from it.'
+              : (queued_image.blocked ??
+                'OpenAI Batch runs in the background: usually 10–60 minutes, up to 24 hours. The image is put on the word by itself when it is done.')}
+          </p>
+        </div>
       )}
       {create_image_mut.isPending && (
         <div className="flex flex-col items-center justify-center space-y-4">

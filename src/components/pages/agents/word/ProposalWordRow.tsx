@@ -26,7 +26,7 @@ const BADGE_TONE = {
   warn: 'border-amber-500/40 text-amber-700 dark:text-amber-400'
 } as const;
 
-function Badge({
+export function Badge({
   tone = 'plain',
   title,
   children
@@ -224,7 +224,7 @@ function CrossLessonNote({
   );
 }
 
-function RowBadges({ row }: { row: ProposalRow }) {
+function RowBadges({ row, extra }: { row: ProposalRow; extra?: ReactNode }) {
   const { item } = row;
   return (
     <div className="flex flex-wrap items-center gap-1">
@@ -245,6 +245,7 @@ function RowBadges({ row }: { row: ProposalRow }) {
           {warning}
         </Badge>
       ))}
+      {extra}
     </div>
   );
 }
@@ -302,6 +303,7 @@ export function ProposalWordRow({
   reuse,
   copies,
   disabled,
+  extraBadges,
   onEdit
 }: {
   row: ProposalRow;
@@ -310,6 +312,8 @@ export function ProposalWordRow({
   reuse: boolean;
   copies: boolean;
   disabled: boolean;
+  /** Shown after the row's own badges */
+  extraBadges?: ReactNode;
   onEdit: (edit: WordEdit) => void;
 }) {
   const errorId = useId();
@@ -320,13 +324,15 @@ export function ProposalWordRow({
         row.picked ? 'border-primary/30 bg-primary/5' : 'border-border/60'
       )}
     >
-      <Checkbox
-        checked={row.picked}
-        disabled={disabled}
-        aria-label={`Apply ${row.word || row.item.word}`}
-        onCheckedChange={(next) => onEdit({ picked: next === true })}
-        className="mt-1.5"
-      />
+      {/* a wrapping label: Base UI searches the whole page for the label of a bare checkbox */}
+      <label className="mt-1.5 h-fit cursor-pointer">
+        <Checkbox
+          checked={row.picked}
+          disabled={disabled}
+          onCheckedChange={(next) => onEdit({ picked: next === true })}
+        />
+        <span className="sr-only">Apply {row.word || row.item.word}</span>
+      </label>
       <div className="flex min-w-0 flex-1 flex-col gap-1.5">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <WordField
@@ -355,7 +361,7 @@ export function ProposalWordRow({
             ) : null}
           </div>
         </div>
-        <RowBadges row={row} />
+        <RowBadges row={row} extra={extraBadges} />
         <ExistingMeaningHint
           row={row}
           disabled={disabled}

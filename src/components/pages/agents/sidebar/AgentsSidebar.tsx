@@ -156,7 +156,7 @@ function ChatHistory({ onNavigate }: { onNavigate?: () => void }) {
   const trpc = useTRPC();
   const params = useParams({ strict: false });
   const queryClient = useQueryClient();
-  const { openNewBatch, activeGestureId } = useReviewDialog();
+  const { openNewBatch, openNewWordBatch, activeGestureId } = useReviewDialog();
 
   const chats_q = useQuery(
     trpc.agents.list_chats.queryOptions(undefined, {
@@ -175,6 +175,7 @@ function ChatHistory({ onNavigate }: { onNavigate?: () => void }) {
     void queryClient.invalidateQueries({ queryKey: trpc.agents.list_chats.queryKey() });
     void queryClient.invalidateQueries({ queryKey: trpc.agents.sidebar_gestures.queryKey() });
     void queryClient.invalidateQueries({ queryKey: trpc.agents.list_batches.queryKey() });
+    void queryClient.invalidateQueries({ queryKey: trpc.agents.list_word_batches.queryKey() });
   };
   const [search, setSearch] = useState('');
   const [renaming, setRenaming] = useState<ChatRef | null>(null);
@@ -242,17 +243,32 @@ function ChatHistory({ onNavigate }: { onNavigate?: () => void }) {
             <PlusIcon />
             Chat
           </Button>
-          <Button
-            size="sm"
-            onClick={() => {
-              onNavigate?.();
-              openNewBatch();
-            }}
-            title="Start a new batch run"
-          >
-            <SparklesIcon />
-            Batch
-          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger render={<Button size="sm" title="Start a new batch run" />}>
+              <SparklesIcon />
+              Batch
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-48">
+              <DropdownMenuItem
+                onClick={() => {
+                  onNavigate?.();
+                  openNewBatch();
+                }}
+              >
+                <SplineIcon />
+                Trace gestures
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => {
+                  onNavigate?.();
+                  openNewWordBatch();
+                }}
+              >
+                <BookOpenIcon />
+                Find lesson words
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <Button
             render={<Link to="/admin/agents/batches" onClick={onNavigate} />}
             nativeButton={false}

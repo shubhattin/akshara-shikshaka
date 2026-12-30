@@ -1,11 +1,13 @@
 import { Effect } from 'effect';
 import { markItemUndeliverable } from '~/agents/server/batches';
+import type { Database } from '~/effect/database';
 import {
   batchItemPayloadSchema,
   decodeQstashPayload,
-  failureCallbackSchema
+  failureCallbackSchema,
+  type QstashPath
 } from '~/effect/qstash';
-import { BadRequestError, QueueError } from '~/effect/errors';
+import { BadRequestError, QueueError, type DatabaseError } from '~/effect/errors';
 import { reportSwallowedEffect } from '~/effect/posthog_error';
 import { runQstashEffect } from '~/effect/run';
 import { verifyQstashRequest } from '~/lib/qstash_verify';
@@ -19,12 +21,23 @@ const decodeBase64 = (value: string | undefined) => {
   }
 };
 
+/** Gesture batches' failure callback. */
+export const handleBatchFailed = (request: Request): Promise<Response> =>
+  handleFailedDelivery(request, '/api/agents/batch/failed', markItemUndeliverable);
+
 /**
  * QStash's failure callback: a batch item's delivery used up its retries (the run kept failing
  * or its function kept dying). The item is marked failed with the last response.
  */
-export async function handleBatchFailed(request: Request): Promise<Response> {
-  const verified = await verifyQstashRequest(request, '/api/agents/batch/failed');
+export async function handleFailedDelivery(
+  request: Request,
+  path: QstashPath,
+  markUndeliverable: (
+    itemId: number,
+    reason: string
+  ) => Effect.Effect<void, DatabaseError, Database>
+): Promise<Response> {
+  const verified = await verifyQstashRequest(request, path);
   if (!verified.ok) return verified.response;
   return runQstashEffect(
     Effect.gen(function* () {
@@ -42,7 +55,7 @@ export async function handleBatchFailed(request: Request): Promise<Response> {
         'qstash',
         { item_id }
       );
-      yield* markItemUndeliverable(item_id, reason);
+      yield* markUndeliverable(item_id, reason);
       return `Item ${item_id} marked failed`;
     }),
     { onSuccess: (message) => new Response(message, { status: 200 }) }

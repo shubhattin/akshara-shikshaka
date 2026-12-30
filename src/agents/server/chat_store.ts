@@ -24,6 +24,7 @@ import {
   pickDisplayVariant
 } from '~/state/font_scripts';
 import { followNewChatProposal } from './batch_settle';
+import { followNewWordChatProposal } from './word_batch_settle';
 import { chatGestureLinks, type ChatGestureLink } from './chat_gestures';
 import { savedStrokeCount } from './stroke_count';
 import { STALE_RUN_MS } from '~/agents/batch';
@@ -415,6 +416,7 @@ export const saveAgentMessages = Effect.fn('agents.save_messages')(function* (in
     }
     await linkChatGestures(tx, input.chatId, chatGestureLinks(messages));
     await followNewChatProposal(tx, { chatId: input.chatId, newest: messages.at(-1) });
+    await followNewWordChatProposal(tx, { chatId: input.chatId, messages });
     await tx
       .update(agent_chats)
       .set({

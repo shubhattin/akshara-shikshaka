@@ -26,11 +26,22 @@ export const STATUS_BAR_FILL = {
   cancelled: 'bg-muted-foreground/20'
 } satisfies Record<BatchItemStatus, string>;
 
+/** What each state is called and means; word batches bring their own. */
+export type ItemStatusMeta = Record<BatchItemStatus, { label: string; hint: string }>;
+
 /**
  * A batch item's state as a small outlined tag. A run stuck past the longest function life
  * shows a red "Stuck" tag instead (its run was killed; re-run it).
  */
-export function BatchStatusBadge({ status, stuck }: { status: BatchItemStatus; stuck: boolean }) {
+export function BatchStatusBadge({
+  status,
+  stuck,
+  meta: metaByStatus = BATCH_ITEM_STATUS_META
+}: {
+  status: BatchItemStatus;
+  stuck: boolean;
+  meta?: ItemStatusMeta;
+}) {
   if (stuck) {
     return (
       <span
@@ -41,7 +52,7 @@ export function BatchStatusBadge({ status, stuck }: { status: BatchItemStatus; s
       </span>
     );
   }
-  const meta = BATCH_ITEM_STATUS_META[status];
+  const meta = metaByStatus[status];
   return (
     <span
       title={meta.hint}

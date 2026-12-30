@@ -61,6 +61,27 @@ import {
   restoreItem,
   rerunItems
 } from '~/agents/server/batches';
+import {
+  acceptWordBatchItem,
+  bulkAcceptWordBatchItems,
+  cancelWordBatch,
+  createWordBatch,
+  deleteWordBatch,
+  getWordBatch,
+  listWordBatches,
+  listWordBatchPickerLessons,
+  listWordBatchProposals,
+  rejectWordBatchItem,
+  renameWordBatch,
+  rerunWordBatchItems,
+  restoreWordBatchItem
+} from '~/agents/server/word_batches';
+import {
+  create_word_batch_input_schema,
+  MAX_WORD_BATCH_LESSONS,
+  word_batch_accept_word_schema,
+  WORD_BATCH_APPLY_MODES
+} from '~/agents/word_batch';
 
 const chat_id_schema = z.string().min(1).max(64);
 
@@ -390,7 +411,7 @@ const apply_lesson_words_route = protectedAdminProcedure
       reuse_cross_lesson_media: z.boolean().optional()
     })
   )
-  .mutation(({ input }) =>
+  .mutation(({ input, ctx }) =>
     runTrpcEffect(
       applyLessonWords({
         lessonId: input.lesson_id,
@@ -398,6 +419,7 @@ const apply_lesson_words_route = protectedAdminProcedure
         mode: input.mode,
         expectedRevision: input.expected_revision,
         chatId: input.chat_id,
+        userId: ctx.user.id,
         reuseCrossLessonMedia: input.reuse_cross_lesson_media
       })
     )
@@ -559,7 +581,156 @@ const restore_batch_item_route = protectedAdminProcedure
   .input(z.object({ item_id: z.int().positive() }))
   .mutation(({ input }) => runTrpcEffect(restoreItem({ itemId: input.item_id })));
 
+// ---------------------------------------------------------------- word batches
+
+const word_item_id_schema = z.int().positive();
+const word_item_ids_schema = z.array(word_item_id_schema).min(1).max(MAX_WORD_BATCH_LESSONS);
+
+/** Lessons of a language with their word and media counts, to start a word batch from. */
+const word_batch_picker_lessons_route = protectedAdminProcedure
+  .input(z.object({ lang_id: z.int().positive().optional() }).optional())
+  .query(({ input }) => runTrpcEffect(listWordBatchPickerLessons({ langId: input?.lang_id })));
+
+/** Queue one Word Creator run per lesson (QStash in production). */
+const create_word_batch_route = protectedAdminProcedure
+  .input(create_word_batch_input_schema)
+  .mutation(({ input, ctx }) => runTrpcEffect(createWordBatch(input, ctx.user.id)));
+
+const list_word_batches_route = protectedAdminProcedure.query(() =>
+  runTrpcEffect(listWordBatches())
+);
+
+/** Progress, and every item with its proposal as things stand now. */
+const get_word_batch_route = protectedAdminProcedure
+  .input(
+    z.object({
+      batch_id: batch_id_schema,
+      /** false leaves the proposals out, to poll the progress of a large batch */
+      include_proposals: z.boolean().optional()
+    })
+  )
+  .query(({ input }) =>
+    runTrpcEffect(
+      getWordBatch(input.batch_id, { includeProposals: input.include_proposals ?? true })
+    )
+  );
+
+/** Proposals waiting for review (or of these items) with the words each lesson has now. */
+const word_batch_proposals_route = protectedAdminProcedure
+  .input(z.object({ batch_id: batch_id_schema, item_ids: word_item_ids_schema.optional() }))
+  .query(({ input }) =>
+    runTrpcEffect(listWordBatchProposals({ batchId: input.batch_id, itemIds: input.item_ids }))
+  );
+
+/** Save an item's words to its lesson. */
+const accept_word_batch_item_route = protectedAdminProcedure
+  .input(
+    z.object({
+      item_id: word_item_id_schema,
+      /** The words picked, in order; the recommended ones when left out */
+      words: z.array(word_batch_accept_word_schema).min(1).max(50).optional(),
+      /** Left out: as the batch was set up */
+      mode: z.enum(WORD_BATCH_APPLY_MODES).optional(),
+      reuse_cross_lesson_media: z.boolean().optional(),
+      /** Save although the lesson was edited since the run */
+      force_override_revision: z.boolean().optional(),
+      /** Latest lesson revision the admin saw; checked under lock even when forcing */
+      expected_revision: z.int().positive().optional(),
+      /** The proposal the admin looked at; a newer one on the item meanwhile is a conflict. */
+      expected_tool_call_id: z.string().min(1).max(200).nullable().optional()
+    })
+  )
+  .mutation(({ input, ctx }) =>
+    runTrpcEffect(
+      acceptWordBatchItem({
+        itemId: input.item_id,
+        userId: ctx.user.id,
+        words: input.words,
+        mode: input.mode,
+        reuseCrossLessonMedia: input.reuse_cross_lesson_media,
+        forceOverrideRevision: input.force_override_revision,
+        expectedRevision: input.expected_revision,
+        expectedToolCallId: input.expected_tool_call_id
+      })
+    )
+  );
+
+/** Accept the recommended words of these items (every waiting one when no ids). */
+const bulk_accept_word_batch_items_route = protectedAdminProcedure
+  .input(
+    z.object({
+      batch_id: batch_id_schema,
+      item_ids: word_item_ids_schema.optional(),
+      items: z
+        .array(
+          z.object({
+            item_id: word_item_id_schema,
+            expected_tool_call_id: z.string().min(1).max(200).nullable()
+          })
+        )
+        .min(1)
+        .max(MAX_WORD_BATCH_LESSONS)
+        .optional()
+    })
+  )
+  .mutation(({ input, ctx }) =>
+    runTrpcEffect(
+      bulkAcceptWordBatchItems({
+        batchId: input.batch_id,
+        itemIds: input.item_ids,
+        items: input.items,
+        userId: ctx.user.id
+      })
+    )
+  );
+
+const reject_word_batch_item_route = protectedAdminProcedure
+  .input(z.object({ item_id: word_item_id_schema }))
+  .mutation(({ input, ctx }) =>
+    runTrpcEffect(rejectWordBatchItem({ itemId: input.item_id, userId: ctx.user.id }))
+  );
+
+/** A rejected or superseded proposal back to review. */
+const restore_word_batch_item_route = protectedAdminProcedure
+  .input(z.object({ item_id: word_item_id_schema }))
+  .mutation(({ input }) => runTrpcEffect(restoreWordBatchItem({ itemId: input.item_id })));
+
+/** Run failed, proposal-less, cancelled or stuck items again (all of them when no ids). */
+const rerun_word_batch_items_route = protectedAdminProcedure
+  .input(z.object({ batch_id: batch_id_schema, item_ids: word_item_ids_schema.optional() }))
+  .mutation(({ input }) =>
+    runTrpcEffect(rerunWordBatchItems({ batchId: input.batch_id, itemIds: input.item_ids }))
+  );
+
+const cancel_word_batch_route = protectedAdminProcedure
+  .input(z.object({ batch_id: batch_id_schema }))
+  .mutation(({ input }) => runTrpcEffect(cancelWordBatch(input.batch_id)));
+
+/** Delete a settled word batch (refused while runs are queued or running). */
+const delete_word_batch_route = protectedAdminProcedure
+  .input(z.object({ batch_id: batch_id_schema }))
+  .mutation(({ input }) => runTrpcEffect(deleteWordBatch(input.batch_id)));
+
+const rename_word_batch_route = protectedAdminProcedure
+  .input(z.object({ batch_id: batch_id_schema, title: batch_title_schema }))
+  .mutation(({ input }) =>
+    runTrpcEffect(renameWordBatch({ batchId: input.batch_id, title: input.title }))
+  );
+
 export const agents_router = t.router({
+  word_batch_picker_lessons: word_batch_picker_lessons_route,
+  create_word_batch: create_word_batch_route,
+  list_word_batches: list_word_batches_route,
+  get_word_batch: get_word_batch_route,
+  word_batch_proposals: word_batch_proposals_route,
+  accept_word_batch_item: accept_word_batch_item_route,
+  bulk_accept_word_batch_items: bulk_accept_word_batch_items_route,
+  reject_word_batch_item: reject_word_batch_item_route,
+  restore_word_batch_item: restore_word_batch_item_route,
+  rerun_word_batch_items: rerun_word_batch_items_route,
+  cancel_word_batch: cancel_word_batch_route,
+  delete_word_batch: delete_word_batch_route,
+  rename_word_batch: rename_word_batch_route,
   create_batch: create_batch_route,
   batch_base_coverage: batch_base_coverage_route,
   batch_reuse_preview: batch_reuse_preview_route,

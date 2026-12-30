@@ -24,7 +24,9 @@ const qstash = Layer.succeed(QStashPublisher)({
   enabled: true,
   ready: Effect.void,
   publishBatchItems: ({ items }) => Effect.succeed(items.map((item) => `msg-${item.itemId}`)),
-  cancelBatch: () => Effect.succeed(0)
+  cancelBatch: () => Effect.succeed(0),
+  publishWordBatchItems: () => Effect.die('not a word batch'),
+  cancelWordBatch: () => Effect.die('not a word batch')
 });
 
 /** Create a batch of two gestures of these scripts, against a database that accepts it. */

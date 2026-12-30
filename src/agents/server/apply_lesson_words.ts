@@ -3,10 +3,12 @@ import { asc, eq, inArray, sql } from 'drizzle-orm';
 import { agent_chats, text_lesson_words, text_lessons } from '~/db/schema';
 import { dbTransaction, type DbTransaction } from '~/effect/database';
 import { BadRequestError, ConflictError, NotFoundError } from '~/effect/errors';
+import { reportSwallowedEffect } from '~/effect/posthog_error';
 import { CACHE, invalidateAndRefreshCache } from '~/util/cache.server/cache_loaders';
 import { LESSON_WORD_MEANING_MAX_LENGTH } from '~/util/lesson_word_limits';
 import { recordChatLessonApplied } from './chat_lessons';
 import { crossLessonMatch, selectCrossLessonWords } from './lessons';
+import { settleWordBatchItemsOnSave } from './word_batch_settle';
 
 export type ApplyLessonWordsInput = {
   lessonId: number;
@@ -18,6 +20,8 @@ export type ApplyLessonWordsInput = {
   expectedRevision?: number;
   /** The chat that proposed them */
   chatId?: string;
+  /** Who applies them: the reviewer of the batch items this settles */
+  userId?: string;
   /** Give words without an image or audio those the same word has in another lesson (default) */
   reuseCrossLessonMedia?: boolean;
 };
@@ -36,19 +40,26 @@ export type AppliedLessonWord = {
   reused_audio: boolean;
 };
 
-type NewWord = { word: string; text_en: string };
+export type NewLessonWord = {
+  word: string;
+  text_en: string;
+  /** A picture made for this word (a letter plaque); one the word already has is kept */
+  image_id?: number | null;
+};
 type SavedWord = {
   id: number;
   word: string;
   order: number;
   image_id: number | null;
   audio_id: number | null;
+  text_en?: string;
 };
 type WordToSave = Omit<AppliedLessonWord, 'id'> & { id: number | null };
 
 const nfc = (word: string) => word.trim().normalize('NFC');
 
-const prepareWords = Effect.fn('agents.prepare_lesson_words')(function* (
+/** The words as they are saved (NFC, trimmed), in the same order; refused when one cannot be. */
+export const prepareLessonWords = Effect.fn('agents.prepare_lesson_words')(function* (
   input: ApplyLessonWordsInput['words']
 ) {
   const words = input.map(({ word, text_en }) => ({ word: nfc(word), text_en: text_en.trim() }));
@@ -71,15 +82,17 @@ const prepareWords = Effect.fn('agents.prepare_lesson_words')(function* (
 
 /** The rows to write, before media of other lessons is added. */
 function planWords(
-  words: readonly NewWord[],
+  words: readonly NewLessonWord[],
   existing: readonly SavedWord[],
-  mode: 'append' | 'replace'
+  mode: 'append' | 'replace',
+  preserveExistingMeanings = false
 ): WordToSave[] {
-  const added = (word: NewWord, order: number): WordToSave => ({
-    ...word,
+  const added = ({ word, text_en, image_id }: NewLessonWord, order: number): WordToSave => ({
+    word,
+    text_en,
     id: null,
     order,
-    image_id: null,
+    image_id: image_id ?? null,
     audio_id: null,
     status: 'added',
     reused_image: false,
@@ -96,11 +109,14 @@ function planWords(
     const same = existing.filter((row) => nfc(row.word) === word.word);
     const [row] = same;
     if (!row) return added(word, index + 1);
+    const keptMeaning =
+      preserveExistingMeanings && row.text_en?.trim() ? row.text_en.trim() : word.text_en;
     return {
       ...added(word, index + 1),
       id: row.id,
+      text_en: keptMeaning,
       // a word saved twice in the lesson keeps whichever media either had
-      image_id: same.find(({ image_id }) => image_id !== null)?.image_id ?? null,
+      image_id: same.find(({ image_id }) => image_id !== null)?.image_id ?? word.image_id ?? null,
       audio_id: same.find(({ audio_id }) => audio_id !== null)?.audio_id ?? null,
       status: 'kept'
     };
@@ -171,138 +187,190 @@ async function saveWords(
   });
 }
 
+type LockedLesson = { id: number; lang_id: number; revision: number };
+
 /**
- * Save the words an admin picked from a proposal to the lesson: all of it or nothing. The lesson is
- * locked meanwhile (like the editor's save, `updateTextLesson`), so the two never interleave.
+ * The lesson, locked until the transaction ends (like the editor's save, `updateTextLesson`), so no
+ * two saves of its words interleave. Take this lock before that of any batch item.
  */
+export async function lockLesson(
+  tx: DbTransaction,
+  lessonId: number
+): Promise<LockedLesson | undefined> {
+  const [lesson] = await tx
+    .select({
+      id: text_lessons.id,
+      lang_id: text_lessons.lang_id,
+      revision: text_lessons.revision
+    })
+    .from(text_lessons)
+    .where(eq(text_lessons.id, lessonId))
+    .for('update');
+  return lesson;
+}
+
+/** Why the chat the words came from cannot apply them to this lesson, if it cannot. */
+function chatRefusal(
+  chat: Pick<typeof agent_chats.$inferSelect, 'agent_kind' | 'focus_lesson_id'>,
+  lessonId: number
+): string | null {
+  if (chat.agent_kind !== 'word_creator') return 'Only Word Creator chats can apply lesson words';
+  return chat.focus_lesson_id !== null && chat.focus_lesson_id !== lessonId
+    ? 'This chat works on another lesson'
+    : null;
+}
+
+/**
+ * Save prepared words to a locked lesson, with everything that follows from it: its revision, the
+ * chat's link and the batch items of the lesson. Refuses (writing nothing) only for the chat.
+ */
+export async function saveWordsToLockedLesson(
+  tx: DbTransaction,
+  lesson: LockedLesson,
+  input: {
+    words: readonly NewLessonWord[];
+    mode: 'append' | 'replace';
+    reuseCrossLessonMedia: boolean;
+    /** Keep the lesson's existing hand-written `text_en` on kept rows in replace mode (bulk/auto accept). */
+    preserveExistingMeanings?: boolean;
+    chatId?: string;
+    userId?: string;
+    /** The word batch item the words were accepted from */
+    batchItemId?: number;
+  }
+) {
+  const { words, mode, chatId, batchItemId } = input;
+  const lessonId = lesson.id;
+  // a chat deleted meanwhile has nothing left to link; the words are still the admin's pick
+  const [chat] =
+    chatId === undefined
+      ? []
+      : await tx
+          .select({
+            id: agent_chats.id,
+            agent_kind: agent_chats.agent_kind,
+            focus_lesson_id: agent_chats.focus_lesson_id
+          })
+          .from(agent_chats)
+          .where(eq(agent_chats.id, chatId))
+          .limit(1);
+  const refused = chat ? chatRefusal(chat, lessonId) : null;
+  if (refused) return { ok: false as const, error: BadRequestError.make({ message: refused }) };
+
+  const existing = await tx
+    .select({
+      id: text_lesson_words.id,
+      word: text_lesson_words.word,
+      order: text_lesson_words.order,
+      image_id: text_lesson_words.image_id,
+      audio_id: text_lesson_words.audio_id,
+      text_en: text_lesson_words.text_en
+    })
+    .from(text_lesson_words)
+    .where(eq(text_lesson_words.text_lesson_id, lessonId))
+    .orderBy(asc(text_lesson_words.order), asc(text_lesson_words.id));
+
+  const bare = planWords(words, existing, mode, input.preserveExistingMeanings ?? false);
+  const planned = input.reuseCrossLessonMedia ? await withReusedMedia(tx, lesson, bare) : bare;
+  const kept = new Set(planned.flatMap(({ id }) => id ?? []));
+  const removedIds =
+    mode === 'replace' ? existing.flatMap(({ id }) => (kept.has(id) ? [] : [id])) : [];
+  const saved = await saveWords(tx, lessonId, planned, removedIds);
+
+  // nothing to add (every word is there already) leaves the lesson as it is
+  const changed = planned.length > 0 || removedIds.length > 0;
+  let { revision } = lesson;
+  if (changed) {
+    // `updated_at` is set by the column's `$onUpdate`
+    const [updated] = await tx
+      .update(text_lessons)
+      .set({ revision: sql`${text_lessons.revision} + 1` })
+      .where(eq(text_lessons.id, lessonId))
+      .returning({ revision: text_lessons.revision });
+    revision = updated!.revision;
+  }
+  if (chat) await recordChatLessonApplied(tx, { chatId: chat.id, lessonId });
+  let from: { itemId: number } | { chatId: string } | null = null;
+  if (batchItemId !== undefined) from = { itemId: batchItemId };
+  else if (chat) from = { chatId: chat.id };
+  if (from || changed) {
+    await settleWordBatchItemsOnSave(tx, {
+      lessonId,
+      revision,
+      wordIds: saved.map(({ id }) => id),
+      userId: input.userId ?? null,
+      from,
+      supersedeOthers: changed
+    });
+  }
+  const plannedWords = new Set(planned.map(({ word }) => word));
+  return {
+    ok: true as const,
+    result: {
+      applied: true as const,
+      lesson_id: lessonId,
+      /** Pass as `expectedRevision` of the next save */
+      revision,
+      added_count: saved.filter(({ status }) => status === 'added').length,
+      /** Words the lesson had that `replace` dropped */
+      removed_count: removedIds.length,
+      /** Already in the lesson, so not added again (append) */
+      skipped_words: words.map(({ word }) => word).filter((word) => !plannedWords.has(word)),
+      /** Images and audios copied from other lessons */
+      reused_media_count: saved.reduce(
+        (sum, word) => sum + Number(word.reused_image) + Number(word.reused_audio),
+        0
+      ),
+      /** The words written, in lesson order */
+      words: saved
+    }
+  };
+}
+
+/** After the save commits: learners read the lesson from the cache (never fail a committed save). */
+export const refreshLessonCache = (lessonId: number) =>
+  invalidateAndRefreshCache({
+    cache: CACHE.lessons.text_lesson_info,
+    params: { lesson_id: lessonId }
+  }).pipe(
+    Effect.catch((error) =>
+      reportSwallowedEffect(error, 'lessons.cache_refresh', { lesson_id: lessonId })
+    )
+  );
+
+/** Save the words an admin picked from a proposal to the lesson: all of it or nothing. */
 export const applyLessonWords = Effect.fn('agents.apply_lesson_words')(function* (
   input: ApplyLessonWordsInput
 ) {
-  const { lessonId, mode = 'append', expectedRevision, chatId } = input;
-  const words = yield* prepareWords(input.words);
+  const { lessonId, expectedRevision } = input;
+  const words = yield* prepareLessonWords(input.words);
 
   const outcome = yield* dbTransaction('agents.apply_lesson_words', async (tx) => {
-    const [lesson] = await tx
-      .select({
-        id: text_lessons.id,
-        lang_id: text_lessons.lang_id,
-        revision: text_lessons.revision
-      })
-      .from(text_lessons)
-      .where(eq(text_lessons.id, lessonId))
-      .for('update');
-    if (!lesson) return { ok: false as const, reason: 'not_found' as const };
+    const lesson = await lockLesson(tx, lessonId);
+    if (!lesson) {
+      return {
+        ok: false as const,
+        error: NotFoundError.make({ resource: 'text_lesson', message: 'Lesson not found' })
+      };
+    }
     if (expectedRevision !== undefined && lesson.revision !== expectedRevision) {
-      return { ok: false as const, reason: 'conflict' as const };
+      return {
+        ok: false as const,
+        error: ConflictError.make({
+          message:
+            'Lesson was modified elsewhere (e.g. in the editor or another tab). Reload to see the latest words before applying.'
+        })
+      };
     }
-    // a chat deleted meanwhile has nothing left to link; the words are still the admin's pick
-    const [chat] =
-      chatId === undefined
-        ? []
-        : await tx
-            .select({
-              id: agent_chats.id,
-              agent_kind: agent_chats.agent_kind,
-              focus_lesson_id: agent_chats.focus_lesson_id
-            })
-            .from(agent_chats)
-            .where(eq(agent_chats.id, chatId))
-            .limit(1);
-    if (chat && chat.agent_kind !== 'word_creator') {
-      return { ok: false as const, reason: 'wrong_agent_kind' as const };
-    }
-    if (chat && chat.focus_lesson_id !== null && chat.focus_lesson_id !== lessonId) {
-      return { ok: false as const, reason: 'other_lesson' as const };
-    }
-
-    const existing = await tx
-      .select({
-        id: text_lesson_words.id,
-        word: text_lesson_words.word,
-        order: text_lesson_words.order,
-        image_id: text_lesson_words.image_id,
-        audio_id: text_lesson_words.audio_id
-      })
-      .from(text_lesson_words)
-      .where(eq(text_lesson_words.text_lesson_id, lessonId))
-      .orderBy(asc(text_lesson_words.order), asc(text_lesson_words.id));
-
-    const bare = planWords(words, existing, mode);
-    const planned =
-      (input.reuseCrossLessonMedia ?? true) ? await withReusedMedia(tx, lesson, bare) : bare;
-    const kept = new Set(planned.flatMap(({ id }) => id ?? []));
-    const removedIds =
-      mode === 'replace' ? existing.flatMap(({ id }) => (kept.has(id) ? [] : [id])) : [];
-    const saved = await saveWords(tx, lessonId, planned, removedIds);
-
-    // nothing to add (every word is there already) leaves the lesson as it is
-    let { revision } = lesson;
-    if (planned.length > 0 || removedIds.length > 0) {
-      // `updated_at` is set by the column's `$onUpdate`
-      const [updated] = await tx
-        .update(text_lessons)
-        .set({ revision: sql`${text_lessons.revision} + 1` })
-        .where(eq(text_lessons.id, lessonId))
-        .returning({ revision: text_lessons.revision });
-      revision = updated!.revision;
-    }
-    if (chat) await recordChatLessonApplied(tx, { chatId: chat.id, lessonId });
-    const plannedWords = new Set(planned.map(({ word }) => word));
-    return {
-      ok: true as const,
-      revision,
-      saved,
-      removed_count: removedIds.length,
-      skipped_words: words.map(({ word }) => word).filter((word) => !plannedWords.has(word))
-    };
+    return await saveWordsToLockedLesson(tx, lesson, {
+      words,
+      mode: input.mode ?? 'append',
+      reuseCrossLessonMedia: input.reuseCrossLessonMedia ?? true,
+      chatId: input.chatId,
+      userId: input.userId
+    });
   });
-
-  if (!outcome.ok) {
-    switch (outcome.reason) {
-      case 'not_found':
-        return yield* Effect.fail(
-          NotFoundError.make({ resource: 'text_lesson', message: 'Lesson not found' })
-        );
-      case 'wrong_agent_kind':
-        return yield* Effect.fail(
-          BadRequestError.make({ message: 'Only Word Creator chats can apply lesson words' })
-        );
-      case 'other_lesson':
-        return yield* Effect.fail(
-          BadRequestError.make({ message: 'This chat works on another lesson' })
-        );
-      case 'conflict':
-        return yield* Effect.fail(
-          ConflictError.make({
-            message:
-              'Lesson was modified elsewhere (e.g. in the editor or another tab). Reload to see the latest words before applying.'
-          })
-        );
-    }
-  }
-
-  yield* invalidateAndRefreshCache({
-    cache: CACHE.lessons.text_lesson_info,
-    params: { lesson_id: lessonId }
-  });
-
-  const { saved, ...rest } = outcome;
-  return {
-    applied: true as const,
-    lesson_id: lessonId,
-    /** Pass as `expectedRevision` of the next save */
-    revision: rest.revision,
-    added_count: saved.filter(({ status }) => status === 'added').length,
-    /** Words the lesson had that `replace` dropped */
-    removed_count: rest.removed_count,
-    /** Already in the lesson, so not added again (append) */
-    skipped_words: rest.skipped_words,
-    /** Images and audios copied from other lessons */
-    reused_media_count: saved.reduce(
-      (sum, word) => sum + Number(word.reused_image) + Number(word.reused_audio),
-      0
-    ),
-    /** The words written, in lesson order */
-    words: saved
-  };
+  if (!outcome.ok) return yield* Effect.fail(outcome.error);
+  yield* refreshLessonCache(lessonId);
+  return outcome.result;
 });

@@ -22,6 +22,7 @@ import { Route as AdminAgentsChatIdRouteImport } from './routes/admin/agents/$ch
 import { Route as ApiAgentsChatRouteImport } from './routes/api.agents.chat'
 import { Route as ApiAgentsImagesRouteImport } from './routes/api.agents.images'
 import { Route as ApiAgentsSteerRouteImport } from './routes/api.agents.steer'
+import { Route as ApiAgentsSteerLessonRouteImport } from './routes/api.agents.steer-lesson'
 import { Route as ApiAgentsTranscribeRouteImport } from './routes/api.agents.transcribe'
 import { Route as ApiTrpcSplatRouteImport } from './routes/api.trpc.$'
 import { Route as authAuthAnalyticsIndexRouteImport } from './routes/(auth)/_auth/analytics/index'
@@ -33,10 +34,13 @@ import { Route as AdminAgentsBatchesIndexRouteImport } from './routes/admin/agen
 import { Route as AdminAgentsBatchesBatchIdRouteImport } from './routes/admin/agents/batches/$batchId'
 import { Route as ApiAgentsBatchFailedRouteImport } from './routes/api.agents.batch.failed'
 import { Route as ApiAgentsBatchRunRouteImport } from './routes/api.agents.batch.run'
+import { Route as ApiAgentsWordBatchFailedRouteImport } from './routes/api.agents.word-batch.failed'
+import { Route as ApiAgentsWordBatchRunRouteImport } from './routes/api.agents.word-batch.run'
 import { Route as authAuthAudio_assetsEditIdRouteImport } from './routes/(auth)/_auth/audio_assets/edit/$id'
 import { Route as authAuthGesturesEditIdRouteImport } from './routes/(auth)/_auth/gestures/edit/$id'
 import { Route as authAuthImage_assetsEditIdRouteImport } from './routes/(auth)/_auth/image_assets/edit/$id'
 import { Route as authAuthLessonsEditIdRouteImport } from './routes/(auth)/_auth/lessons/edit/$id'
+import { Route as AdminAgentsBatchesWordsBatchIdRouteImport } from './routes/admin/agents/batches/words/$batchId'
 
 const AdminRouteRoute = AdminRouteRouteImport.update({
   id: '/admin',
@@ -102,6 +106,11 @@ const ApiAgentsSteerRoute = ApiAgentsSteerRouteImport.update({
   path: '/api/agents/steer',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiAgentsSteerLessonRoute = ApiAgentsSteerLessonRouteImport.update({
+  id: '/api/agents/steer-lesson',
+  path: '/api/agents/steer-lesson',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiAgentsTranscribeRoute = ApiAgentsTranscribeRouteImport.update({
   id: '/api/agents/transcribe',
   path: '/api/agents/transcribe',
@@ -160,6 +169,17 @@ const ApiAgentsBatchRunRoute = ApiAgentsBatchRunRouteImport.update({
   path: '/api/agents/batch/run',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiAgentsWordBatchFailedRoute =
+  ApiAgentsWordBatchFailedRouteImport.update({
+    id: '/api/agents/word-batch/failed',
+    path: '/api/agents/word-batch/failed',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiAgentsWordBatchRunRoute = ApiAgentsWordBatchRunRouteImport.update({
+  id: '/api/agents/word-batch/run',
+  path: '/api/agents/word-batch/run',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const authAuthAudio_assetsEditIdRoute =
   authAuthAudio_assetsEditIdRouteImport.update({
     id: '/audio_assets/edit/$id',
@@ -182,6 +202,12 @@ const authAuthLessonsEditIdRoute = authAuthLessonsEditIdRouteImport.update({
   path: '/lessons/edit/$id',
   getParentRoute: () => authAuthRoute,
 } as any)
+const AdminAgentsBatchesWordsBatchIdRoute =
+  AdminAgentsBatchesWordsBatchIdRouteImport.update({
+    id: '/batches/words/$batchId',
+    path: '/batches/words/$batchId',
+    getParentRoute: () => AdminAgentsRouteRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/admin': typeof AdminRouteRouteWithChildren
@@ -194,6 +220,7 @@ export interface FileRoutesByFullPath {
   '/api/agents/chat': typeof ApiAgentsChatRoute
   '/api/agents/images': typeof ApiAgentsImagesRoute
   '/api/agents/steer': typeof ApiAgentsSteerRoute
+  '/api/agents/steer-lesson': typeof ApiAgentsSteerLessonRoute
   '/api/agents/transcribe': typeof ApiAgentsTranscribeRoute
   '/api/trpc/$': typeof ApiTrpcSplatRoute
   '/learn/': typeof publicLearnIndexRoute
@@ -201,6 +228,8 @@ export interface FileRoutesByFullPath {
   '/admin/agents/batches/$batchId': typeof AdminAgentsBatchesBatchIdRoute
   '/api/agents/batch/failed': typeof ApiAgentsBatchFailedRoute
   '/api/agents/batch/run': typeof ApiAgentsBatchRunRoute
+  '/api/agents/word-batch/failed': typeof ApiAgentsWordBatchFailedRoute
+  '/api/agents/word-batch/run': typeof ApiAgentsWordBatchRunRoute
   '/analytics/': typeof authAuthAnalyticsIndexRoute
   '/audio_assets/': typeof authAuthAudio_assetsIndexRoute
   '/gestures/': typeof authAuthGesturesIndexRoute
@@ -211,6 +240,7 @@ export interface FileRoutesByFullPath {
   '/gestures/edit/$id': typeof authAuthGesturesEditIdRoute
   '/image_assets/edit/$id': typeof authAuthImage_assetsEditIdRoute
   '/lessons/edit/$id': typeof authAuthLessonsEditIdRoute
+  '/admin/agents/batches/words/$batchId': typeof AdminAgentsBatchesWordsBatchIdRoute
 }
 export interface FileRoutesByTo {
   '/dashboard': typeof publicDashboardRoute
@@ -221,6 +251,7 @@ export interface FileRoutesByTo {
   '/api/agents/chat': typeof ApiAgentsChatRoute
   '/api/agents/images': typeof ApiAgentsImagesRoute
   '/api/agents/steer': typeof ApiAgentsSteerRoute
+  '/api/agents/steer-lesson': typeof ApiAgentsSteerLessonRoute
   '/api/agents/transcribe': typeof ApiAgentsTranscribeRoute
   '/api/trpc/$': typeof ApiTrpcSplatRoute
   '/learn': typeof publicLearnIndexRoute
@@ -228,6 +259,8 @@ export interface FileRoutesByTo {
   '/admin/agents/batches/$batchId': typeof AdminAgentsBatchesBatchIdRoute
   '/api/agents/batch/failed': typeof ApiAgentsBatchFailedRoute
   '/api/agents/batch/run': typeof ApiAgentsBatchRunRoute
+  '/api/agents/word-batch/failed': typeof ApiAgentsWordBatchFailedRoute
+  '/api/agents/word-batch/run': typeof ApiAgentsWordBatchRunRoute
   '/analytics': typeof authAuthAnalyticsIndexRoute
   '/audio_assets': typeof authAuthAudio_assetsIndexRoute
   '/gestures': typeof authAuthGesturesIndexRoute
@@ -238,6 +271,7 @@ export interface FileRoutesByTo {
   '/gestures/edit/$id': typeof authAuthGesturesEditIdRoute
   '/image_assets/edit/$id': typeof authAuthImage_assetsEditIdRoute
   '/lessons/edit/$id': typeof authAuthLessonsEditIdRoute
+  '/admin/agents/batches/words/$batchId': typeof AdminAgentsBatchesWordsBatchIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -252,6 +286,7 @@ export interface FileRoutesById {
   '/api/agents/chat': typeof ApiAgentsChatRoute
   '/api/agents/images': typeof ApiAgentsImagesRoute
   '/api/agents/steer': typeof ApiAgentsSteerRoute
+  '/api/agents/steer-lesson': typeof ApiAgentsSteerLessonRoute
   '/api/agents/transcribe': typeof ApiAgentsTranscribeRoute
   '/api/trpc/$': typeof ApiTrpcSplatRoute
   '/(public)/learn/': typeof publicLearnIndexRoute
@@ -259,6 +294,8 @@ export interface FileRoutesById {
   '/admin/agents/batches/$batchId': typeof AdminAgentsBatchesBatchIdRoute
   '/api/agents/batch/failed': typeof ApiAgentsBatchFailedRoute
   '/api/agents/batch/run': typeof ApiAgentsBatchRunRoute
+  '/api/agents/word-batch/failed': typeof ApiAgentsWordBatchFailedRoute
+  '/api/agents/word-batch/run': typeof ApiAgentsWordBatchRunRoute
   '/(auth)/_auth/analytics/': typeof authAuthAnalyticsIndexRoute
   '/(auth)/_auth/audio_assets/': typeof authAuthAudio_assetsIndexRoute
   '/(auth)/_auth/gestures/': typeof authAuthGesturesIndexRoute
@@ -269,6 +306,7 @@ export interface FileRoutesById {
   '/(auth)/_auth/gestures/edit/$id': typeof authAuthGesturesEditIdRoute
   '/(auth)/_auth/image_assets/edit/$id': typeof authAuthImage_assetsEditIdRoute
   '/(auth)/_auth/lessons/edit/$id': typeof authAuthLessonsEditIdRoute
+  '/admin/agents/batches/words/$batchId': typeof AdminAgentsBatchesWordsBatchIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -283,6 +321,7 @@ export interface FileRouteTypes {
     | '/api/agents/chat'
     | '/api/agents/images'
     | '/api/agents/steer'
+    | '/api/agents/steer-lesson'
     | '/api/agents/transcribe'
     | '/api/trpc/$'
     | '/learn/'
@@ -290,6 +329,8 @@ export interface FileRouteTypes {
     | '/admin/agents/batches/$batchId'
     | '/api/agents/batch/failed'
     | '/api/agents/batch/run'
+    | '/api/agents/word-batch/failed'
+    | '/api/agents/word-batch/run'
     | '/analytics/'
     | '/audio_assets/'
     | '/gestures/'
@@ -300,6 +341,7 @@ export interface FileRouteTypes {
     | '/gestures/edit/$id'
     | '/image_assets/edit/$id'
     | '/lessons/edit/$id'
+    | '/admin/agents/batches/words/$batchId'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/dashboard'
@@ -310,6 +352,7 @@ export interface FileRouteTypes {
     | '/api/agents/chat'
     | '/api/agents/images'
     | '/api/agents/steer'
+    | '/api/agents/steer-lesson'
     | '/api/agents/transcribe'
     | '/api/trpc/$'
     | '/learn'
@@ -317,6 +360,8 @@ export interface FileRouteTypes {
     | '/admin/agents/batches/$batchId'
     | '/api/agents/batch/failed'
     | '/api/agents/batch/run'
+    | '/api/agents/word-batch/failed'
+    | '/api/agents/word-batch/run'
     | '/analytics'
     | '/audio_assets'
     | '/gestures'
@@ -327,6 +372,7 @@ export interface FileRouteTypes {
     | '/gestures/edit/$id'
     | '/image_assets/edit/$id'
     | '/lessons/edit/$id'
+    | '/admin/agents/batches/words/$batchId'
   id:
     | '__root__'
     | '/admin'
@@ -340,6 +386,7 @@ export interface FileRouteTypes {
     | '/api/agents/chat'
     | '/api/agents/images'
     | '/api/agents/steer'
+    | '/api/agents/steer-lesson'
     | '/api/agents/transcribe'
     | '/api/trpc/$'
     | '/(public)/learn/'
@@ -347,6 +394,8 @@ export interface FileRouteTypes {
     | '/admin/agents/batches/$batchId'
     | '/api/agents/batch/failed'
     | '/api/agents/batch/run'
+    | '/api/agents/word-batch/failed'
+    | '/api/agents/word-batch/run'
     | '/(auth)/_auth/analytics/'
     | '/(auth)/_auth/audio_assets/'
     | '/(auth)/_auth/gestures/'
@@ -357,6 +406,7 @@ export interface FileRouteTypes {
     | '/(auth)/_auth/gestures/edit/$id'
     | '/(auth)/_auth/image_assets/edit/$id'
     | '/(auth)/_auth/lessons/edit/$id'
+    | '/admin/agents/batches/words/$batchId'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -368,11 +418,14 @@ export interface RootRouteChildren {
   ApiAgentsChatRoute: typeof ApiAgentsChatRoute
   ApiAgentsImagesRoute: typeof ApiAgentsImagesRoute
   ApiAgentsSteerRoute: typeof ApiAgentsSteerRoute
+  ApiAgentsSteerLessonRoute: typeof ApiAgentsSteerLessonRoute
   ApiAgentsTranscribeRoute: typeof ApiAgentsTranscribeRoute
   ApiTrpcSplatRoute: typeof ApiTrpcSplatRoute
   publicLearnIndexRoute: typeof publicLearnIndexRoute
   ApiAgentsBatchFailedRoute: typeof ApiAgentsBatchFailedRoute
   ApiAgentsBatchRunRoute: typeof ApiAgentsBatchRunRoute
+  ApiAgentsWordBatchFailedRoute: typeof ApiAgentsWordBatchFailedRoute
+  ApiAgentsWordBatchRunRoute: typeof ApiAgentsWordBatchRunRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -468,6 +521,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiAgentsSteerRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/agents/steer-lesson': {
+      id: '/api/agents/steer-lesson'
+      path: '/api/agents/steer-lesson'
+      fullPath: '/api/agents/steer-lesson'
+      preLoaderRoute: typeof ApiAgentsSteerLessonRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/agents/transcribe': {
       id: '/api/agents/transcribe'
       path: '/api/agents/transcribe'
@@ -545,6 +605,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiAgentsBatchRunRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/agents/word-batch/failed': {
+      id: '/api/agents/word-batch/failed'
+      path: '/api/agents/word-batch/failed'
+      fullPath: '/api/agents/word-batch/failed'
+      preLoaderRoute: typeof ApiAgentsWordBatchFailedRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/agents/word-batch/run': {
+      id: '/api/agents/word-batch/run'
+      path: '/api/agents/word-batch/run'
+      fullPath: '/api/agents/word-batch/run'
+      preLoaderRoute: typeof ApiAgentsWordBatchRunRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/(auth)/_auth/audio_assets/edit/$id': {
       id: '/(auth)/_auth/audio_assets/edit/$id'
       path: '/audio_assets/edit/$id'
@@ -573,6 +647,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof authAuthLessonsEditIdRouteImport
       parentRoute: typeof authAuthRoute
     }
+    '/admin/agents/batches/words/$batchId': {
+      id: '/admin/agents/batches/words/$batchId'
+      path: '/batches/words/$batchId'
+      fullPath: '/admin/agents/batches/words/$batchId'
+      preLoaderRoute: typeof AdminAgentsBatchesWordsBatchIdRouteImport
+      parentRoute: typeof AdminAgentsRouteRoute
+    }
   }
 }
 
@@ -581,6 +662,7 @@ interface AdminAgentsRouteRouteChildren {
   AdminAgentsIndexRoute: typeof AdminAgentsIndexRoute
   AdminAgentsBatchesBatchIdRoute: typeof AdminAgentsBatchesBatchIdRoute
   AdminAgentsBatchesIndexRoute: typeof AdminAgentsBatchesIndexRoute
+  AdminAgentsBatchesWordsBatchIdRoute: typeof AdminAgentsBatchesWordsBatchIdRoute
 }
 
 const AdminAgentsRouteRouteChildren: AdminAgentsRouteRouteChildren = {
@@ -588,6 +670,7 @@ const AdminAgentsRouteRouteChildren: AdminAgentsRouteRouteChildren = {
   AdminAgentsIndexRoute: AdminAgentsIndexRoute,
   AdminAgentsBatchesBatchIdRoute: AdminAgentsBatchesBatchIdRoute,
   AdminAgentsBatchesIndexRoute: AdminAgentsBatchesIndexRoute,
+  AdminAgentsBatchesWordsBatchIdRoute: AdminAgentsBatchesWordsBatchIdRoute,
 }
 
 const AdminAgentsRouteRouteWithChildren =
@@ -644,11 +727,14 @@ const rootRouteChildren: RootRouteChildren = {
   ApiAgentsChatRoute: ApiAgentsChatRoute,
   ApiAgentsImagesRoute: ApiAgentsImagesRoute,
   ApiAgentsSteerRoute: ApiAgentsSteerRoute,
+  ApiAgentsSteerLessonRoute: ApiAgentsSteerLessonRoute,
   ApiAgentsTranscribeRoute: ApiAgentsTranscribeRoute,
   ApiTrpcSplatRoute: ApiTrpcSplatRoute,
   publicLearnIndexRoute: publicLearnIndexRoute,
   ApiAgentsBatchFailedRoute: ApiAgentsBatchFailedRoute,
   ApiAgentsBatchRunRoute: ApiAgentsBatchRunRoute,
+  ApiAgentsWordBatchFailedRoute: ApiAgentsWordBatchFailedRoute,
+  ApiAgentsWordBatchRunRoute: ApiAgentsWordBatchRunRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

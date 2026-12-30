@@ -27,6 +27,8 @@ import type { AgentMessageMetadata, AgentUIMessage } from '~/agents/ui_message';
 import type { RevisionSource } from '~/agents/gesture_review';
 import type { BatchItemStatus, BatchReference, BatchReuseConfig } from '~/agents/batch';
 import type { ProposedGesture } from '~/agents/gesture_creator/schemas';
+import type { BatchKind, WordBatchConfig } from '~/agents/word_batch';
+import type { ProposeLessonWordsOutput } from '~/agents/word_creator/schemas';
 
 /** One akṣara of one script. Its strokes and glyph live in `text_gesture_variants`, one per font. */
 export const text_gestures = pgTable(
@@ -446,9 +448,14 @@ export const agent_chat_lessons = pgTable(
   ]
 );
 
-/** A mass run of the Gesture Creator: one focused chat per gesture, queued through QStash. */
+/**
+ * A mass run of a creator agent, queued through QStash: one focused chat per gesture
+ * (`agent_batch_items`) or per lesson (`word_batch_items`), depending on `kind`.
+ */
 export const agent_batches = pgTable('agent_batches', {
   id: serial().primaryKey(),
+  /** Which items the batch has; every query of one kind filters by it. */
+  kind: text().notNull().default('gesture').$type<BatchKind>(),
   title: text().notNull().default(''),
   /** Better Auth user id of the admin who started it. */
   user_id: text().notNull(),
@@ -460,6 +467,10 @@ export const agent_batches = pgTable('agent_batches', {
   font_family: text().$type<FontFamily>(),
   /** Optional part-reuse settings (base reuse, sign transfer, donor preferences). */
   reuse_config: jsonb().$type<BatchReuseConfig>(),
+  /** Word batches: a run's recommended words are saved to the lesson without a review. */
+  auto_accept: boolean().notNull().default(false),
+  /** Word batches: how accepted words are saved; null for gesture batches. */
+  word_config: jsonb().$type<WordBatchConfig>(),
   parallelism: smallint().notNull(),
   /** No run starts once the batch has cost this much (USD). */
   budget_usd: real(),
@@ -512,6 +523,49 @@ export const agent_batch_items = pgTable(
     index('agent_batch_items_gesture_idx').on(table.text_gesture_id),
     index('agent_batch_items_gesture_font_idx').on(table.text_gesture_id, table.font_family),
     index('agent_batch_items_status_idx').on(table.batch_id, table.status)
+  ]
+);
+
+/** One lesson of a word batch: its run, its proposal (kept even if the chat is deleted), its review. */
+export const word_batch_items = pgTable(
+  'word_batch_items',
+  {
+    id: serial().primaryKey(),
+    batch_id: integer()
+      .notNull()
+      .references(() => agent_batches.id, { onDelete: 'cascade' }),
+    text_lesson_id: integer()
+      .notNull()
+      .references(() => text_lessons.id, { onDelete: 'cascade' }),
+    status: text().notNull().default('queued').$type<BatchItemStatus>(),
+    /** The run's focused chat (reused when a run is retried); null for proposals made without one. */
+    chat_id: text().references(() => agent_chats.id, { onDelete: 'set null' }),
+    /** The `propose_lesson_words` call the proposal came from, or how it was made without an agent. */
+    tool_call_id: text(),
+    proposal: jsonb().$type<ProposeLessonWordsOutput>(),
+    /** `text_lessons.revision` the proposal was made for; saving it is refused once that moved on. */
+    based_on_revision: integer(),
+    /** `text_lessons.revision` once the words were saved (applied). */
+    applied_revision: integer(),
+    /** The `text_lesson_words` rows written when the words were saved. */
+    applied_word_ids: jsonb().$type<number[]>(),
+    /** USD the run's replies cost (the provider's charged amount). */
+    cost: real().notNull().default(0),
+    /** Why the run failed or ended without a proposal (the agent's last words). */
+    error: text(),
+    /** Run attempts (QStash retries and manual re-runs). */
+    attempts: smallint().notNull().default(0),
+    qstash_message_id: text(),
+    started_at: timestamp({ withTimezone: true }),
+    finished_at: timestamp({ withTimezone: true }),
+    reviewed_by: text(),
+    reviewed_at: timestamp({ withTimezone: true }),
+    created_at: timestamp({ withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [
+    unique('word_batch_items_batch_lesson_unique').on(table.batch_id, table.text_lesson_id),
+    index('word_batch_items_lesson_idx').on(table.text_lesson_id),
+    index('word_batch_items_batch_status_idx').on(table.batch_id, table.status)
   ]
 );
 
@@ -667,6 +721,25 @@ export const agentChatLessonsRelations = relations(agent_chat_lessons, ({ one })
 export const agentMessagesRelations = relations(agent_messages, ({ one }) => ({
   chat: one(agent_chats, {
     fields: [agent_messages.chat_id],
+    references: [agent_chats.id]
+  })
+}));
+
+export const agentBatchesRelations = relations(agent_batches, ({ many }) => ({
+  word_items: many(word_batch_items)
+}));
+
+export const wordBatchItemsRelations = relations(word_batch_items, ({ one }) => ({
+  batch: one(agent_batches, {
+    fields: [word_batch_items.batch_id],
+    references: [agent_batches.id]
+  }),
+  lesson: one(text_lessons, {
+    fields: [word_batch_items.text_lesson_id],
+    references: [text_lessons.id]
+  }),
+  chat: one(agent_chats, {
+    fields: [word_batch_items.chat_id],
     references: [agent_chats.id]
   })
 }));

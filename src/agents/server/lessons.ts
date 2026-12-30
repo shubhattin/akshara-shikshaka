@@ -160,10 +160,13 @@ export const loadFocusLesson = Effect.fn('agents.load_focus_lesson')(function* (
 
 type CrossLessonWord = WordCrossLessonMatch & { word: string };
 
-/** Rows of the language's other lessons having one of these words, newest first. */
+/**
+ * Rows of the language's lessons having one of these words, newest first: of the other lessons
+ * than `lessonId`, or of every lesson without it.
+ */
 export const selectCrossLessonWords = (
   client: DbTransaction,
-  input: { langId: number; lessonId: number; words: readonly string[] }
+  input: { langId: number; lessonId?: number; words: readonly string[] }
 ) =>
   client
     .select({
@@ -180,7 +183,7 @@ export const selectCrossLessonWords = (
     .where(
       and(
         eq(text_lessons.lang_id, input.langId),
-        ne(text_lessons.id, input.lessonId),
+        input.lessonId === undefined ? undefined : ne(text_lessons.id, input.lessonId),
         // both spellings: SQL `normalize()` needs a UTF8 database, which a local one may not be
         inArray(text_lesson_words.word, [
           ...new Set(input.words.flatMap((word) => [word.normalize('NFC'), word.normalize('NFD')]))

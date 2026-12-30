@@ -10,6 +10,7 @@ import { Card, CardContent } from '~/components/ui/card';
 import { Skeleton } from '~/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '~/components/ui/tabs';
 import { Label } from '~/components/ui/label';
+import { Switch } from '~/components/ui/switch';
 import {
   Select,
   SelectContent,
@@ -37,6 +38,23 @@ import {
 } from '~/state/lang_list';
 import { transliterate } from 'lipilekhika';
 import { Link } from '@tanstack/react-router';
+import { toast } from 'sonner';
+import {
+  MAX_RECORDING_SECONDS,
+  RECORDING_LIMIT_NOTICE,
+  processRecordedBlob,
+  type ProcessedRecording
+} from '~/util/audio_dsp';
+import {
+  AUDIO_UPLOAD_TIMEOUT_MS,
+  formatAudioDuration,
+  isRecordingSupported,
+  pickSupportedRecordingCodec,
+  resolveRecordedCodec,
+  stopRecordingAfter,
+  uploadAudioBlobToPresignedUrl,
+  type AudioUploadFormat
+} from '~/util/audio_recording';
 
 type Props = {
   onAudioSelect: (audio: audio_type) => void;
@@ -545,117 +563,28 @@ const AudioCreation = ({ text }: Props) => {
 const selected_device_id_atom = atom<string | null>(null);
 const SELECTED_DEVICE_ID_STORAGE_KEY = 'selected_device_id';
 
-// oxlint-disable-next-line complexity -- AudioRecord manages recording, device, and upload state; breakdown into smaller hooks deferred
-const AudioRecord = ({ text }: Props) => {
-  // const trpcClient = useTRPCClient();
-  const [langId, setLangId] = useState<number | null>(null);
-  const word_script_id = useAtomValue(base_word_script_id_atom);
-  const queryClient = useQueryClient();
-  const trpc = useTRPC();
-  const [, setSelectedAudio] = useAtom(selected_audio_atom);
+/** The recorder's own output, kept so the clean-up can be redone or undone. */
+type RawTake = { blob: Blob; format: AudioUploadFormat; elapsedSec: number };
+type RecordedTake = { raw: RawTake; clip: ProcessedRecording; url: string };
 
-  // Recording states
-  const isBrowserSupported =
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- runtime env check; window may be undefined during SSR
-    typeof window !== 'undefined' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- runtime env check; MediaRecorder may be undefined in non-browser env
-    typeof MediaRecorder !== 'undefined' &&
-    MediaRecorder.isTypeSupported('audio/webm; codecs=opus');
+type RecordPhase =
+  | { status: 'idle' }
+  | { status: 'recording'; stream: MediaStream }
+  | { status: 'processing' }
+  | { status: 'recorded'; take: RecordedTake };
+
+const IDLE: RecordPhase = { status: 'idle' };
+
+const stopStream = (stream: MediaStream) => stream.getTracks().forEach((track) => track.stop());
+
+/** Microphones the user can pick from; asks for the permission on mount. */
+const useMicDevices = (setError: (error: string | null) => void) => {
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useAtom(selected_device_id_atom);
-  const [recStatus, setRecStatus] = useState<'idle' | 'recording' | 'recorded'>('idle');
-  const [recError, setRecError] = useState<string | null>(null);
-  const recorderRef = useRef<MediaRecorder | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const chunksRef = useRef<Blob[]>([]);
-  const [recordedUrl, setRecordedUrl] = useState<string | null>(null);
-  const [recordedBlob, setRecordedBlob] = useState<Blob | null>(null);
-  const [reviewPlaying, setReviewPlaying] = useState(false);
-  const [recordElapsedMs, setRecordElapsedMs] = useState(0);
-  const [recordedDurationSec, setRecordedDurationSec] = useState<number | null>(null);
-  const langItems = [
-    { label: 'All', value: 'all' },
-    ...LANG_LIST.map((lang) => ({
-      label: lang,
-      // SAFETY: enum lookup validated - key is from controlled enum list.
-      value: String(lang_list_obj[lang as lang_list_type])
-    }))
-  ];
-  const micItems = [
-    { label: 'Select input', value: 'none' },
-    ...devices.map((d) => ({ label: d.label || 'Microphone', value: d.deviceId }))
-  ];
 
-  const get_upload_url_mut = useMutation(
-    trpc.audio_assets.get_upload_audio_asset_url.mutationOptions({
-      async onSuccess(data) {
-        // Ensure Content-Type matches presigned expectations (video/webm for .webm)
-        const putRes = await fetch(data.upload_url, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'video/webm' },
-          body: recordedBlob
-        });
-        if (!putRes.ok) throw new Error('Upload failed');
-
-        const text_key = await transliterate(text, get_script_from_id(word_script_id), 'Normal');
-        complete_upload_mut.mutateAsync({
-          lang_id: langId,
-          text: text,
-          text_key,
-          s3_key: data.s3_key
-        });
-      }
-    })
-  );
-
-  const complete_upload_mut = useMutation(
-    trpc.audio_assets.complete_upload_audio_asset.mutationOptions({
-      async onSuccess(data) {
-        setSelectedAudio({
-          id: data.id,
-          description: data.description,
-          s3_key: data.s3_key
-        });
-        queryClient.invalidateQueries(trpc.audio_assets.list_audio_assets.pathFilter());
-      },
-      onError: (_error) => {
-        // delete_uploaded_audio_file_mut.mutateAsync({
-        //   s3_key: error.data.
-        // });
-      }
-    })
-  );
-
-  const formatDuration = (seconds: number | null | undefined) => {
-    if (seconds == null || !isFinite(seconds)) return '...';
-    const total = Math.max(0, Math.round(seconds));
-    const m = Math.floor(total / 60);
-    const s = total % 60;
-    return `${m}:${String(s).padStart(2, '0')}`;
-  };
-
-  useEffect(() => {
-    let timer: NodeJS.Timeout | null = null;
-    if (recStatus === 'recording') {
-      // oxlint-disable-next-line react/set-state-in-effect -- intentional timer reset
-      setRecordElapsedMs(0);
-      timer = setInterval(() => setRecordElapsedMs((t) => t + 100), 100);
-    }
-    return () => {
-      if (timer) clearInterval(timer);
-    };
-  }, [recStatus]);
-
-  useEffect(() => {
-    return () => {
-      if (recordedUrl) URL.revokeObjectURL(recordedUrl);
-      if (streamRef.current) streamRef.current.getTracks().forEach((t) => t.stop());
-    };
-  }, [recordedUrl]);
-
-  const enumerateAudioDevices = useCallback(async () => {
+  const detectDevices = useCallback(async () => {
     try {
-      setRecError(null);
+      setError(null);
       // Request permission so labels populate
       const tmpStream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const all = await navigator.mediaDevices.enumerateDevices();
@@ -675,250 +604,446 @@ const AudioRecord = ({ text }: Props) => {
         setSelectedDeviceId(fallbackDeviceId);
         localStorage.setItem(SELECTED_DEVICE_ID_STORAGE_KEY, JSON.stringify(fallbackDeviceId));
       }
-      tmpStream.getTracks().forEach((t) => t.stop());
+      stopStream(tmpStream);
     } catch {
-      setRecError('Microphone permission denied or unavailable');
+      setError('Microphone permission denied or unavailable');
     }
-  }, [setDevices, setRecError, setSelectedDeviceId]);
+  }, [setDevices, setError, setSelectedDeviceId]);
 
   useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect -- intentional mount fetch
-    enumerateAudioDevices();
-    // on Mount fetch the devices
-  }, [enumerateAudioDevices]);
+    detectDevices();
+  }, [detectDevices]);
 
-  const startRecording = async () => {
-    if (!isBrowserSupported) return;
+  const selectDevice = (deviceId: string | null) => {
+    setSelectedDeviceId(deviceId);
+    localStorage.setItem(SELECTED_DEVICE_ID_STORAGE_KEY, JSON.stringify(deviceId));
+  };
+
+  return { devices, selectedDeviceId, selectDevice, detectDevices };
+};
+
+/** One take at a time: record, clean up, review. */
+const useTakeRecorder = (setError: (error: string | null) => void) => {
+  const [phase, setPhase] = useState<RecordPhase>(IDLE);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  // Bumped by whatever makes async work still under way stale: a newer step, a reset, unmounting.
+  const stepRef = useRef(0);
+
+  const takeUrl = phase.status === 'recorded' ? phase.take.url : null;
+  useEffect(() => {
+    return () => {
+      if (takeUrl) URL.revokeObjectURL(takeUrl);
+    };
+  }, [takeUrl]);
+
+  useEffect(() => {
+    return () => {
+      stepRef.current += 1;
+      if (recorderRef.current) stopStream(recorderRef.current.stream);
+    };
+  }, []);
+
+  const settle = async (raw: RawTake, clean: boolean) => {
+    const step = ++stepRef.current;
+    setPhase({ status: 'processing' });
+    const clip = await processRecordedBlob(raw.blob, {
+      trim: clean,
+      level: clean,
+      fallbackFormat: raw.format
+    });
+    if (step !== stepRef.current) return;
+    setPhase({
+      status: 'recorded',
+      take: { raw, clip, url: URL.createObjectURL(clip.blob) }
+    });
+  };
+
+  const start = async (deviceId: string | null, clean: boolean) => {
+    const codec = pickSupportedRecordingCodec();
+    if (!codec) {
+      setError('This browser cannot record audio');
+      return;
+    }
+    const step = ++stepRef.current;
+    let stream: MediaStream | null = null;
     try {
-      setRecError(null);
-      chunksRef.current = [];
-      setRecordedDurationSec(null);
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: selectedDeviceId ? { deviceId: { exact: selectedDeviceId } } : true
+      setError(null);
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: deviceId ? { deviceId: { exact: deviceId } } : true
       });
-      streamRef.current = stream;
-      const recorder = new MediaRecorder(stream, { mimeType: 'audio/webm; codecs=opus' });
-      recorderRef.current = recorder;
+      if (step !== stepRef.current) {
+        stopStream(stream);
+        return;
+      }
+      const recorder = new MediaRecorder(
+        stream,
+        codec.mimeType ? { mimeType: codec.mimeType } : undefined
+      );
+      const chunks: Blob[] = [];
+      const startedAt = performance.now();
       recorder.ondataavailable = (e) => {
-        if (e.data && e.data.size > 0) chunksRef.current.push(e.data);
+        if (e.data.size > 0) chunks.push(e.data);
       };
+      // Also fires on its own when the microphone goes away.
       recorder.onstop = () => {
-        const blob = new Blob(chunksRef.current, { type: 'audio/webm; codecs=opus' });
-        const url = URL.createObjectURL(blob);
-        setRecordedBlob(blob);
-        setRecordedUrl(url);
-        // Compute duration when metadata loads
-        try {
-          const tempAudio = document.createElement('audio');
-          tempAudio.preload = 'metadata';
-          tempAudio.src = url;
-          tempAudio.onloadedmetadata = () => {
-            setRecordedDurationSec(tempAudio.duration);
-          };
-        } catch {}
-        setRecStatus('recorded');
+        stopStream(recorder.stream);
+        recorderRef.current = null;
+        if (step !== stepRef.current) return;
+        const { format, contentType } = resolveRecordedCodec(codec, recorder.mimeType);
+        const blob = new Blob(chunks, { type: contentType });
+        if (blob.size === 0) {
+          setError('Nothing was recorded, please try again');
+          setPhase(IDLE);
+          return;
+        }
+        settle({ blob, format, elapsedSec: (performance.now() - startedAt) / 1000 }, clean);
       };
       recorder.start();
-      setRecStatus('recording');
+      stopRecordingAfter(recorder, MAX_RECORDING_SECONDS, () => toast.info(RECORDING_LIMIT_NOTICE));
+      recorderRef.current = recorder;
+      setPhase({ status: 'recording', stream });
     } catch {
-      setRecError('Failed to start recording');
+      if (stream) stopStream(stream);
+      setError('Failed to start recording');
     }
   };
 
-  const stopRecording = () => {
-    try {
-      recorderRef.current?.stop();
-      recorderRef.current = null;
-      if (streamRef.current) {
-        streamRef.current.getTracks().forEach((t) => t.stop());
-        streamRef.current = null;
-      }
-    } catch {
-      // ignore
-    }
+  const stop = () => {
+    if (recorderRef.current?.state === 'recording') recorderRef.current.stop();
   };
 
-  const playRecorded = () => {
-    setReviewPlaying(true);
+  const reset = () => {
+    stepRef.current += 1;
+    setPhase(IDLE);
   };
 
-  const pauseRecorded = () => {
+  return { phase, start, stop, settle, reset };
+};
+
+const RecordingTimer = () => {
+  const [elapsedSec, setElapsedSec] = useState(0);
+
+  useEffect(() => {
+    const startedAt = performance.now();
+    const timer = setInterval(
+      () => setElapsedSec(Math.floor((performance.now() - startedAt) / 1000)),
+      200
+    );
+    return () => clearInterval(timer);
+  }, []);
+
+  return (
+    <div className="text-center text-xs text-muted-foreground">Recording... {elapsedSec}s</div>
+  );
+};
+
+/** e.g. "Length: 1.4s · trimmed 0.8s · +6.2 dB" */
+const describeTake = ({ raw, clip }: RecordedTake, autoClean: boolean) => {
+  const length = `Length: ${formatAudioDuration(clip.durationSec ?? raw.elapsedSec)}`;
+  if (!clip.processed)
+    return autoClean ? `${length} · could not clean up, kept as recorded` : length;
+  const trimmedMs = clip.trimmedStartMs + clip.trimmedEndMs;
+  const trimmed = trimmedMs >= 50 ? `trimmed ${formatAudioDuration(trimmedMs / 1000)}` : null;
+  const gain =
+    Math.abs(clip.gainDb) >= 0.1
+      ? `${clip.gainDb > 0 ? '+' : '−'}${Math.abs(clip.gainDb).toFixed(1)} dB`
+      : null;
+  return [length, trimmed, gain].filter(Boolean).join(' · ');
+};
+
+const RecordInputPickers = ({
+  langId,
+  onLangChange,
+  mic,
+  disabled
+}: {
+  langId: number | null;
+  onLangChange: (langId: number | null) => void;
+  mic: ReturnType<typeof useMicDevices>;
+  disabled: boolean;
+}) => {
+  const langItems = [
+    { label: 'All', value: 'all' },
+    ...LANG_LIST.map((lang) => ({
+      label: lang,
+      // SAFETY: enum lookup validated - key is from controlled enum list.
+      value: String(lang_list_obj[lang as lang_list_type])
+    }))
+  ];
+  const micItems = [
+    { label: 'Select input', value: 'none' },
+    ...mic.devices.map((d) => ({ label: d.label || 'Microphone', value: d.deviceId }))
+  ];
+
+  return (
+    <div className="flex w-full flex-wrap items-center justify-center gap-6">
+      <div className="flex items-center gap-2">
+        <Label className="text-sm font-semibold">Language</Label>
+        <Select
+          items={langItems}
+          disabled={disabled}
+          value={langId === null ? 'all' : String(langId)}
+          onValueChange={(v) => onLangChange(v === 'all' ? null : Number(v))}
+        >
+          <SelectTrigger size="sm" className="w-28">
+            <SelectValue placeholder="All" />
+          </SelectTrigger>
+          <SelectContent>
+            {langItems.map(({ label, value }) => (
+              <SelectItem key={value} value={value}>
+                {label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="flex items-center gap-2">
+        <Label className="text-sm font-semibold">Mic</Label>
+        <Select
+          items={micItems}
+          disabled={disabled}
+          value={mic.selectedDeviceId || 'none'}
+          onValueChange={(v) => mic.selectDevice(v === 'none' ? null : v)}
+        >
+          <SelectTrigger size="sm" className="w-64">
+            <SelectValue placeholder="Select input" />
+          </SelectTrigger>
+          <SelectContent>
+            {micItems.map(({ label, value }) => (
+              <SelectItem key={value} value={value}>
+                {label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Button variant="secondary" size="sm" onClick={mic.detectDevices} disabled={disabled}>
+          <MdMic className="mr-1" /> Detect
+        </Button>
+      </div>
+    </div>
+  );
+};
+
+const uploadErrorMessage = (error: Error) =>
+  error.name === 'TimeoutError'
+    ? 'Upload timed out. Check your connection, then press Upload again.'
+    : error.message;
+
+const AudioRecord = ({ text }: Props) => {
+  const [langId, setLangId] = useState<number | null>(null);
+  const word_script_id = useAtomValue(base_word_script_id_atom);
+  const queryClient = useQueryClient();
+  const trpc = useTRPC();
+  const [, setSelectedAudio] = useAtom(selected_audio_atom);
+
+  const [recError, setRecError] = useState<string | null>(null);
+  const [autoClean, setAutoClean] = useState(true);
+  const [reviewPlaying, setReviewPlaying] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
+  const [isUploaded, setIsUploaded] = useState(false);
+  const mic = useMicDevices(setRecError);
+  const { phase, start, stop, settle, reset } = useTakeRecorder(setRecError);
+  const take = phase.status === 'recorded' ? phase.take : null;
+
+  const mountedRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const get_upload_url_mut = useMutation(
+    trpc.audio_assets.get_upload_audio_asset_url.mutationOptions()
+  );
+  const complete_upload_mut = useMutation(
+    trpc.audio_assets.complete_upload_audio_asset.mutationOptions()
+  );
+
+  const changeAutoClean = (clean: boolean) => {
+    setAutoClean(clean);
     setReviewPlaying(false);
+    if (take) settle(take.raw, clean);
   };
 
   const reRecord = () => {
     setSelectedAudio(null);
     setRecError(null);
-    setRecStatus('idle');
-    get_upload_url_mut.reset();
-    complete_upload_mut.reset();
     setReviewPlaying(false);
-    if (recordedUrl) URL.revokeObjectURL(recordedUrl);
-    setRecordedUrl(null);
-    setRecordedBlob(null);
-    chunksRef.current = [];
+    setIsUploaded(false);
+    reset();
   };
 
   const upload_recorded_func = async () => {
-    if (!recordedBlob) return;
+    if (!take || isUploading) return;
     setRecError(null);
-    const text_key = await transliterate(text, get_script_from_id(word_script_id), 'Normal');
-    await get_upload_url_mut.mutateAsync({
-      lang_id: langId,
-      text: text,
-      text_key
-    });
+    setIsUploading(true);
+    try {
+      const text_key = await transliterate(text, get_script_from_id(word_script_id), 'Normal');
+      const { upload_url, s3_key, content_type } = await get_upload_url_mut.mutateAsync({
+        lang_id: langId,
+        text,
+        text_key,
+        format: take.clip.format
+      });
+      await uploadAudioBlobToPresignedUrl({
+        uploadUrl: upload_url,
+        blob: take.clip.blob,
+        contentType: content_type,
+        signal: AbortSignal.timeout(AUDIO_UPLOAD_TIMEOUT_MS)
+      });
+      const completed = await complete_upload_mut.mutateAsync({
+        lang_id: langId,
+        text,
+        text_key,
+        s3_key
+      });
+      queryClient.invalidateQueries(trpc.audio_assets.list_audio_assets.pathFilter());
+      // The selection is shared: once this dialog is closed it may belong to another word.
+      if (!mountedRef.current) return;
+      setSelectedAudio({
+        id: completed.id,
+        description: completed.description,
+        s3_key: completed.s3_key
+      });
+      setIsUploaded(true);
+    } catch (error) {
+      // The take stays, so Upload can be pressed again.
+      setRecError(error instanceof Error ? uploadErrorMessage(error) : 'Upload failed');
+    } finally {
+      setIsUploading(false);
+    }
   };
 
-  const uploading_status = get_upload_url_mut.isPending || complete_upload_mut.isPending;
+  if (!isRecordingSupported()) {
+    return (
+      <div className="py-8 text-center text-sm text-muted-foreground">
+        Your browser does not support audio recording.
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4 py-2">
-      {!isBrowserSupported ? (
-        <div className="py-6 text-center text-sm text-muted-foreground">
-          Your browser does not support WebM/Opus recording.
+      <RecordInputPickers
+        langId={langId}
+        onLangChange={setLangId}
+        mic={mic}
+        disabled={phase.status !== 'idle'}
+      />
+      <Label className="flex items-center justify-center gap-2 text-sm">
+        <Switch
+          size="sm"
+          checked={autoClean}
+          onCheckedChange={changeAutoClean}
+          disabled={
+            phase.status === 'recording' ||
+            phase.status === 'processing' ||
+            isUploading ||
+            isUploaded
+          }
+        />
+        Trim silence &amp; level volume
+      </Label>
+
+      {recError && (
+        <div role="alert" className="text-center text-xs text-red-500">
+          {recError}
         </div>
-      ) : (
-        <>
-          <div className="flex w-full flex-wrap items-center justify-center gap-6">
-            <div className="flex items-center gap-2">
-              <Label className="text-sm font-semibold">Language</Label>
-              <Select
-                items={langItems}
-                disabled={recStatus === 'recording' || recStatus === 'recorded'}
-                value={langId === null ? 'all' : String(langId)}
-                onValueChange={(v) => setLangId(v === 'all' ? null : Number(v))}
-              >
-                <SelectTrigger size="sm" className="w-28">
-                  <SelectValue placeholder="All" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All</SelectItem>
-                  {LANG_LIST.map((lang) => (
-                    // SAFETY: enum lookup validated - key is from controlled enum list.
-                    <SelectItem key={lang} value={String(lang_list_obj[lang as lang_list_type])}>
-                      {lang}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="flex items-center gap-2">
-              <Label className="text-sm font-semibold">Mic</Label>
-              <Select
-                items={micItems}
-                disabled={recStatus === 'recording' || recStatus === 'recorded'}
-                value={selectedDeviceId || 'none'}
-                onValueChange={(v) => {
-                  setSelectedDeviceId(v === 'none' ? null : v);
-                  localStorage.setItem(SELECTED_DEVICE_ID_STORAGE_KEY, JSON.stringify(v));
-                }}
-              >
-                <SelectTrigger size="sm" className="w-64">
-                  <SelectValue placeholder="Select input" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="none">Select input</SelectItem>
-                  {devices.map((d) => (
-                    <SelectItem key={d.deviceId} value={d.deviceId}>
-                      {d.label || 'Microphone'}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={enumerateAudioDevices}
-                disabled={recStatus === 'recording' || recStatus === 'recorded'}
-              >
-                <MdMic className="mr-1" /> Detect
-              </Button>
-            </div>
-          </div>
-
-          {recError && <div className="text-center text-xs text-red-500">{recError}</div>}
-
-          {/* Recording Visualization */}
-          {recStatus === 'recording' && (
-            <div className="space-y-4">
-              {/* eslint-disable-next-line react/refs -- intentional ref access for visualization */}
-              <RecordingVisualization stream={streamRef.current} isRecording={true} />
-              <div className="text-center text-xs text-muted-foreground">
-                Recording... {Math.floor(recordElapsedMs / 1000)}s
-              </div>
-            </div>
-          )}
-
-          {/* Recorded Audio Waveform Player */}
-          {recStatus === 'recorded' && recordedUrl && (
-            <div className="flex flex-col items-center space-y-4">
-              <div className="text-xs text-muted-foreground">
-                Length: {formatDuration(recordedDurationSec)}
-              </div>
-              <div className="w-full max-w-md">
-                <WaveformPlayer
-                  audioUrl={recordedUrl}
-                  isPlaying={reviewPlaying}
-                  onPlay={playRecorded}
-                  onPause={pauseRecorded}
-                />
-              </div>
-            </div>
-          )}
-
-          <div className="flex items-center justify-center gap-3">
-            {!complete_upload_mut.isSuccess && (
-              <>
-                {recStatus !== 'recording' && !recordedBlob && (
-                  <Button
-                    className="gap-2"
-                    variant="outline"
-                    disabled={!selectedDeviceId}
-                    onClick={startRecording}
-                  >
-                    <MdMic className="text-emerald-600" /> Record
-                  </Button>
-                )}
-                {recStatus === 'recording' && (
-                  <Button className="gap-2" variant="destructive" onClick={stopRecording}>
-                    <MdStop /> Stop
-                  </Button>
-                )}
-                {recStatus === 'recorded' && (
-                  <>
-                    <Button
-                      className="gap-2"
-                      variant="outline"
-                      onClick={reRecord}
-                      disabled={uploading_status}
-                    >
-                      <MdRefresh /> Re-record
-                    </Button>
-                    {!uploading_status && (
-                      <Button className="gap-2" variant="default" onClick={upload_recorded_func}>
-                        <MdCloudUpload /> Upload
-                      </Button>
-                    )}
-                  </>
-                )}
-                {uploading_status && (
-                  <div className="text-sm text-muted-foreground">Uploading...</div>
-                )}
-              </>
-            )}
-            {complete_upload_mut.isSuccess && (
-              <>
-                <div className="text-sm text-emerald-600">Uploaded</div>
-                <Button className="gap-2" variant="outline" onClick={reRecord}>
-                  <MdRefresh /> Re-record Another Audio
-                </Button>
-              </>
-            )}
-          </div>
-        </>
       )}
+
+      {phase.status === 'recording' && (
+        <div className="space-y-4">
+          <RecordingVisualization stream={phase.stream} isRecording={true} />
+          <RecordingTimer />
+        </div>
+      )}
+
+      {phase.status === 'processing' && (
+        <div className="text-center text-sm text-muted-foreground">Processing...</div>
+      )}
+
+      {take && (
+        <div className="flex flex-col items-center space-y-4">
+          <div className="text-xs text-muted-foreground">{describeTake(take, autoClean)}</div>
+          <div className="w-full max-w-md">
+            <WaveformPlayer
+              key={take.url}
+              audioUrl={take.url}
+              isPlaying={reviewPlaying}
+              onPlay={() => setReviewPlaying(true)}
+              onPause={() => setReviewPlaying(false)}
+            />
+          </div>
+        </div>
+      )}
+
+      <div className="flex items-center justify-center gap-3">
+        {phase.status === 'idle' && (
+          <Button
+            className="gap-2"
+            variant="outline"
+            disabled={!mic.selectedDeviceId}
+            onClick={() => start(mic.selectedDeviceId, autoClean)}
+          >
+            <MdMic className="text-emerald-600" /> Record
+          </Button>
+        )}
+        {phase.status === 'recording' && (
+          <Button className="gap-2" variant="destructive" onClick={stop}>
+            <MdStop /> Stop
+          </Button>
+        )}
+        {take && (
+          <TakeActions
+            status={isUploading ? 'uploading' : isUploaded ? 'uploaded' : 'ready'}
+            onReRecord={reRecord}
+            onUpload={upload_recorded_func}
+          />
+        )}
+      </div>
     </div>
+  );
+};
+
+const TakeActions = ({
+  status,
+  onReRecord,
+  onUpload
+}: {
+  status: 'ready' | 'uploading' | 'uploaded';
+  onReRecord: () => void;
+  onUpload: () => void;
+}) => {
+  if (status === 'uploaded') {
+    return (
+      <>
+        <div className="text-sm text-emerald-600">Uploaded</div>
+        <Button className="gap-2" variant="outline" onClick={onReRecord}>
+          <MdRefresh /> Re-record Another Audio
+        </Button>
+      </>
+    );
+  }
+  return (
+    <>
+      <Button
+        className="gap-2"
+        variant="outline"
+        onClick={onReRecord}
+        disabled={status === 'uploading'}
+      >
+        <MdRefresh /> Re-record
+      </Button>
+      {status === 'uploading' ? (
+        <div className="text-sm text-muted-foreground">Uploading...</div>
+      ) : (
+        <Button className="gap-2" variant="default" onClick={onUpload}>
+          <MdCloudUpload /> Upload
+        </Button>
+      )}
+    </>
   );
 };
 

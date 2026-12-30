@@ -30,6 +30,7 @@ import { Route as authAuthAudio_assetsIndexRouteImport } from './routes/(auth)/_
 import { Route as authAuthGesturesIndexRouteImport } from './routes/(auth)/_auth/gestures/index'
 import { Route as authAuthImage_assetsIndexRouteImport } from './routes/(auth)/_auth/image_assets/index'
 import { Route as authAuthLessonsIndexRouteImport } from './routes/(auth)/_auth/lessons/index'
+import { Route as authAuthLessonsAudioRouteImport } from './routes/(auth)/_auth/lessons/audio'
 import { Route as AdminAgentsBatchesIndexRouteImport } from './routes/admin/agents/batches/index'
 import { Route as AdminAgentsBatchesBatchIdRouteImport } from './routes/admin/agents/batches/$batchId'
 import { Route as ApiAgentsBatchFailedRouteImport } from './routes/api.agents.batch.failed'
@@ -153,6 +154,11 @@ const authAuthLessonsIndexRoute = authAuthLessonsIndexRouteImport.update({
   path: '/lessons/',
   getParentRoute: () => authAuthRoute,
 } as any)
+const authAuthLessonsAudioRoute = authAuthLessonsAudioRouteImport.update({
+  id: '/lessons/audio',
+  path: '/lessons/audio',
+  getParentRoute: () => authAuthRoute,
+} as any)
 const AdminAgentsBatchesIndexRoute = AdminAgentsBatchesIndexRouteImport.update({
   id: '/batches/',
   path: '/batches/',
@@ -258,6 +264,7 @@ export interface FileRoutesByFullPath {
   '/api/trpc/$': typeof ApiTrpcSplatRoute
   '/learn/': typeof publicLearnIndexRoute
   '/admin/agents/': typeof AdminAgentsIndexRoute
+  '/lessons/audio': typeof authAuthLessonsAudioRoute
   '/admin/agents/batches/$batchId': typeof AdminAgentsBatchesBatchIdRoute
   '/api/agents/batch/failed': typeof ApiAgentsBatchFailedRoute
   '/api/agents/batch/run': typeof ApiAgentsBatchRunRoute
@@ -294,6 +301,7 @@ export interface FileRoutesByTo {
   '/api/trpc/$': typeof ApiTrpcSplatRoute
   '/learn': typeof publicLearnIndexRoute
   '/admin/agents': typeof AdminAgentsIndexRoute
+  '/lessons/audio': typeof authAuthLessonsAudioRoute
   '/admin/agents/batches/$batchId': typeof AdminAgentsBatchesBatchIdRoute
   '/api/agents/batch/failed': typeof ApiAgentsBatchFailedRoute
   '/api/agents/batch/run': typeof ApiAgentsBatchRunRoute
@@ -334,6 +342,7 @@ export interface FileRoutesById {
   '/api/trpc/$': typeof ApiTrpcSplatRoute
   '/(public)/learn/': typeof publicLearnIndexRoute
   '/admin/agents/': typeof AdminAgentsIndexRoute
+  '/(auth)/_auth/lessons/audio': typeof authAuthLessonsAudioRoute
   '/admin/agents/batches/$batchId': typeof AdminAgentsBatchesBatchIdRoute
   '/api/agents/batch/failed': typeof ApiAgentsBatchFailedRoute
   '/api/agents/batch/run': typeof ApiAgentsBatchRunRoute
@@ -374,6 +383,7 @@ export interface FileRouteTypes {
     | '/api/trpc/$'
     | '/learn/'
     | '/admin/agents/'
+    | '/lessons/audio'
     | '/admin/agents/batches/$batchId'
     | '/api/agents/batch/failed'
     | '/api/agents/batch/run'
@@ -410,6 +420,7 @@ export interface FileRouteTypes {
     | '/api/trpc/$'
     | '/learn'
     | '/admin/agents'
+    | '/lessons/audio'
     | '/admin/agents/batches/$batchId'
     | '/api/agents/batch/failed'
     | '/api/agents/batch/run'
@@ -449,6 +460,7 @@ export interface FileRouteTypes {
     | '/api/trpc/$'
     | '/(public)/learn/'
     | '/admin/agents/'
+    | '/(auth)/_auth/lessons/audio'
     | '/admin/agents/batches/$batchId'
     | '/api/agents/batch/failed'
     | '/api/agents/batch/run'
@@ -644,6 +656,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof authAuthLessonsIndexRouteImport
       parentRoute: typeof authAuthRoute
     }
+    '/(auth)/_auth/lessons/audio': {
+      id: '/(auth)/_auth/lessons/audio'
+      path: '/lessons/audio'
+      fullPath: '/lessons/audio'
+      preLoaderRoute: typeof authAuthLessonsAudioRouteImport
+      parentRoute: typeof authAuthRoute
+    }
     '/admin/agents/batches/': {
       id: '/admin/agents/batches/'
       path: '/batches'
@@ -795,6 +814,7 @@ const AdminRouteRouteWithChildren = AdminRouteRoute._addFileChildren(
 )
 
 interface authAuthRouteChildren {
+  authAuthLessonsAudioRoute: typeof authAuthLessonsAudioRoute
   authAuthAnalyticsIndexRoute: typeof authAuthAnalyticsIndexRoute
   authAuthAudio_assetsIndexRoute: typeof authAuthAudio_assetsIndexRoute
   authAuthGesturesIndexRoute: typeof authAuthGesturesIndexRoute
@@ -807,6 +827,7 @@ interface authAuthRouteChildren {
 }
 
 const authAuthRouteChildren: authAuthRouteChildren = {
+  authAuthLessonsAudioRoute: authAuthLessonsAudioRoute,
   authAuthAnalyticsIndexRoute: authAuthAnalyticsIndexRoute,
   authAuthAudio_assetsIndexRoute: authAuthAudio_assetsIndexRoute,
   authAuthGesturesIndexRoute: authAuthGesturesIndexRoute,

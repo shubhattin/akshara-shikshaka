@@ -2,12 +2,31 @@ import { z } from 'zod';
 import { Effect } from 'effect';
 import { and, asc, count, desc, eq, ilike } from 'drizzle-orm';
 import { audio_assets } from '~/db/schema';
-import { get_lang_from_id } from '~/state/lang_list';
-import { PROJECT_S3_ALIAS } from '~/constants';
+import {
+  AUDIO_DESCRIPTION_MAX_LENGTH,
+  assertValidAudioS3Key,
+  attach_existing_audio_schema,
+  attach_recorded_audio_schema,
+  attachExistingAudio,
+  attachRecordedAudio,
+  buildAudioDescription,
+  buildAudioS3Key,
+  buildRecordedAudioS3Key,
+  discardRecording,
+  getAudioStudioOverview,
+  insertRecordedAudio,
+  lockAudioKey,
+  recordingSavedAlready
+} from '~/agents/server/audio_studio';
+import { refreshLessonCache } from '~/agents/server/apply_lesson_words';
 import { AiProvider, VoiceTypeEnum, type VoiceType } from '~/effect/ai';
-import { ObjectStorage } from '~/effect/storage';
-import { dbRun } from '~/effect/database';
-import { CACHE, invalidateAndRefreshCache } from '~/util/cache.server/cache_loaders';
+import {
+  AUDIO_FORMAT_CONTENT_TYPE,
+  AUDIO_UPLOAD_FORMATS,
+  ObjectStorage,
+  type AudioUploadFormat
+} from '~/effect/storage';
+import { dbRun, dbTransaction } from '~/effect/database';
 import { DatabaseError } from '~/effect/errors';
 import { reportSwallowedEffect } from '~/effect/posthog_error';
 import { t, protectedAdminProcedure } from '../trpc_init';
@@ -37,14 +56,12 @@ export const uploadAudioAsset = Effect.fn('uploadAudioAsset')(function* (input: 
   yield* Effect.logInfo('audio generated');
 
   const { fileBuffer, fileType } = audioBuffer;
-  const s3_key =
-    // SAFETY: validated at boundary - type assertion is safe based on prior schema check.
-    `${PROJECT_S3_ALIAS}/audio_assets/${input.text_key}_${input.lang_id ? get_lang_from_id(input.lang_id) + '_' : ''}${crypto.randomUUID()}.${fileType}` as `${typeof PROJECT_S3_ALIAS}/audio_assets/${string}.opus`;
+  const s3_key = buildAudioS3Key(input, fileType);
 
   yield* storage.uploadAssetFile(s3_key, fileBuffer);
   yield* Effect.logInfo('audio uploaded', { s3_key });
 
-  const description = `${input.text} (${input.text_key})`;
+  const description = buildAudioDescription(input);
 
   const result = yield* dbRun('insert_audio_asset', async (db) => {
     const [row] = await db
@@ -139,19 +156,50 @@ export const deleteAudioAsset = Effect.fn('deleteAudioAsset')(function* (input: 
   result.optional_lessons.forEach((lesson) => lesson_ids.add(lesson.id));
   result.words.forEach((word) => lesson_ids.add(word.lesson.id));
 
-  if (lesson_ids.size > 0) {
-    yield* Effect.forEach(
-      Array.from(lesson_ids),
-      (lesson_id) =>
-        invalidateAndRefreshCache({
-          cache: CACHE.lessons.text_lesson_info,
-          params: { lesson_id }
-        }),
-      { concurrency: 4 }
-    );
-  }
+  // reports a failing cache instead of failing: the audio is deleted already
+  yield* Effect.forEach(lesson_ids, refreshLessonCache, { concurrency: 4, discard: true });
 
   return { deleted: true as const };
+});
+
+/** Where the browser uploads a recording to, and the content type it has to send it with. */
+export const getAudioUploadUrl = Effect.fn('getAudioUploadUrl')(function* (input: {
+  lang_id?: number | null;
+  text_key: string;
+  format?: AudioUploadFormat;
+}) {
+  const storage = yield* ObjectStorage;
+  const format = input.format ?? 'webm';
+  const content_type = AUDIO_FORMAT_CONTENT_TYPE[format];
+  const s3_key = buildRecordedAudioS3Key({ ...input, format });
+  const upload_url = yield* storage.getAudioAssetUploadUrl(s3_key, content_type);
+  return { upload_url, s3_key, content_type };
+});
+
+/** Add an uploaded recording to the library; the file goes if that fails. */
+export const completeAudioUpload = Effect.fn('completeAudioUpload')(function* (input: {
+  lang_id?: number | null;
+  text: string;
+  text_key: string;
+  s3_key: string;
+}) {
+  const { lang_id, s3_key } = input;
+  yield* assertValidAudioS3Key(s3_key);
+  const description = buildAudioDescription(input);
+  const audio = yield* dbTransaction('complete_upload_audio_asset', async (tx) => {
+    await lockAudioKey(tx, s3_key);
+    return insertRecordedAudio(tx, { description, lang_id, s3_key });
+  }).pipe(
+    Effect.flatMap((row) => (row ? Effect.succeed(row) : Effect.fail(recordingSavedAlready()))),
+    Effect.tapError(() => discardRecording(s3_key))
+  );
+  return {
+    completed: true as const,
+    id: audio.id,
+    s3_key,
+    description,
+    type: 'recorded' as const
+  };
 });
 
 const list_audio_assets_route = protectedAdminProcedure
@@ -253,20 +301,11 @@ const get_upload_audio_asset_url_route = protectedAdminProcedure
     z.object({
       lang_id: z.int().optional().nullable(),
       text: z.string(),
-      text_key: z.string()
+      text_key: z.string(),
+      format: z.enum(AUDIO_UPLOAD_FORMATS).optional()
     })
   )
-  .mutation(async ({ input }) =>
-    runTrpcEffect(
-      Effect.gen(function* () {
-        const storage = yield* ObjectStorage;
-        const s3_key =
-          `${PROJECT_S3_ALIAS}/audio_assets/${input.text_key}_${input.lang_id ? get_lang_from_id(input.lang_id) + '_' : ''}${crypto.randomUUID()}.webm` as const;
-        const upload_url = yield* storage.getAudioAssetUploadUrl(s3_key);
-        return { upload_url, s3_key };
-      })
-    )
-  );
+  .mutation(async ({ input }) => runTrpcEffect(getAudioUploadUrl(input)));
 
 const complete_upload_audio_asset_route = protectedAdminProcedure
   .input(
@@ -277,49 +316,16 @@ const complete_upload_audio_asset_route = protectedAdminProcedure
       s3_key: z.string()
     })
   )
-  .mutation(async ({ input }) =>
-    runTrpcEffect(
-      Effect.gen(function* () {
-        const description = `${input.text} (${input.text_key})`;
-        const result = yield* dbRun('complete_upload_audio_asset', async (db) => {
-          const [row] = await db
-            .insert(audio_assets)
-            .values({
-              description,
-              lang_id: input.lang_id,
-              s3_key: input.s3_key,
-              type: 'recorded'
-            })
-            .returning();
-          return row;
-        });
-        if (!result) {
-          return yield* Effect.fail(
-            DatabaseError.make({
-              operation: 'complete_upload_audio_asset',
-              cause: new Error('Insert returned no row')
-            })
-          );
-        }
-        return {
-          completed: true as const,
-          id: result.id,
-          s3_key: input.s3_key,
-          description,
-          type: 'recorded' as const
-        };
-      })
-    )
-  );
+  .mutation(async ({ input }) => runTrpcEffect(completeAudioUpload(input)));
+
+export const update_audio_asset_schema = z.object({
+  id: z.int(),
+  description: z.string().trim().max(AUDIO_DESCRIPTION_MAX_LENGTH),
+  lang_id: z.int().optional().nullable()
+});
 
 const update_audio_asset_route = protectedAdminProcedure
-  .input(
-    z.object({
-      id: z.int(),
-      description: z.string(),
-      lang_id: z.int().optional().nullable()
-    })
-  )
+  .input(update_audio_asset_schema)
   .mutation(async ({ input: { id, description, lang_id } }) =>
     runTrpcEffect(
       Effect.gen(function* () {
@@ -334,11 +340,26 @@ const update_audio_asset_route = protectedAdminProcedure
     )
   );
 
+const audio_studio_overview_route = protectedAdminProcedure
+  .input(z.object({ lang_id: z.int().positive().optional() }).optional())
+  .query(async ({ input }) => runTrpcEffect(getAudioStudioOverview(input)));
+
+const attach_recorded_audio_route = protectedAdminProcedure
+  .input(attach_recorded_audio_schema)
+  .mutation(async ({ input }) => runTrpcEffect(attachRecordedAudio(input)));
+
+const attach_existing_audio_route = protectedAdminProcedure
+  .input(attach_existing_audio_schema)
+  .mutation(async ({ input }) => runTrpcEffect(attachExistingAudio(input)));
+
 export const audio_assets_router = t.router({
   list_audio_assets: list_audio_assets_route,
   upload_audio_asset: make_upload_audio_asset_route,
   delete_audio_asset: delete_audio_asset_route,
   update_audio_asset: update_audio_asset_route,
   get_upload_audio_asset_url: get_upload_audio_asset_url_route,
-  complete_upload_audio_asset: complete_upload_audio_asset_route
+  complete_upload_audio_asset: complete_upload_audio_asset_route,
+  audio_studio_overview: audio_studio_overview_route,
+  attach_recorded_audio: attach_recorded_audio_route,
+  attach_existing_audio: attach_existing_audio_route
 });

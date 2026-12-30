@@ -7,10 +7,28 @@ import { isAgentImageKey, type AgentImageMediaType } from '~/agents/image_attach
 import { AppConfig } from './config';
 import { StorageError } from './errors';
 
+/** What browsers record in: Chrome and Firefox WebM or Ogg, Safari MP4, and WAV everywhere. */
+export const AUDIO_UPLOAD_FORMATS = ['webm', 'wav', 'm4a', 'ogg'] as const;
+export type AudioUploadFormat = (typeof AUDIO_UPLOAD_FORMATS)[number];
+
+/**
+ * The `Content-Type` a recording is uploaded with. Not looked up by extension: that gives
+ * `video/webm` for WebM.
+ */
+export const AUDIO_FORMAT_CONTENT_TYPE = {
+  webm: 'audio/webm',
+  wav: 'audio/wav',
+  m4a: 'audio/mp4',
+  ogg: 'audio/ogg'
+} as const satisfies Readonly<Record<AudioUploadFormat, string>>;
+
 export type AssetLocation =
   | `${typeof PROJECT_S3_ALIAS}/image_assets/${string}.webp`
   | `${typeof PROJECT_S3_ALIAS}/audio_assets/${string}.webm`
-  | `${typeof PROJECT_S3_ALIAS}/audio_assets/${string}.opus`;
+  | `${typeof PROJECT_S3_ALIAS}/audio_assets/${string}.opus`
+  | `${typeof PROJECT_S3_ALIAS}/audio_assets/${string}.wav`
+  | `${typeof PROJECT_S3_ALIAS}/audio_assets/${string}.m4a`
+  | `${typeof PROJECT_S3_ALIAS}/audio_assets/${string}.ogg`;
 
 const tryStorage = <A>(operation: string, key: string | undefined, run: () => Promise<A>) =>
   Effect.tryPromise({
@@ -83,8 +101,13 @@ export class ObjectStorage extends Context.Service<
       fileBuffer: Buffer
     ) => Effect.Effect<unknown, StorageError>;
     readonly deleteAssetFile: (key: string) => Effect.Effect<unknown, StorageError>;
+    /**
+     * A signed PUT URL (2 min) for a recording. The browser should send `contentType`: S3 stores
+     * the one it gets, and the signature does not cover it.
+     */
     readonly getAudioAssetUploadUrl: (
-      key: `${typeof PROJECT_S3_ALIAS}/audio_assets/${string}.webm`
+      key: `${typeof PROJECT_S3_ALIAS}/audio_assets/${string}.${AudioUploadFormat}`,
+      contentType?: string
     ) => Effect.Effect<string, StorageError>;
     /** Store an agent chat image, tagged `state=pending` until its message is sent. */
     readonly putAgentImage: (
@@ -166,17 +189,18 @@ export class ObjectStorage extends Context.Service<
               })
             );
           }),
-        getAudioAssetUploadUrl: (key) =>
+        getAudioAssetUploadUrl: (key, contentType) =>
           tryStorage('getAudioAssetUploadUrl', key, async () => {
             const { s3, getSignedUrl, PutObjectCommand, StorageClass, mime } = await getS3();
             const command = new PutObjectCommand({
               Bucket: bucket,
               Key: key,
-              ContentType: mime.lookup(key) || 'application/octet-stream',
+              ContentType: contentType ?? (mime.lookup(key) || 'application/octet-stream'),
               StorageClass: StorageClass.STANDARD
             });
             return getSignedUrl(s3, command, {
-              expiresIn: ms('30secs') / 1000
+              // a slow phone may take a while to start sending
+              expiresIn: ms('2mins') / 1000
             });
           }),
         putAgentImage: (key, bytes, mediaType) =>

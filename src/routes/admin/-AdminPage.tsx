@@ -3,6 +3,7 @@ import { Link } from '@tanstack/react-router';
 import {
   FaBookOpen,
   FaChartBar,
+  FaMicrophone,
   FaRegHandPaper,
   FaRegImage,
   FaRobot,
@@ -12,7 +13,14 @@ import { IoMdArrowRoundBack } from 'react-icons/io';
 import { cn } from '~/lib/utils';
 
 type AdminDestination = {
-  to: '/lessons' | '/gestures' | '/analytics' | '/image_assets' | '/audio_assets' | '/admin/agents';
+  to:
+    | '/lessons'
+    | '/lessons/audio'
+    | '/gestures'
+    | '/analytics'
+    | '/image_assets'
+    | '/audio_assets'
+    | '/admin/agents';
   label: string;
   description: string;
   icon: IconType;
@@ -38,6 +46,14 @@ const destinations: AdminDestination[] = [
     hoverClass: 'hover:border-emerald-400'
   },
   {
+    to: '/lessons/audio',
+    label: 'Audio Studio',
+    description: 'Record varṇas and words one after another, and review what lessons play.',
+    icon: FaMicrophone,
+    iconClass: 'from-red-400 to-rose-500',
+    hoverClass: 'hover:border-red-400'
+  },
+  {
     to: '/analytics',
     label: 'Analytics',
     description: 'Review gesture practice volume and learner trends.',
@@ -55,7 +71,7 @@ const destinations: AdminDestination[] = [
   },
   {
     to: '/audio_assets',
-    label: 'Audio',
+    label: 'Audio Library',
     description: 'Upload and manage pronunciation audio for letters and words.',
     icon: FaVolumeUp,
     iconClass: 'from-cyan-400 to-blue-500',

@@ -15,6 +15,7 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   ExternalLinkIcon,
+  ImagePlusIcon,
   Undo2Icon,
   XIcon
 } from 'lucide-react';
@@ -27,18 +28,26 @@ import { Label } from '~/components/ui/label';
 import { Skeleton } from '~/components/ui/skeleton';
 import { Spinner } from '~/components/ui/spinner';
 import { Switch } from '~/components/ui/switch';
+import { cn } from '~/lib/utils';
 import { BatchStatusBadge } from '../batches/BatchStatusBadge';
 import { KeyHint } from '../review/KeyHint';
 import type { ApplyMode, ProposalRow, WordEdit, WordEdits } from '../word/proposal_words';
 import { Badge, ProposalWordRow } from '../word/ProposalWordRow';
 import { blockedReason, ModeChoice, Notice, PickButtons, wordCount } from '../word/review_controls';
-import type { WordBatchActions } from './use_word_batch_actions';
+import type { ImageDecision, ImageDecisions } from './coupled_image';
+import { CoupledImageSlot } from './CoupledImageSlot';
+import {
+  useCoupledImageActions,
+  type CoupledImageActions,
+  type WordBatchActions
+} from './use_word_batch_actions';
 import { ConflictBadge, CostTag, RevisingBadge } from './WordItemBadges';
 import type { WordBatchDetail, WordBatchItem, WordBatchProposal } from './word_batch_queries';
 import {
   lessonListLabel,
   neighbourOf,
   nextToReview,
+  plannedImages,
   reviewPlan,
   stillProposedIn,
   type WordReviewSession
@@ -58,6 +67,7 @@ type ReviewDraft = {
   /** Left out: as the batch was set up */
   mode?: ApplyMode;
   reuse?: boolean;
+  images?: ImageDecisions;
 };
 
 /** By batch item */
@@ -85,15 +95,21 @@ function useLessonReview(input: {
       return { ...all, [row.id]: { ...draft, ...patch(draft) } };
     });
   const draft = draftIn(drafts);
-  const review = reviewPlan(row, draft.mode ?? config.apply_mode, draft.edits);
+  const reuse = draft.reuse ?? config.reuse_cross_lesson_media;
+  const review = reviewPlan(row, draft.mode ?? config.apply_mode, draft.edits, {
+    reuse,
+    decisions: draft.images
+  });
   return {
     row,
     review,
-    reuse: draft.reuse ?? config.reuse_cross_lesson_media,
+    reuse,
     setMode: (mode: ApplyMode) => change(() => ({ mode })),
     setReuse: (reuse: boolean) => change(() => ({ reuse })),
     editRow: (index: number, edit: WordEdit) =>
       change(({ edits }) => ({ edits: { ...edits, [index]: { ...edits[index], ...edit } } })),
+    decideImage: (jobId: number, decision: ImageDecision) =>
+      change(({ images }) => ({ images: { ...images, [jobId]: decision } })),
     pickRows: (isPicked: (row: ProposalRow) => boolean) =>
       change(({ edits }) => ({
         edits: Object.fromEntries(
@@ -102,6 +118,15 @@ function useLessonReview(input: {
       }))
   };
 }
+
+/** The drafts without what was decided about one picture. */
+const forgetImage = (drafts: ReviewDrafts, jobId: number): ReviewDrafts =>
+  Object.fromEntries(
+    Object.entries(drafts).map(([itemId, draft]) => [
+      itemId,
+      draft.images?.[jobId] ? { ...draft, images: { ...draft.images, [jobId]: {} } } : draft
+    ])
+  );
 
 type LessonReview = NonNullable<ReturnType<typeof useLessonReview>>;
 
@@ -224,11 +249,18 @@ function ProposedWords({
   lesson,
   conflict,
   disabled,
+  images,
   isWaiting
 }: {
   lesson: LessonReview;
   conflict: boolean;
   disabled: boolean;
+  images: {
+    /** Left out for a batch without pictures, until the admin asks for them */
+    shown: boolean;
+    onShow: () => void;
+    actions: CoupledImageActions;
+  };
   isWaiting: (itemId: number) => boolean;
 }) {
   const { row, review, reuse } = lesson;
@@ -240,10 +272,27 @@ function ProposedWords({
       {proposal.warnings.map((warning) => (
         <Notice key={warning}>{warning}</Notice>
       ))}
-      <PickButtons rows={review.rows} disabled={disabled} onPick={lesson.pickRows} />
+      <div className="flex flex-wrap items-center gap-1">
+        <div className="min-w-0 flex-1">
+          <PickButtons rows={review.rows} disabled={disabled} onPick={lesson.pickRows} />
+        </div>
+        {images.shown ? null : (
+          <Button
+            size="xs"
+            variant="ghost"
+            className="text-muted-foreground"
+            title="Show image controls beside the words"
+            onClick={images.onShow}
+          >
+            <ImagePlusIcon />
+            Add images
+          </Button>
+        )}
+      </div>
       <ul aria-label="Proposed words" className="flex flex-col gap-1.5">
         {review.rows.map((word) => {
           const proposed = proposal.words[word.index];
+          const slot = images.shown ? review.slots[word.index] : undefined;
           const also = proposed && !word.wordEdited ? stillProposedIn(proposed, isWaiting) : [];
           return (
             <ProposalWordRow
@@ -255,6 +304,18 @@ function ProposedWords({
               copies={review.mode === 'replace' || !word.in_lesson}
               disabled={disabled}
               onEdit={(edit) => lesson.editRow(word.index, edit)}
+              imageSlot={
+                slot && slot.kind !== 'hidden' ? (
+                  <CoupledImageSlot
+                    slot={slot}
+                    itemId={row.id}
+                    row={word}
+                    disabled={disabled}
+                    actions={images.actions}
+                    onDecide={lesson.decideImage}
+                  />
+                ) : null
+              }
               extraBadges={
                 also.length > 0 ? (
                   <Badge title={`Still to review in this batch: ${lessonListLabel(also, 12)}`}>
@@ -371,14 +432,15 @@ function ReviewFooter({
 }) {
   const { plan, mode } = lesson.review;
   const icon = pending === 'accept' ? <Spinner className="size-3.5" /> : <CheckIcon />;
+  const saves = [wordCount(plan.count), plannedImages(lesson.review)].filter(Boolean).join(' · ');
   const verb = mode === 'replace' ? 'Replace' : 'Accept';
   return (
     <div className="flex flex-wrap items-center gap-2">
       <p aria-live="polite" className="min-w-0 flex-1 text-xs text-muted-foreground tabular-nums">
         {blocked ??
           (armed
-            ? `Removes ${plan.removed.join(', ') || 'nothing'}. Press again to save ${wordCount(plan.count)}.`
-            : `Saves ${wordCount(plan.count)}`)}
+            ? `Removes ${plan.removed.join(', ') || 'nothing'}. Press again to save ${saves}.`
+            : `Saves ${saves}`)}
       </p>
       {armed ? (
         <Button size="sm" variant="outline" onClick={onDisarm}>
@@ -618,6 +680,14 @@ export function WordBatchReviewDialog({
   const sending = steer.isSending(itemId);
 
   const lesson = useLessonReview({ row, config: batch.word_config, drafts, onDraftsChange });
+  const imageActions = useCoupledImageActions(batch.id, (jobId) =>
+    onDraftsChange((all) => forgetImage(all, jobId))
+  );
+  const [imagesAsked, setImagesAsked] = useState(false);
+  const showImages =
+    imagesAsked ||
+    batch.word_config.image_mode === 'on_proposal' ||
+    (row?.coupled_images.length ?? 0) > 0;
   const pending = actions.pendingOf(itemId);
   const state = lessonState({ item, lesson, pending, sending });
   const saving = useAccept({ lesson, state, actions });
@@ -646,7 +716,10 @@ export function WordBatchReviewDialog({
         ref={popupRef}
         initialFocus={popupRef}
         onKeyDown={keys.onKeyDown}
-        className="flex h-[min(94dvh,56rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl"
+        className={cn(
+          'flex h-[min(94dvh,56rem)] flex-col gap-0 overflow-hidden p-0',
+          showImages ? 'sm:max-w-4xl' : 'sm:max-w-3xl'
+        )}
       >
         {item ? (
           <>
@@ -671,6 +744,11 @@ export function WordBatchReviewDialog({
                   lesson={lesson}
                   conflict={state.conflict}
                   disabled={state.locked}
+                  images={{
+                    shown: showImages,
+                    onShow: () => setImagesAsked(true),
+                    actions: imageActions
+                  }}
                   isWaiting={isWaiting}
                 />
               ) : (

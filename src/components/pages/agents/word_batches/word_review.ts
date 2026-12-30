@@ -4,6 +4,7 @@ import type {
   ValidatedWordProposalItem
 } from '~/agents/word_creator/schemas';
 import {
+  appliedSummary,
   planApply,
   proposalRows,
   type ApplyMode,
@@ -11,6 +12,16 @@ import {
   type ProposalRow,
   type WordEdits
 } from '../word/proposal_words';
+import {
+  imagePick,
+  imageSlotOf,
+  isPlaqueRow,
+  summarizeImages,
+  type CoupledImage,
+  type ImageDecisions,
+  type ImageSlot,
+  type ImageSummary
+} from './coupled_image';
 
 /** Reviewing the proposals of a word batch: what accepting saves, and stepping through lessons. */
 
@@ -28,10 +39,11 @@ export type BatchProposal = Pick<ProposeLessonWordsOutput, 'lesson_text'> & {
 
 export type ReviewableItem = {
   proposal: BatchProposal;
-  existing_words: readonly { word: string; text_en: string }[];
+  existing_words: readonly { word: string; text_en: string; image_id?: number | null }[];
+  tool_call_id?: string | null;
+  /** Pictures made for the words */
+  coupled_images?: readonly CoupledImage[];
 };
-
-const PLAQUE_ENDING = '-कारः';
 
 /**
  * In a replace, what stays must be picked: the recommended words the lesson has already are ticked
@@ -51,20 +63,33 @@ export const withModeDefaults = (
         ])
       );
 
-/** The picked words as the batch saves them; a letter plaque keeps its mark, so it gets a picture. */
-export function acceptWords(rows: readonly ProposalRow[], plan: ApplyPlan): WordBatchAcceptWord[] {
+/**
+ * The picked words as the batch saves them: a letter plaque keeps its mark, so it gets a picture, and
+ * each word says what to do with the one made for it, where that is not what happens by itself.
+ */
+export function acceptWords(
+  rows: readonly ProposalRow[],
+  plan: ApplyPlan,
+  slots: readonly ImageSlot[] = []
+): WordBatchAcceptWord[] {
   const picked = rows.filter((row) => row.picked);
   return plan.words.map((word, index) => {
     const row = picked[index];
-    const isPlaque =
-      row?.item.is_letter_plaque === true &&
-      (!row.wordEdited || word.word.endsWith(PLAQUE_ENDING.normalize('NFC')));
-    return isPlaque ? { ...word, is_letter_plaque: true } : word;
+    if (!row) return word;
+    const accepted = { ...word, ...imagePick(slots[row.index]) };
+    return isPlaqueRow(row) ? { ...accepted, is_letter_plaque: true } : accepted;
   });
 }
 
+const nfc = (word: string) => word.trim().normalize('NFC');
+
 /** What accepting an item saves, with the admin's edits (none: the recommended words). */
-export function reviewPlan(item: ReviewableItem, chosenMode: ApplyMode, edits: WordEdits = {}) {
+export function reviewPlan(
+  item: ReviewableItem,
+  chosenMode: ApplyMode,
+  edits: WordEdits = {},
+  images: { reuse?: boolean; decisions?: ImageDecisions } = {}
+) {
   const { proposal, existing_words } = item;
   // an empty lesson has nothing to replace
   const mode = existing_words.length > 0 ? chosenMode : 'append';
@@ -74,7 +99,19 @@ export function reviewPlan(item: ReviewableItem, chosenMode: ApplyMode, edits: W
     existing_words
   );
   const plan = planApply(rows, mode, existing_words);
-  return { mode, rows, plan, words: acceptWords(rows, plan) };
+  const context = {
+    images: item.coupled_images ?? [],
+    toolCallId: item.tool_call_id ?? null,
+    mode,
+    reuse: images.reuse ?? true,
+    illustrated: new Set(
+      existing_words.flatMap(({ word, image_id }) => (image_id == null ? [] : [nfc(word)]))
+    ),
+    decisions: images.decisions ?? {}
+  };
+  /** By place in the proposal, as `rows` */
+  const slots = rows.map((row) => imageSlotOf(row, context));
+  return { mode, rows, slots, plan, words: acceptWords(rows, plan, slots) };
 }
 
 export type ReviewPlan = ReturnType<typeof reviewPlan>;
@@ -89,6 +126,40 @@ export function bulkSummary(plans: readonly ApplyPlan[]) {
     removedWords: losing.reduce((sum, plan) => sum + plan.removed.length, 0)
   };
 }
+
+const imageCount = (count: number) => `${count} ${count === 1 ? 'image' : 'images'}`;
+
+/** "2 images · 1 image to come": what the picked words are saved with, null for no picture. */
+export function plannedImages({ rows, slots }: Pick<ReviewPlan, 'rows' | 'slots'>): string | null {
+  const included = rows.flatMap(({ picked, index }) => {
+    const slot = slots[index];
+    return picked && (slot?.kind === 'ready' || slot?.kind === 'active') && slot.included
+      ? [slot.kind]
+      : [];
+  });
+  const ready = included.filter((kind) => kind === 'ready').length;
+  const pending = included.length - ready;
+  const parts = [
+    ready > 0 && `with ${imageCount(ready)}`,
+    pending > 0 && `${imageCount(pending)} to come`
+  ].filter(Boolean);
+  return parts.length > 0 ? parts.join(' · ') : null;
+}
+
+/** "+4 added · 3 images attached · 1 image pending" */
+export const savedSummary = (
+  result: Parameters<typeof appliedSummary>[0] & {
+    attached_images: number;
+    pending_images: number;
+  }
+): string =>
+  [
+    appliedSummary(result),
+    result.attached_images > 0 && `${imageCount(result.attached_images)} attached`,
+    result.pending_images > 0 && `${imageCount(result.pending_images)} pending`
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
 // ---------------------------------------------------------------- collisions in the batch
 
@@ -131,26 +202,45 @@ type ProposalVersion = {
   current_revision: number;
 };
 
-const versionOf = (item: ProposalVersion) =>
-  [item.id, item.tool_call_id, item.based_on_revision, item.current_revision].join(':');
+/** As the batch has it, polled */
+type ItemVersion = ProposalVersion & { image_summary: ImageSummary };
+/** As it was downloaded */
+type LoadedVersion = ProposalVersion & {
+  coupled_images: readonly Pick<CoupledImage, 'status'>[];
+};
 
-/** Changes whenever the proposals waiting for review do. */
-export const waitingVersions = (items: readonly ProposalVersion[]) =>
+const versionOf = (item: ProposalVersion, images: ImageSummary) =>
+  [
+    item.id,
+    item.tool_call_id,
+    item.based_on_revision,
+    item.current_revision,
+    images.total,
+    images.ready,
+    images.active,
+    images.applied,
+    images.failed
+  ].join(':');
+
+/** Changes whenever the proposals waiting for review do, or the pictures made for them. */
+export const waitingVersions = (items: readonly ItemVersion[]) =>
   items
     .filter(({ status }) => status === 'proposed')
-    .map(versionOf)
+    .map((item) => versionOf(item, item.image_summary))
     .join('|');
 
 /**
- * The proposals on show lack one that waits, or show an older version of it. Items that were
- * settled only leave the board, which needs no new download.
+ * The proposals on show lack one that waits, or show an older version of it or of its pictures.
+ * Items that were settled only leave the board, which needs no new download.
  */
 export function proposalsOutdated(
-  items: readonly ProposalVersion[],
-  loaded: readonly ProposalVersion[]
+  items: readonly ItemVersion[],
+  loaded: readonly LoadedVersion[]
 ): boolean {
-  const have = new Set(loaded.map(versionOf));
-  return items.some((item) => item.status === 'proposed' && !have.has(versionOf(item)));
+  const have = new Set(loaded.map((row) => versionOf(row, summarizeImages(row.coupled_images))));
+  return items.some(
+    (item) => item.status === 'proposed' && !have.has(versionOf(item, item.image_summary))
+  );
 }
 
 // ---------------------------------------------------------------- stepping

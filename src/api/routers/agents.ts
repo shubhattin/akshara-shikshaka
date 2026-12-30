@@ -76,6 +76,31 @@ import {
   rerunWordBatchItems,
   restoreWordBatchItem
 } from '~/agents/server/word_batches';
+import { enqueueCoupledWordImage } from '~/agents/server/coupled_images';
+import { createImageBatch } from '~/agents/server/image_batch_create';
+import {
+  cancelImageBatch,
+  deleteImageBatch,
+  getImageBatch,
+  getStagedImageQueue,
+  listImageBatches,
+  listImageBatchPickerWords,
+  renameImageBatch,
+  retryImageBatchJobs
+} from '~/agents/server/image_batches';
+import {
+  approveImageJob,
+  listLessonImageJobs,
+  queueSingleWordImage,
+  regenerateImageJob,
+  rejectImageJob
+} from '~/agents/server/image_job_review';
+import { flushStagedImageJobs, pollOpenAiBatch } from '~/agents/server/image_openai_batches';
+import {
+  create_image_batch_input_schema,
+  IMAGE_TRANSPORTS,
+  MAX_IMAGE_BATCH_WORDS
+} from '~/agents/image_batch';
 import {
   create_word_batch_input_schema,
   MAX_WORD_BATCH_LESSONS,
@@ -717,7 +742,205 @@ const rename_word_batch_route = protectedAdminProcedure
     runTrpcEffect(renameWordBatch({ batchId: input.batch_id, title: input.title }))
   );
 
+// ---------------------------------------------------------------- image batches
+
+const image_job_id_schema = z.int().positive();
+const image_transport_schema = z.enum(IMAGE_TRANSPORTS);
+/** The whole prompt; left out, the standard one of the word. */
+const image_prompt_schema = z.string().trim().min(1).max(8000);
+
+/** Every word of a language (Sanskrit when left out) with its picture, and counts per language. */
+const image_batch_picker_words_route = protectedAdminProcedure
+  .input(z.object({ lang_id: z.int().positive().optional() }).optional())
+  .query(({ input }) => runTrpcEffect(listImageBatchPickerWords({ langId: input?.lang_id })));
+
+/** Queue a picture per word: through OpenAI's Batch API, or at once. */
+const create_image_batch_route = protectedAdminProcedure
+  .input(create_image_batch_input_schema)
+  .mutation(({ input, ctx }) => runTrpcEffect(createImageBatch(input, ctx.user.id)));
+
+const list_image_batches_route = protectedAdminProcedure.query(() =>
+  runTrpcEffect(listImageBatches())
+);
+
+/** Progress, every job with its pictures, and the OpenAI batches they went out with. */
+const get_image_batch_route = protectedAdminProcedure
+  .input(z.object({ batch_id: batch_id_schema }))
+  .query(({ input }) => runTrpcEffect(getImageBatch(input.batch_id)));
+
+const rename_image_batch_route = protectedAdminProcedure
+  .input(z.object({ batch_id: batch_id_schema, title: batch_title_schema }))
+  .mutation(({ input }) =>
+    runTrpcEffect(renameImageBatch({ batchId: input.batch_id, title: input.title }))
+  );
+
+const cancel_image_batch_route = protectedAdminProcedure
+  .input(z.object({ batch_id: batch_id_schema }))
+  .mutation(({ input }) => runTrpcEffect(cancelImageBatch(input.batch_id)));
+
+/** Delete a settled image batch (refused while pictures are still being made). */
+const delete_image_batch_route = protectedAdminProcedure
+  .input(z.object({ batch_id: batch_id_schema }))
+  .mutation(({ input }) => runTrpcEffect(deleteImageBatch(input.batch_id)));
+
+/** Generate failed, cancelled or stuck pictures again (all of them when no ids). */
+const retry_image_batch_jobs_route = protectedAdminProcedure
+  .input(
+    z.object({
+      batch_id: batch_id_schema,
+      job_ids: z.array(image_job_id_schema).min(1).max(MAX_IMAGE_BATCH_WORDS).optional(),
+      /** Left out: each through the transport it had */
+      transport: image_transport_schema.optional(),
+      /**
+       * Also jobs whose `error_code` is one of `UNCERTAIN_SUBMISSION_CODES`: OpenAI may have them,
+       * so they may be paid for twice. Left out: they are skipped
+       */
+      allow_uncertain_submissions: z.boolean().optional()
+    })
+  )
+  .mutation(({ input }) =>
+    runTrpcEffect(
+      retryImageBatchJobs({
+        batchId: input.batch_id,
+        jobIds: input.job_ids,
+        transport: input.transport,
+        allowUncertainSubmissions: input.allow_uncertain_submissions
+      })
+    )
+  );
+
+/** Send the staged pictures (of one image batch, or all) to OpenAI now, however few. */
+const flush_staged_image_jobs_route = protectedAdminProcedure
+  .input(z.object({ batch_id: batch_id_schema.optional() }).optional())
+  .mutation(({ input }) =>
+    runTrpcEffect(flushStagedImageJobs({ batchId: input?.batch_id, drainAll: true }))
+  );
+
+/** Look at an OpenAI batch now, instead of waiting for the next scheduled check. */
+const poll_openai_batch_route = protectedAdminProcedure
+  .input(z.object({ local_batch_id: z.string().min(1).max(64) }))
+  .mutation(({ input }) =>
+    runTrpcEffect(pollOpenAiBatch(input.local_batch_id, 0, { scheduled: false }))
+  );
+
+/** Save a finished picture to its word. */
+const approve_image_job_route = protectedAdminProcedure
+  .input(z.object({ job_id: image_job_id_schema }))
+  .mutation(({ input, ctx }) =>
+    runTrpcEffect(approveImageJob({ jobId: input.job_id, userId: ctx.user.id }))
+  );
+
+const reject_image_job_route = protectedAdminProcedure
+  .input(
+    z.object({
+      job_id: image_job_id_schema,
+      /** Take an applied picture back: the word gets the one it had before */
+      revert_if_applied: z.boolean().optional()
+    })
+  )
+  .mutation(({ input, ctx }) =>
+    runTrpcEffect(
+      rejectImageJob({
+        jobId: input.job_id,
+        userId: ctx.user.id,
+        revertIfApplied: input.revert_if_applied
+      })
+    )
+  );
+
+const regenerate_image_job_route = protectedAdminProcedure
+  .input(
+    z.object({
+      job_id: image_job_id_schema,
+      /** Left out: the prompt it had */
+      prompt: image_prompt_schema.optional(),
+      transport: image_transport_schema.optional()
+    })
+  )
+  .mutation(({ input }) =>
+    runTrpcEffect(
+      regenerateImageJob({
+        jobId: input.job_id,
+        prompt: input.prompt,
+        transport: input.transport
+      })
+    )
+  );
+
+/** Queue a picture for one saved word, outside any batch. */
+const queue_single_word_image_route = protectedAdminProcedure
+  .input(
+    z.object({
+      word_id: z.int().positive(),
+      prompt: image_prompt_schema.optional(),
+      transport: image_transport_schema.optional(),
+      /** Save it to the word without a review (default) */
+      auto_apply: z.boolean().optional()
+    })
+  )
+  .mutation(({ input }) =>
+    runTrpcEffect(
+      queueSingleWordImage({
+        wordId: input.word_id,
+        prompt: input.prompt,
+        transport: input.transport,
+        autoApply: input.auto_apply
+      })
+    )
+  );
+
+/** Pictures being made for a lesson's words, waiting for review, or done in the last week. */
+const word_image_jobs_for_lesson_route = protectedAdminProcedure
+  .input(z.object({ lesson_id: lesson_id_schema }))
+  .query(({ input }) => runTrpcEffect(listLessonImageJobs(input.lesson_id)));
+
+/** Queue a picture for one word of a word batch proposal under review. */
+const enqueue_coupled_word_image_route = protectedAdminProcedure
+  .input(
+    z.object({
+      item_id: word_item_id_schema,
+      word: z.string().trim().min(1).max(100),
+      text_en: z.string().trim().min(1).max(LESSON_WORD_MEANING_MAX_LENGTH),
+      prompt: image_prompt_schema.optional(),
+      /** Left out: as the batch was set up */
+      transport: image_transport_schema.optional()
+    })
+  )
+  .mutation(({ input }) =>
+    runTrpcEffect(
+      enqueueCoupledWordImage({
+        itemId: input.item_id,
+        word: input.word,
+        textEn: input.text_en,
+        prompt: input.prompt,
+        transport: input.transport
+      })
+    )
+  );
+
+/** Pictures not sent to OpenAI yet, and the OpenAI batches still going. */
+const staged_image_queue_summary_route = protectedAdminProcedure.query(() =>
+  runTrpcEffect(getStagedImageQueue())
+);
+
 export const agents_router = t.router({
+  image_batch_picker_words: image_batch_picker_words_route,
+  create_image_batch: create_image_batch_route,
+  list_image_batches: list_image_batches_route,
+  get_image_batch: get_image_batch_route,
+  rename_image_batch: rename_image_batch_route,
+  cancel_image_batch: cancel_image_batch_route,
+  delete_image_batch: delete_image_batch_route,
+  retry_image_batch_jobs: retry_image_batch_jobs_route,
+  flush_staged_image_jobs: flush_staged_image_jobs_route,
+  poll_openai_batch: poll_openai_batch_route,
+  approve_image_job: approve_image_job_route,
+  reject_image_job: reject_image_job_route,
+  regenerate_image_job: regenerate_image_job_route,
+  queue_single_word_image: queue_single_word_image_route,
+  word_image_jobs_for_lesson: word_image_jobs_for_lesson_route,
+  enqueue_coupled_word_image: enqueue_coupled_word_image_route,
+  staged_image_queue_summary: staged_image_queue_summary_route,
   word_batch_picker_lessons: word_batch_picker_lessons_route,
   create_word_batch: create_word_batch_route,
   list_word_batches: list_word_batches_route,

@@ -4,7 +4,8 @@
  */
 export const BATCH_TABS = [
   { value: 'gestures', label: 'Gestures' },
-  { value: 'words', label: 'Words' }
+  { value: 'words', label: 'Words' },
+  { value: 'images', label: 'Images' }
 ] as const;
 
 export type BatchTab = (typeof BATCH_TABS)[number]['value'];

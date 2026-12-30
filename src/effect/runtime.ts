@@ -4,6 +4,7 @@ import { Database, DatabaseHttp } from './database';
 import { RedisClient } from './redis';
 import { ObjectStorage } from './storage';
 import { AiProvider } from './ai';
+import { OpenAiBatchClient } from './openai_batch';
 import { ImageProcessor } from './image';
 import { BackgroundWork } from './background';
 import { QStashPublisher } from './qstash';
@@ -18,6 +19,7 @@ const ConfigDependentLayer = Layer.mergeAll(
   RedisClient.Live,
   ObjectStorage.Live,
   AiProvider.Live,
+  OpenAiBatchClient.Live,
   QStashPublisher.Live,
   DictClient.Live.pipe(Layer.provide(RedisClient.Live))
 ).pipe(Layer.provide(AppConfig.Live));

@@ -1,0 +1,322 @@
+import { useState, type ReactNode } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
+import { SparklesIcon } from 'lucide-react';
+import { useTRPC } from '~/api/client';
+import {
+  estimateImageBatchCostUsd,
+  WORD_IMAGE_JOB_STATUS_META,
+  type WordImageJobStatus
+} from '~/agents/image_batch';
+import { LipiSearchInput, useLipiTyping } from '~/components/LipiSearchInput';
+import { Button } from '~/components/ui/button';
+import { Skeleton } from '~/components/ui/skeleton';
+import { Tabs, TabsList, TabsTrigger } from '~/components/ui/tabs';
+import { useStoredValue } from '~/hooks/use_stored_value';
+import { cn } from '~/lib/utils';
+import type { BatchGroup } from '../batches/batch_search';
+import { BatchStatePill } from '../batches/BatchStatePill';
+import { InfoPopover } from '../batches/InfoPopover';
+import { useSearchTokens } from '../batches/use_batch_search';
+import { timeAgo } from '../gesture_hub/time';
+import { useReviewDialog } from '../review/ReviewDialogContext';
+import { MobileHistoryButton } from '../sidebar/AgentsSidebar';
+import {
+  activeCount,
+  asBatchState,
+  formatImageCost,
+  imageBatchGroup,
+  listPollInterval,
+  matchImageBatch
+} from './image_batch_filters';
+import type { ImageBatchRow } from './image_batch_queries';
+import { AutoApplyPill, ImageBatchProgress, TransportPill } from './ImageJobBadges';
+import { SurfaceFrame, WordImage } from './ImageSurface';
+import { OpenAiQueue } from './OpenAiQueue';
+import { useOpenAiQueue, useOpenAiQueueActions } from './use_openai_queue';
+
+type ListFilter = BatchGroup | 'all';
+
+const FILTERS = [
+  { value: 'open', label: 'Open' },
+  { value: 'completed', label: 'Completed' },
+  { value: 'all', label: 'All' }
+] as const satisfies { value: ListFilter; label: string }[];
+
+const FILTER_KEY = 'agent_image_batch_list_filter';
+
+const isFilter = (value: string | null): value is ListFilter =>
+  FILTERS.some((filter) => filter.value === value);
+
+function previewRing(status: WordImageJobStatus) {
+  if (status === 'ready_for_review') return 'border-amber-500/60';
+  return status === 'applied' ? 'border-emerald-500/40' : 'border-border/60';
+}
+
+/** The batch's first pictures; search hits come first, ringed. */
+function PreviewStrip({ batch, matched }: { batch: ImageBatchRow; matched: ReadonlySet<number> }) {
+  const { previews, total } = batch;
+  if (previews.length === 0) {
+    return (
+      <p className="grid h-12 place-items-center rounded-lg border border-dashed border-border/70 text-xs text-muted-foreground">
+        {activeCount(batch) > 0 ? 'Images show up here as they are made' : 'No images'}
+      </p>
+    );
+  }
+  const ordered = [
+    ...previews.filter(({ job_id }) => matched.has(job_id)),
+    ...previews.filter(({ job_id }) => !matched.has(job_id))
+  ];
+  const rest = total - previews.length;
+  return (
+    <ul className="flex flex-wrap items-center gap-1" aria-label="Images of this batch">
+      {ordered.map(({ job_id, word, status, image_s3_key }) => (
+        <li
+          key={job_id}
+          title={`${word} · ${WORD_IMAGE_JOB_STATUS_META[status].label}`}
+          className={cn(
+            'overflow-hidden rounded-md border',
+            previewRing(status),
+            matched.has(job_id) && 'ring-2 ring-primary/70'
+          )}
+        >
+          {image_s3_key ? (
+            <SurfaceFrame surface="checker" small className="size-12">
+              <WordImage s3Key={image_s3_key} alt={word} />
+            </SurfaceFrame>
+          ) : (
+            <span className="grid h-7 place-items-center px-1.5 text-sm leading-none">{word}</span>
+          )}
+        </li>
+      ))}
+      {rest > 0 ? (
+        <li className="px-1 text-xs text-muted-foreground tabular-nums">+{rest}</li>
+      ) : null}
+    </ul>
+  );
+}
+
+function ImageBatchCard({
+  batch,
+  matched
+}: {
+  batch: ImageBatchRow;
+  matched: ReadonlySet<number>;
+}) {
+  const title = batch.title || `Batch #${batch.id}`;
+  const { image_config: config } = batch;
+  const active = activeCount(batch);
+  const atOpenAi = batch.staged + batch.submitted;
+  const inTheMaking = batch.queued + batch.processing;
+  return (
+    <li className="group relative flex min-w-0 flex-col gap-2.5 rounded-xl border border-border/60 bg-card/40 p-3 transition-colors focus-within:border-primary/60 hover:border-border hover:bg-card">
+      <div className="flex items-start gap-2">
+        <Link
+          to="/admin/agents/batches/images/$batchId"
+          params={{ batchId: String(batch.id) }}
+          className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground no-underline after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none"
+        >
+          {title}
+        </Link>
+        <BatchStatePill batch={asBatchState(batch)} />
+        <InfoPopover
+          label={`Details of ${title}`}
+          rows={[
+            {
+              label: 'Generated by',
+              value: config.transport === 'instant' ? 'Instant' : 'OpenAI Batch API'
+            },
+            { label: 'Spent', value: formatImageCost(batch.cost) },
+            active > 0 && {
+              label: 'Remaining est.',
+              value: formatImageCost(estimateImageBatchCostUsd(active, config.transport))
+            },
+            { label: 'Auto-apply', value: batch.auto_apply ? 'On' : 'Off' },
+            {
+              label: 'Reuse across lessons',
+              value: config.reuse_cross_lesson_images ? 'On' : 'Off'
+            },
+            { label: 'Skip letter plaques', value: config.skip_plaques ? 'On' : 'Off' },
+            { label: 'Started by', value: batch.user_name ?? 'Admin' },
+            { label: 'Created', value: new Date(batch.created_at).toLocaleString() },
+            batch.cancelled_at && {
+              label: 'Cancelled',
+              value: new Date(batch.cancelled_at).toLocaleString()
+            }
+          ]}
+        />
+      </div>
+      <div className="-mt-1 flex flex-wrap gap-1">
+        <TransportPill transport={config.transport} />
+        {batch.auto_apply ? <AutoApplyPill /> : null}
+      </div>
+      <PreviewStrip batch={batch} matched={matched} />
+      <div className="mt-auto flex flex-col gap-2.5">
+        <ImageBatchProgress counts={batch} compact />
+        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums">
+          {batch.ready_for_review > 0 ? (
+            <span className="rounded-md bg-amber-500/15 px-1.5 py-px font-medium text-amber-800 dark:text-amber-300">
+              {batch.ready_for_review} to review
+            </span>
+          ) : null}
+          {atOpenAi > 0 ? (
+            <span className="text-blue-700 dark:text-blue-400">{atOpenAi} in OpenAI batch</span>
+          ) : null}
+          {inTheMaking > 0 ? (
+            <span className="text-blue-700 dark:text-blue-400">{inTheMaking} generating</span>
+          ) : null}
+          {batch.failed > 0 ? (
+            <span className="text-destructive">{batch.failed} failed</span>
+          ) : null}
+          <span>
+            {batch.applied}/{batch.total} applied
+          </span>
+          <span className="ml-auto">{timeAgo(batch.created_at)}</span>
+        </p>
+      </div>
+    </li>
+  );
+}
+
+/** What waits for OpenAI or is there now, of every image batch and of words queued one by one. */
+function GlobalQueue() {
+  const queue_q = useOpenAiQueue();
+  const actions = useOpenAiQueueActions();
+  const queue = queue_q.data;
+  if (!queue || (queue.staged_count === 0 && queue.active_openai_batches.length === 0)) return null;
+  return (
+    <OpenAiQueue
+      staged={queue.staged_count}
+      batches={queue.active_openai_batches}
+      actions={actions}
+      sendLabel="Send staged batch now"
+      onSend={() => actions.flush()}
+    />
+  );
+}
+
+function emptyMessage(query: string, filter: ListFilter) {
+  if (query) return `No ${filter === 'all' ? '' : `${filter} `}image batch matches “${query}”.`;
+  return filter === 'open'
+    ? 'Nothing open: every image batch is done.'
+    : 'No completed image batches yet.';
+}
+
+/**
+ * Every image batch as a card with its first pictures, open ones by default, below what is queued
+ * for OpenAI. Polls while images are being made.
+ */
+export function ImageBatchList({ kindTabs }: { kindTabs?: ReactNode }) {
+  const trpc = useTRPC();
+  const { openNewImageBatch } = useReviewDialog();
+  const batches_q = useQuery(
+    trpc.agents.list_image_batches.queryOptions(undefined, {
+      staleTime: 5000,
+      refetchInterval: ({ state: { data } }) => listPollInterval(data ?? [])
+    })
+  );
+  const batches = batches_q.data ?? [];
+
+  const [query, setQuery] = useState('');
+  const typing = useLipiTyping('agent_batch_search');
+  const tokens = useSearchTokens(query, typing.enabled ? typing.script : null);
+  const [storedFilter, storeFilter] = useStoredValue(FILTER_KEY);
+  const filter: ListFilter = isFilter(storedFilter) ? storedFilter : 'open';
+
+  const searched = batches
+    .map((batch) => ({
+      batch,
+      match: matchImageBatch(batch, tokens),
+      group: imageBatchGroup(batch)
+    }))
+    .filter((row) => row.match.matches);
+  const inFilter = (value: ListFilter) =>
+    searched.filter((row) => value === 'all' || row.group === value);
+  const shown = inFilter(filter);
+  const otherFilter: BatchGroup = filter === 'completed' ? 'open' : 'completed';
+  const otherCount = inFilter(otherFilter).length;
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <header className="flex items-center gap-2 border-b border-border/70 px-3 py-2">
+        <MobileHistoryButton />
+        <h1 className="text-sm font-semibold max-sm:sr-only">Batches</h1>
+        {kindTabs}
+        <span className="flex-1" />
+        <Button size="sm" onClick={openNewImageBatch} aria-label="New image batch">
+          <SparklesIcon />
+          <span className="max-sm:hidden">New image batch</span>
+          <span className="sm:hidden">New</span>
+        </Button>
+      </header>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto flex w-full max-w-5xl flex-col gap-3 px-4 py-4">
+          <GlobalQueue />
+          <div className="flex flex-wrap items-center gap-2">
+            <LipiSearchInput
+              value={query}
+              onChange={setQuery}
+              typing={typing}
+              placeholder="Search batches or words (गज …)"
+              className="min-w-64 flex-1"
+            />
+            <Tabs value={filter} onValueChange={(value) => storeFilter(String(value))}>
+              <TabsList aria-label="Filter batches">
+                {FILTERS.map(({ value, label }) => (
+                  <TabsTrigger key={value} value={value}>
+                    {label}
+                    <span className="ml-1 text-xs text-muted-foreground tabular-nums">
+                      {inFilter(value).length}
+                    </span>
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </Tabs>
+          </div>
+
+          {batches_q.isPending ? (
+            <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+              {Array.from({ length: 4 }, (_, i) => (
+                <Skeleton key={i} className="h-44 w-full rounded-xl" />
+              ))}
+            </div>
+          ) : batches_q.isError && !batches_q.data ? (
+            <div className="flex flex-col items-center gap-2 py-12 text-center text-sm">
+              <p className="text-destructive">
+                Couldn’t load the batches: {batches_q.error.message}
+              </p>
+              <Button size="sm" variant="outline" onClick={() => void batches_q.refetch()}>
+                Try again
+              </Button>
+            </div>
+          ) : batches.length === 0 ? (
+            <div className="flex flex-col items-center gap-3 py-12 text-center">
+              <p className="text-sm text-muted-foreground">
+                No image batches yet. Pick the words that lack an image, in any language.
+              </p>
+              <Button size="sm" onClick={openNewImageBatch}>
+                <SparklesIcon />
+                Start an image batch
+              </Button>
+            </div>
+          ) : shown.length === 0 ? (
+            <div className="flex flex-col items-center gap-2 py-12 text-center text-sm text-muted-foreground">
+              <p>{emptyMessage(query.trim(), filter)}</p>
+              {filter !== 'all' && otherCount > 0 ? (
+                <Button size="sm" variant="outline" onClick={() => storeFilter(otherFilter)}>
+                  Show {otherCount} {otherFilter}
+                </Button>
+              ) : null}
+            </div>
+          ) : (
+            <ul className="grid grid-cols-1 gap-2 md:grid-cols-2">
+              {shown.map(({ batch, match }) => (
+                <ImageBatchCard key={batch.id} batch={batch} matched={match.matchedIds} />
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

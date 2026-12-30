@@ -8,7 +8,11 @@ export type QstashPath =
   | '/api/agents/batch/run'
   | '/api/agents/batch/failed'
   | '/api/agents/word-batch/run'
-  | '/api/agents/word-batch/failed';
+  | '/api/agents/word-batch/failed'
+  | '/api/agents/image-batch/run'
+  | '/api/agents/image-batch/failed'
+  | '/api/agents/image-batch/poll'
+  | '/api/agents/image-batch/flush';
 
 /** Destination URL a message is published to — also the signed `sub` the receiver must match. */
 export const qstashTargetUrl = (siteUrl: string, path: QstashPath) => `${siteUrl}${path}`;
@@ -17,6 +21,23 @@ const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0));
 
 export const batchItemPayloadSchema = Schema.Struct({ item_id: PositiveInt });
 export type BatchItemPayload = typeof batchItemPayloadSchema.Type;
+
+/** Generate one picture at once (instant transport). */
+export const imageJobPayloadSchema = Schema.Struct({ job_id: PositiveInt });
+export type ImageJobPayload = typeof imageJobPayloadSchema.Type;
+
+/** Look at one OpenAI batch, by our own id of it. */
+export const imageBatchPollPayloadSchema = Schema.Struct({
+  local_batch_id: Schema.String.check(Schema.isMinLength(1)),
+  poll_attempt: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+});
+export type ImageBatchPollPayload = typeof imageBatchPollPayloadSchema.Type;
+
+/** Send the staged image jobs to OpenAI. */
+export const imageBatchFlushPayloadSchema = Schema.Struct({
+  reason: Schema.optional(Schema.String)
+});
+export type ImageBatchFlushPayload = typeof imageBatchFlushPayloadSchema.Type;
 
 /**
  * What QStash posts to a failure callback once a message has used up its retries: the original
@@ -35,8 +56,14 @@ export const batchFlowControlKey = (batchId: number) => `akshara-agent-batch-${b
 /** Label shown in the Upstash console logs, to filter one batch's deliveries. */
 export const batchLabel = (batchId: number) => `akshara-batch-${batchId}`;
 
-/** A word batch's flow-control key and label (batches of both kinds share one id sequence). */
+/** A word batch's flow-control key and label (batches of all kinds share one id sequence). */
 export const wordBatchKey = (batchId: number) => `akshara-word-batch-${batchId}`;
+
+/** An image batch's flow-control key and label. */
+export const imageBatchKey = (batchId: number) => `akshara-image-batch-${batchId}`;
+
+/** Flow-control key of instant image jobs that share one limit, whichever batch they are from. */
+export const IMAGE_INSTANT_GLOBAL_FLOW_KEY = 'akshara-image-instant';
 
 type PublishItemsInput = {
   batchId: number;
@@ -44,6 +71,39 @@ type PublishItemsInput = {
   parallelism: number;
   retries: number;
   timeoutSeconds: number;
+};
+
+type PublishImageJobsInput = {
+  /** `imageBatchKey(…)` or `IMAGE_INSTANT_GLOBAL_FLOW_KEY`; also what `cancelImageBatch` takes. */
+  flowControlKey: string;
+  label: string;
+  jobs: { jobId: number; deduplicationId: string }[];
+  parallelism: number;
+  retries: number;
+  timeoutSeconds: number;
+};
+
+/** Messages of one kind, delivered `parallelism` at a time and reported when they fail for good. */
+type PublishMessagesInput<Payload> = {
+  operation: string;
+  runPath: QstashPath;
+  failedPath: QstashPath;
+  flowControlKey: string;
+  label: string;
+  messages: { body: Payload; deduplicationId: string }[];
+  parallelism: number;
+  retries: number;
+  timeoutSeconds: number;
+};
+
+type PublishDelayedInput<Payload> = {
+  operation: string;
+  path: QstashPath;
+  body: Payload;
+  delaySeconds: number;
+  deduplicationId: string;
+  retries: number;
+  label: string;
 };
 
 /** Where the items of one kind of batch are delivered, and what tells its batches apart. */
@@ -100,6 +160,25 @@ export class QStashPublisher extends Context.Service<
     ) => Effect.Effect<string[], QueueError | ConfigError>;
     /** `cancelBatch` for a word batch. */
     readonly cancelWordBatch: (batchId: number) => Effect.Effect<number, QueueError>;
+    /** One message per instant image job; as `publishBatchItems` otherwise. */
+    readonly publishImageJobs: (
+      input: PublishImageJobsInput
+    ) => Effect.Effect<string[], QueueError | ConfigError>;
+    /** Drop the image jobs published under this key and not delivered yet. */
+    readonly cancelImageBatch: (flowControlKey: string) => Effect.Effect<number, QueueError>;
+    /** Look at an OpenAI batch after a delay. Returns the QStash message id. */
+    readonly scheduleImageBatchPoll: (input: {
+      localBatchId: string;
+      pollAttempt: number;
+      delaySeconds: number;
+      deduplicationId: string;
+    }) => Effect.Effect<string, QueueError | ConfigError>;
+    /** Send the staged image jobs to OpenAI after a delay. Returns the QStash message id. */
+    readonly scheduleImageBatchFlush: (input: {
+      delaySeconds: number;
+      deduplicationId: string;
+      reason?: string;
+    }) => Effect.Effect<string, QueueError | ConfigError>;
   }
 >()('QStashPublisher') {
   static readonly Live = Layer.effect(QStashPublisher)(
@@ -121,29 +200,61 @@ export class QStashPublisher extends Context.Service<
               })
             );
 
+      const publishMessages = <Payload>(input: PublishMessagesInput<Payload>) =>
+        Effect.gen(function* () {
+          if (input.messages.length === 0) return [];
+          const site = yield* siteUrl();
+          const responses = yield* tryQueue(input.operation, () =>
+            client.batchJSON(
+              input.messages.map(({ body, deduplicationId }) => ({
+                url: qstashTargetUrl(site, input.runPath),
+                body,
+                deduplicationId,
+                retries: input.retries,
+                timeout: input.timeoutSeconds,
+                failureCallback: qstashTargetUrl(site, input.failedPath),
+                flowControl: { key: input.flowControlKey, parallelism: input.parallelism },
+                label: input.label
+              }))
+            )
+          );
+          console.log(`[qstash] published ${input.messages.length} items (${input.label})`);
+          return responses.map((response) => response.messageId);
+        });
+
       const publishTo =
         (target: BatchTarget) =>
         ({ batchId, items, parallelism, retries, timeoutSeconds }: PublishItemsInput) =>
-          Effect.gen(function* () {
-            if (items.length === 0) return [];
-            const site = yield* siteUrl();
-            const responses = yield* tryQueue(target.operation, () =>
-              client.batchJSON(
-                items.map(({ itemId, deduplicationId }) => ({
-                  url: qstashTargetUrl(site, target.runPath),
-                  body: { item_id: itemId } satisfies BatchItemPayload,
-                  deduplicationId,
-                  retries,
-                  timeout: timeoutSeconds,
-                  failureCallback: qstashTargetUrl(site, target.failedPath),
-                  flowControl: { key: target.flowControlKey(batchId), parallelism },
-                  label: target.label(batchId)
-                }))
-              )
-            );
-            console.log(`[qstash] published ${items.length} items (${target.label(batchId)})`);
-            return responses.map((response) => response.messageId);
+          publishMessages<BatchItemPayload>({
+            operation: target.operation,
+            runPath: target.runPath,
+            failedPath: target.failedPath,
+            flowControlKey: target.flowControlKey(batchId),
+            label: target.label(batchId),
+            messages: items.map(({ itemId, deduplicationId }) => ({
+              body: { item_id: itemId },
+              deduplicationId
+            })),
+            parallelism,
+            retries,
+            timeoutSeconds
           });
+
+      const publishDelayed = <Payload>(input: PublishDelayedInput<Payload>) =>
+        Effect.gen(function* () {
+          const site = yield* siteUrl();
+          const response = yield* tryQueue(input.operation, () =>
+            client.publishJSON({
+              url: qstashTargetUrl(site, input.path),
+              body: input.body,
+              delay: input.delaySeconds,
+              deduplicationId: input.deduplicationId,
+              retries: input.retries,
+              label: input.label
+            })
+          );
+          return response.messageId;
+        });
 
       const cancelKey = (operation: string, flowControlKey: string) =>
         tryQueue(operation, async () => {
@@ -157,7 +268,39 @@ export class QStashPublisher extends Context.Service<
         publishBatchItems: publishTo(GESTURE_BATCH_TARGET),
         cancelBatch: (batchId) => cancelKey('cancel_batch', batchFlowControlKey(batchId)),
         publishWordBatchItems: publishTo(WORD_BATCH_TARGET),
-        cancelWordBatch: (batchId) => cancelKey('cancel_word_batch', wordBatchKey(batchId))
+        cancelWordBatch: (batchId) => cancelKey('cancel_word_batch', wordBatchKey(batchId)),
+        publishImageJobs: ({ jobs, ...delivery }) =>
+          publishMessages<ImageJobPayload>({
+            ...delivery,
+            operation: 'publish_image_jobs',
+            runPath: '/api/agents/image-batch/run',
+            failedPath: '/api/agents/image-batch/failed',
+            messages: jobs.map(({ jobId, deduplicationId }) => ({
+              body: { job_id: jobId },
+              deduplicationId
+            }))
+          }),
+        cancelImageBatch: (flowControlKey) => cancelKey('cancel_image_batch', flowControlKey),
+        scheduleImageBatchPoll: ({ localBatchId, pollAttempt, delaySeconds, deduplicationId }) =>
+          publishDelayed<ImageBatchPollPayload>({
+            operation: 'schedule_image_batch_poll',
+            path: '/api/agents/image-batch/poll',
+            body: { local_batch_id: localBatchId, poll_attempt: pollAttempt },
+            delaySeconds,
+            deduplicationId,
+            retries: 3,
+            label: 'akshara-image-batch-poll'
+          }),
+        scheduleImageBatchFlush: ({ delaySeconds, deduplicationId, reason }) =>
+          publishDelayed<ImageBatchFlushPayload>({
+            operation: 'schedule_image_batch_flush',
+            path: '/api/agents/image-batch/flush',
+            body: { reason },
+            delaySeconds,
+            deduplicationId,
+            retries: 2,
+            label: 'akshara-image-batch-flush'
+          })
       };
     })
   );

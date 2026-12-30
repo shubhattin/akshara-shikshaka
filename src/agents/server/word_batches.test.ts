@@ -17,10 +17,12 @@ import {
 import type { ProposeLessonWordsOutput } from '~/agents/word_creator/schemas';
 import { AiProvider } from '~/effect/ai';
 import { BackgroundWork } from '~/effect/background';
+import { AppConfig } from '~/effect/config';
 import { Database } from '~/effect/database';
 import { DictClient } from '~/effect/dict';
-import { DictError, QueueError } from '~/effect/errors';
+import { DatabaseError, DictError, QueueError } from '~/effect/errors';
 import { ImageProcessor } from '~/effect/image';
+import { OpenAiBatchClient } from '~/effect/openai_batch';
 import { QStashPublisher } from '~/effect/qstash';
 import { RedisClient } from '~/effect/redis';
 import { ObjectStorage } from '~/effect/storage';
@@ -32,12 +34,14 @@ import {
   cancelWordBatch,
   createWordBatch,
   deleteWordBatch,
+  getWordBatch,
   prepareSteerWordBatchItem,
   recommendedWords,
   rejectWordBatchItem,
   restoreWordBatchItem,
   runWordBatchItem
 } from './word_batches';
+import { enqueueCoupledWordImage } from './coupled_images';
 import type { WordBatchHooks } from './word_batch_hooks';
 import { followNewWordChatProposal } from './word_batch_settle';
 
@@ -87,6 +91,7 @@ const batchRow = (over: Partial<Batch> = {}) =>
     reuse_config: null,
     auto_accept: false,
     word_config: DEFAULT_WORD_BATCH_CONFIG,
+    image_config: null,
     parallelism: 2,
     budget_usd: null,
     cancelled_at: null,
@@ -164,6 +169,8 @@ type World = {
   /** lesson_id, lesson_text, word_id, word, text_en, image_id, audio_id */
   elsewhere?: Rows;
   chatMessages?: AgentUIMessage[];
+  /** Image jobs of the item when it is accepted, newest first (`coupledJob`) */
+  imageJobs?: Rows;
   answers?: Answers;
 };
 
@@ -206,6 +213,9 @@ function saveAnswers(world: World) {
         ];
       }
       if (sql.includes('from "agent_chats"')) return [['c1', 'word_creator', 7]];
+      if (sql.includes('from "word_image_jobs"') && sql.endsWith('for update')) {
+        return world.imageJobs ?? [];
+      }
       if (sql.includes('inner join "text_lessons"')) return elsewhere;
       if (sql.startsWith('insert into "text_lesson_words"')) {
         return params.filter((_, i) => i % 7 === 3).map((order) => [nextId++, Number(order)]);
@@ -225,6 +235,7 @@ const noModel = () => {
 function runtime(world: World) {
   const queries: Query[] = [];
   const events: string[] = [];
+  const background = { count: 0 };
   const known = {
     ...saveAnswers(world),
     'word_batches.claim': [itemRow({ status: 'running', ...world.item })],
@@ -300,14 +311,28 @@ function runtime(world: World) {
           events.push(`publish ${batchId}: ${items.map(({ itemId }) => itemId).join(',')}`);
           return items.map(({ itemId }) => `msg-${itemId}`);
         }),
-      cancelWordBatch: () => Effect.succeed(0)
+      cancelWordBatch: () => Effect.succeed(0),
+      publishImageJobs: ({ flowControlKey, jobs }) =>
+        Effect.sync(() => {
+          events.push(`publish ${flowControlKey}: ${jobs.map(({ jobId }) => jobId).join(',')}`);
+          return jobs.map(({ jobId }) => `msg-${jobId}`);
+        }),
+      cancelImageBatch: () => Effect.die('not an image batch'),
+      scheduleImageBatchPoll: () => Effect.die('nothing was sent to OpenAI'),
+      scheduleImageBatchFlush: () =>
+        Effect.sync(() => {
+          events.push('flush later');
+          return 'msg-flush';
+        })
     }),
     Layer.succeed(RedisClient)({
       get: () => Effect.succeed(null),
       set: () => Effect.succeed('OK'),
       del: (key) => Effect.sync(() => events.push(`uncache ${String(key)}`))
     }),
-    Layer.succeed(BackgroundWork)({ enqueue: () => Effect.void }),
+    // asked only for the names of users, and the batches looked at here have none
+    AppConfig.Live,
+    Layer.succeed(BackgroundWork)({ enqueue: () => Effect.sync(() => void background.count++) }),
     Layer.mock(DictClient)({
       findWordsByAkshara: () =>
         Effect.fail(
@@ -320,11 +345,14 @@ function runtime(world: World) {
       transcriptionModel: noModel
     }),
     Layer.mock(ImageProcessor)({}),
-    Layer.mock(ObjectStorage)({})
+    Layer.mock(ObjectStorage)({
+      deleteAssetFile: (key) => Effect.sync(() => events.push(`delete ${key}`))
+    }),
+    Layer.mock(OpenAiBatchClient)({})
   );
   const sent = (operation: string, start = '') =>
     queries.filter((q) => q.operation === operation && q.sql.startsWith(start));
-  return { services, queries, events, sent };
+  return { services, queries, events, background, sent };
 }
 
 type Services = Layer.Success<ReturnType<typeof runtime>['services']>;
@@ -818,6 +846,434 @@ describe('acceptWordBatchItem', () => {
     const newer = await accept({ expectedToolCallId: 'call-0' });
     expect(newer.error).toMatchObject({ _tag: 'ConflictError' });
     for (const { queries } of [reviewed, newer]) expect(queries.filter(isWrite)).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------- pictures of proposals
+
+/** An image job of item 21 as it is read under the lock: `lockCoupledJobs`. */
+const coupledJob = (
+  id: number,
+  name: string,
+  text_en: string,
+  over: {
+    word_id?: number;
+    tool_call_id?: string;
+    status?: string;
+    image?: number;
+    cost?: number;
+  } = {}
+) => [
+  id,
+  over.word_id ?? null,
+  name,
+  text_en,
+  over.tool_call_id ?? 'call-1',
+  over.status ?? 'ready_for_review',
+  over.image ?? null,
+  over.cost ?? 0.01
+];
+
+/** What a run or a review wrote on the image jobs, by status. */
+const jobUpdates = (env: { sent: (operation: string, start?: string) => Query[] }, op: string) =>
+  env.sent(op, 'update "word_image_jobs"').map(({ params }) => params);
+
+describe('pictures queued with a proposal', () => {
+  const config = { ...DEFAULT_WORD_BATCH_CONFIG, image_mode: 'on_proposal' as const };
+  const queueing =
+    (over: { status?: string; toolCallId?: string; cancelled?: boolean; present?: Rows } = {}) =>
+    ({ sql, params }: Query): Rows => {
+      if (sql.includes('from "text_lessons"')) return [[7, 2, 4]];
+      if (sql.includes('from "word_batch_items"')) {
+        return [[over.status ?? 'proposed', over.toolCallId ?? 'call-1']];
+      }
+      if (sql.includes('from "agent_batches"'))
+        return [[over.cancelled ? NOW.toISOString() : null]];
+      if (sql.startsWith('select')) return over.present ?? [];
+      const transport = params.includes('instant') ? 'instant' : 'openai_batch';
+      const words = params.filter((p) => p === 'staged' || p === 'queued');
+      return words.map((_, i) => [i + 1, null, transport]);
+    };
+  const world = (over: World = {}): World => ({
+    ...over,
+    batch: { word_config: config, ...over.batch },
+    answers: {
+      'coupled_images.queue': queueing(),
+      'openai_batches.claim_staged': [],
+      'openai_batches.count_staged': [[2]],
+      ...over.answers
+    }
+  });
+  const run = (proposal: ProposeLessonWordsOutput, over: World = {}) =>
+    inWorld(
+      runWordBatchItem(21, true, {
+        deterministicProposal: async () => ({ proposal, toolCallId: 'call-1' })
+      }),
+      world(over)
+    );
+  const queued = (env: Awaited<ReturnType<typeof run>>) =>
+    env.sent('coupled_images.queue', 'insert into "word_image_jobs"')[0]?.params ?? [];
+
+  it('makes none unless the batch asks for them', async () => {
+    const env = await run(PROPOSAL, { batch: { word_config: DEFAULT_WORD_BATCH_CONFIG } });
+    expect(env.value).toMatchObject({ status: 'proposed' });
+    expect(env.sent('coupled_images.queue')).toEqual([]);
+  });
+
+  it('queues recommended words that need one, tied to the proposal', async () => {
+    const media = { lesson_id: 3, lesson_text: 'था', word_id: 9, text_en: 'crow', audio_id: null };
+    const env = await run(
+      proposalOf([
+        word('कथा', 'story'),
+        word('कपिः', 'monkey'),
+        word('करः', 'hand', { recommended: false }),
+        word('कमलम्', 'lotus', { already_in_lesson: true }),
+        word('काकः', 'crow', { cross_lesson_match: { ...media, image_id: 71 } }),
+        word('क-कारः', 'the letter ka', { is_letter_plaque: true })
+      ])
+    );
+    expect(env.value).toEqual({ item_id: 21, status: 'proposed' });
+    const params = queued(env);
+    expect(params).toEqual(expect.arrayContaining(['कथा', 'कपिः', 21, 'call-1', 'openai_batch']));
+    for (const left of ['करः', 'कमलम्', 'काकः', 'क-कारः']) expect(params).not.toContain(left);
+    // the lesson before the item, as accepting it does
+    const locks = env.sent('coupled_images.queue').filter(({ sql }) => sql.endsWith('for update'));
+    expect(locks.map(({ sql }) => /from "(\w+)"/.exec(sql)?.[1])).toEqual([
+      'text_lessons',
+      'word_batch_items'
+    ]);
+    expect(env.events.at(-1)).toBe('flush later');
+  });
+
+  it('draws a word another lesson has a picture of when media is not reused', async () => {
+    const match = { lesson_id: 3, lesson_text: 'था', word_id: 9, text_en: 'crow', audio_id: null };
+    const env = await run(
+      proposalOf([word('काकः', 'crow', { cross_lesson_match: { ...match, image_id: 71 } })]),
+      { batch: { word_config: { ...config, reuse_cross_lesson_media: false } } }
+    );
+    expect(queued(env)).toContain('काकः');
+  });
+
+  it('sends them at once when the batch says so', async () => {
+    const env = await run(PROPOSAL, {
+      batch: { word_config: { ...config, image_transport: 'instant' } },
+      answers: { 'image_instant.message_id': [] }
+    });
+    expect(env.events.at(-1)).toBe('publish akshara-image-instant: 1,2');
+  });
+
+  it.each([
+    ['was reviewed meanwhile', { status: 'applied' }],
+    ['holds a newer proposal', { toolCallId: 'call-2' }],
+    ['is of a cancelled batch', { cancelled: true }],
+    [
+      'has pictures of these words from an earlier run',
+      {
+        present: [
+          ['कथा', 'Story'],
+          ['कपिः', 'monkey']
+        ]
+      }
+    ]
+  ])('queues nothing for an item that %s', async (_why, state) => {
+    const env = await run(PROPOSAL, { answers: { 'coupled_images.queue': queueing(state) } });
+    expect(env.value).toMatchObject({ status: 'proposed' });
+    expect(queued(env)).toEqual([]);
+    expect(env.events).not.toContain('flush later');
+  });
+
+  it('never loses the proposal to a failure of the pictures', async () => {
+    const env = await inWorld(
+      runWordBatchItem(21, true, {
+        deterministicProposal: async () => ({ proposal: PROPOSAL, toolCallId: 'call-1' })
+      }).pipe(
+        Effect.updateService(Database, (database) => ({
+          run: database.run,
+          transaction: (operation, body) =>
+            operation === 'coupled_images.queue'
+              ? Effect.fail(DatabaseError.make({ operation, cause: new Error('gone') }))
+              : database.transaction(operation, body)
+        }))
+      ),
+      world()
+    );
+    expect(env.value).toEqual({ item_id: 21, status: 'proposed' });
+    expect(lastUpdate(env).params).toContain('proposed');
+  });
+
+  it('queues them for the words an auto-accepted run saved, to go on them by themselves', async () => {
+    const env = await run(PROPOSAL, {
+      batch: { auto_accept: true, word_config: config },
+      item: { proposal: PROPOSAL },
+      elsewhere: [[31, 'था', 501, 'कथा', 'story', 71, 72]]
+    });
+    expect(env.value).toEqual({ item_id: 21, status: 'applied' });
+    // कथा took the picture of the other lesson, so only कपिः (word 101) needs one
+    const params = queued(env);
+    expect(params).toEqual(expect.arrayContaining(['कपिः', 101, true, 21, 'call-1']));
+    expect(params).not.toContain('कथा');
+  });
+});
+
+describe('pictures of an accepted proposal', () => {
+  const accept = (
+    imageJobs: Rows,
+    over: Partial<Parameters<typeof acceptWordBatchItem>[0]> = {},
+    world: World = {}
+  ) =>
+    inWorld(acceptWordBatchItem({ itemId: 21, userId: 'admin', ...over }), {
+      ...world,
+      imageJobs,
+      answers: {
+        'image_jobs.delete_unreferenced': ({ sql, params }) =>
+          sql.startsWith('delete') ? [[`k/${params[0]}.webp`]] : [[Number(params[0])]],
+        ...world.answers
+      }
+    });
+
+  it('saves ready ones with their words, and has pending ones follow theirs', async () => {
+    const env = await accept([
+      coupledJob(3, 'कपिः', 'monkey', { status: 'submitted' }),
+      coupledJob(2, 'कथा', 'story', { image: 62 }),
+      coupledJob(1, 'कथा', 'story', { image: 61 })
+    ]);
+    expect(env.value).toMatchObject({ attached_images: 1, pending_images: 1 });
+    expect(env.value?.words).toMatchObject([
+      { id: 100, word: 'कथा', image_id: 62, reused_image: false },
+      { id: 101, word: 'कपिः', image_id: null }
+    ]);
+    const [insert] = env.sent('word_batches.accept', 'insert into "text_lesson_words"');
+    expect(insert?.params).toContain(62);
+    expect(jobUpdates(env, 'word_batches.accept')).toEqual([
+      expect.arrayContaining(['applied', 100, 'admin', 2]),
+      // कपिः has no picture yet: one it is given meanwhile is not replaced
+      [101, null, true, expect.any(String), 3],
+      // the older picture of the same word was not taken
+      expect.arrayContaining([null, 'rejected', 1])
+    ]);
+    // all in the save's own transaction; files go only after it
+    expect(env.events).toEqual([
+      'begin word_batches.accept',
+      'commit word_batches.accept',
+      'uncache text_lesson_info_v2:7',
+      'begin image_jobs.delete_unreferenced',
+      'commit image_jobs.delete_unreferenced',
+      'delete k/61.webp'
+    ]);
+  });
+
+  it('takes the picture the admin chose, but only one made for this item', async () => {
+    const jobs = [
+      coupledJob(2, 'कथा', 'story', { image: 62 }),
+      coupledJob(1, 'कथा', 'story', { image: 61 })
+    ];
+    const pick = (image_asset_id: number | null) =>
+      accept(jobs, { words: [{ word: 'कथा', text_en: 'story', image_asset_id }] });
+    expect((await pick(61)).value?.words[0]).toMatchObject({ image_id: 61 });
+    // null: none; 999: not a picture of this item
+    for (const other of [null, 999]) {
+      const env = await pick(other);
+      expect(env.error).toBeUndefined();
+      expect(env.value).toMatchObject({ attached_images: 0, words: [{ image_id: null }] });
+      expect(
+        env.sent('word_batches.accept', 'insert into "text_lesson_words"')[0]?.params
+      ).not.toContain(999);
+    }
+  });
+
+  it('gives up what was made for words not accepted, sent or not', async () => {
+    const env = await accept(
+      [
+        coupledJob(4, 'करः', 'hand', { status: 'processing' }),
+        coupledJob(3, 'करः', 'hand', { image: 63 }),
+        coupledJob(2, 'कथा', 'story', { status: 'staged' })
+      ],
+      { words: [{ word: 'कथा', text_en: 'story', attach_pending_image: false }] }
+    );
+    expect(env.value).toMatchObject({ attached_images: 0, pending_images: 0 });
+    expect(jobUpdates(env, 'word_batches.accept')).toEqual([
+      expect.arrayContaining(['rejected', 3]),
+      expect.arrayContaining(['cancelled', 4, 2])
+    ]);
+    expect(env.events).toContain('delete k/63.webp');
+  });
+
+  it('does not give a word the picture of an older proposal meaning something else', async () => {
+    const older = { tool_call_id: 'call-0' };
+    const env = await accept([
+      coupledJob(2, 'कथा', 'speech', { ...older, image: 62 }),
+      coupledJob(1, 'कपिः', 'Monkey ', { ...older, image: 61 })
+    ]);
+    expect(env.value?.words).toMatchObject([
+      { word: 'कथा', image_id: null },
+      { word: 'कपिः', image_id: 61 }
+    ]);
+  });
+
+  it('keeps the picture a kept word has, unless the admin chose another', async () => {
+    const jobs = [coupledJob(1, 'कथा', 'story', { image: 61 })];
+    const world = { existing: [[2, 'कथा', 2, 9, 10, 'old story']] };
+    const kept = await accept(
+      jobs,
+      { mode: 'replace', words: [{ word: 'कथा', text_en: 'story' }] },
+      world
+    );
+    expect(kept.value?.words[0]).toMatchObject({ id: 2, image_id: 9 });
+    const chosen = await accept(
+      jobs,
+      { mode: 'replace', words: [{ word: 'कथा', text_en: 'story', image_asset_id: 61 }] },
+      world
+    );
+    expect(chosen.value?.words[0]).toMatchObject({ id: 2, image_id: 61 });
+    // the old one is remembered, to go back to
+    expect(jobUpdates(chosen, 'word_batches.accept')[0]).toEqual(
+      expect.arrayContaining(['applied', 2, 9])
+    );
+  });
+
+  it('leaves a word alone that another job is making a picture for', async () => {
+    const env = await accept(
+      [coupledJob(3, 'कथा', 'story', { status: 'submitted' })],
+      {},
+      {
+        answers: {
+          'word_batches.accept': (query) =>
+            query.sql.startsWith('select "id", "word_id" from "word_image_jobs"')
+              ? [[77, 100]]
+              : saveAnswers({
+                  imageJobs: [coupledJob(3, 'कथा', 'story', { status: 'submitted' })]
+                })['word_batches.accept'](query)
+        }
+      }
+    );
+    expect(env.value).toMatchObject({ pending_images: 0 });
+    expect(jobUpdates(env, 'word_batches.accept')).toEqual([
+      expect.arrayContaining(['cancelled', 3])
+    ]);
+  });
+});
+
+describe('words an accepted proposal replaces', () => {
+  it('lets go of their pictures before they are deleted', async () => {
+    const env = await inWorld(
+      acceptWordBatchItem({
+        itemId: 21,
+        userId: 'admin',
+        mode: 'replace',
+        words: [{ word: 'कथा', text_en: 'story' }]
+      }),
+      {
+        existing: [
+          [1, 'कथा', 1, null, null, 'story'],
+          [2, 'करः', 2, null, null, 'hand']
+        ]
+      }
+    );
+    expect(env.error).toBeUndefined();
+    const writes = env.sent('word_batches.accept').map(({ sql }) => sql);
+    const detached = writes.findIndex((sql) => sql.startsWith('update "word_image_jobs"'));
+    const deleted = writes.findIndex((sql) => sql.startsWith('delete from "text_lesson_words"'));
+    expect(detached).toBeGreaterThan(-1);
+    expect(deleted).toBeGreaterThan(detached);
+    for (const params of jobUpdates(env, 'word_batches.accept')) {
+      expect(params).toContain(2);
+      expect(params).not.toContain(1);
+    }
+  });
+});
+
+describe('getWordBatch', () => {
+  it('has lost polls and flushes picked up while its pictures are being made', async () => {
+    const open = (active: number) =>
+      inWorld(getWordBatch(9, { includeProposals: false }), {
+        batch: { user_id: '' },
+        answers: {
+          'word_batches.counts': [[1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, null]],
+          'word_batches.items': [[21, 7, 'क', 'ka', 2, 1, null, null, 'proposed']],
+          'coupled_images.summaries': [[21, 2, 0, active, 0, 0]]
+        }
+      });
+    const idle = await open(0);
+    expect(idle.value?.batch.image_summary).toMatchObject({ total: 2, active: 0 });
+    expect(idle.background.count).toBe(0);
+    expect((await open(1)).background.count).toBe(1);
+    // once a minute is enough, however often the page asks
+    expect((await open(1)).background.count).toBe(0);
+  });
+});
+
+describe('pictures of a rejected proposal', () => {
+  it('cancels unsent ones, rejects ready ones and deletes them; paid ones go on', async () => {
+    const env = await inWorld(rejectWordBatchItem({ itemId: 21, userId: 'admin' }), {
+      answers: {
+        'word_batches.reject': ({ sql }) =>
+          sql.startsWith('update "word_batch_items"')
+            ? [[21]]
+            : [
+                coupledJob(5, 'कः', 'who', { status: 'submitted' }),
+                coupledJob(4, 'कथा', 'story', { status: 'staged' }),
+                coupledJob(3, 'कपिः', 'monkey', { image: 63 }),
+                // of a word an earlier accept saved
+                coupledJob(2, 'करः', 'hand', { status: 'queued', word_id: 100 })
+              ],
+        'image_jobs.delete_unreferenced': ({ sql }) =>
+          sql.startsWith('delete') ? [['k/63.webp']] : [[63]]
+      }
+    });
+    expect(env.value).toEqual({ rejected: true });
+    const [cancelled, rejected, ...rest] = jobUpdates(env, 'word_batches.reject');
+    expect(cancelled).toEqual(expect.arrayContaining(['cancelled', 4]));
+    expect(cancelled).not.toContain(2);
+    expect(rejected).toEqual(expect.arrayContaining(['rejected', 'admin', 3]));
+    expect(rest).toEqual([]);
+    expect(env.events.at(-1)).toBe('delete k/63.webp');
+  });
+});
+
+describe('enqueueCoupledWordImage', () => {
+  const input = { itemId: 21, word: ' करः ', textEn: 'hand' };
+  const item = [21, 7, PROPOSAL, { image_mode: 'none' }];
+  const enqueue = (over: Partial<typeof input>, inserted: Rows, status = 'proposed') =>
+    inWorld(enqueueCoupledWordImage({ ...input, ...over }), {
+      answers: {
+        'coupled_images.item': [item],
+        'coupled_images.enqueue': ({ sql }) => {
+          if (sql.includes('from "text_lessons"')) return [[7, 2, 4]];
+          if (sql.includes('from "word_batch_items"')) return [[status, 'call-1']];
+          return sql.startsWith('insert') ? inserted : [[6, null, 'instant', 'processing']];
+        },
+        'openai_batches.claim_staged': [],
+        'openai_batches.count_staged': [[1]]
+      }
+    });
+
+  it('queues one word as the batch was set up, or joins the picture on its way', async () => {
+    const env = await enqueue({}, [[5, null, 'openai_batch', 'staged']]);
+    expect(env.value).toEqual({
+      job_id: 5,
+      status: 'staged',
+      transport: 'openai_batch',
+      already_active: false
+    });
+    const [insert] = env.sent('coupled_images.enqueue', 'insert');
+    expect(insert?.params).toEqual(expect.arrayContaining(['करः', 'hand', 'call-1', 21]));
+    const active = await enqueue({}, []);
+    expect(active.value).toEqual({
+      job_id: 6,
+      status: 'processing',
+      transport: 'instant',
+      already_active: true
+    });
+    expect(active.events).not.toContain('flush later');
+  });
+
+  it('refuses a letter plaque, and an item no longer waiting', async () => {
+    const plaqueWord = await enqueue({ word: 'क-कारः' }, []);
+    const reviewed = await enqueue({}, [], 'applied');
+    for (const { error, queries } of [plaqueWord, reviewed]) {
+      expect(error).toMatchObject({ _tag: 'BadRequestError' });
+      expect(queries.filter(isWrite)).toEqual([]);
+    }
   });
 });
 

@@ -23,11 +23,14 @@ import { timeAgo } from '../gesture_hub/time';
 import { MobileHistoryButton } from '../sidebar/AgentsSidebar';
 import { AutoAcceptPill } from './AutoAcceptPill';
 import { ConfirmDialog } from './ConfirmDialog';
+import { hasCoupledImages, imageModeLabel } from './coupled_image';
+import { CoupledImagesBar } from './CoupledImagesBar';
 import { useWordBatchActions } from './use_word_batch_actions';
 import {
   autoTab,
   categoryChoices,
   lessonMatches,
+  pollInterval,
   tabOfStatus,
   type BoardTab
 } from './word_batch_filters';
@@ -63,12 +66,7 @@ function useWordBatch(batchId: number) {
       staleTime: 5000,
       refetchInterval: (query) => {
         const data = query.state.data;
-        if (!data) return false;
-        // runs going on, or a steered chat replying (its next proposal lands on the board)
-        const working =
-          data.counts.queued + data.counts.running > 0 ||
-          data.items.some((item) => item.chat_streaming);
-        return working ? 4000 : false;
+        return data ? pollInterval(data) : false;
       }
     })
   );
@@ -177,6 +175,7 @@ function BatchHeader({ batch, counts }: Pick<WordBatchDetail, 'batch' | 'counts'
           { label: 'Auto-accept', value: batch.auto_accept ? 'On' : 'Off' },
           { label: 'Letter plaques', value: config.create_plaque_if_empty ? 'On' : 'Off' },
           { label: 'Reuse image/audio', value: config.reuse_cross_lesson_media ? 'On' : 'Off' },
+          { label: 'Images', value: imageModeLabel(config) },
           { label: 'Started by', value: batch.user_name ?? 'Admin' },
           { label: 'Created', value: new Date(batch.created_at).toLocaleString() },
           batch.cancelled_at && {
@@ -247,6 +246,7 @@ function BatchSummary({ batch, counts, eta_seconds }: Omit<WordBatchDetail, 'ite
         <span className="ml-auto">{timeAgo(batch.created_at)}</span>
       </p>
       <BatchProgress counts={counts} meta={WORD_BATCH_ITEM_STATUS_META} />
+      {hasCoupledImages(batch) ? <CoupledImagesBar batch={batch} /> : null}
     </section>
   );
 }

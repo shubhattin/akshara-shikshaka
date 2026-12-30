@@ -12,6 +12,7 @@ import {
   matchWordBatch,
   parseBudget,
   pickerCounts,
+  pollInterval,
   tabOfStatus,
   type PickerFilters,
   type PickerLesson
@@ -51,7 +52,8 @@ describe('batch tab', () => {
     expect(batchTabOf(undefined, 'words')).toBe('words');
     expect(batchTabOf(undefined, 'nonsense')).toBe('gestures');
     expect(batchTabOf(undefined, null)).toBe('gestures');
-    expect(parseBatchTab('images')).toBeUndefined();
+    expect(parseBatchTab('images')).toBe('images');
+    expect(parseBatchTab('unknown')).toBeUndefined();
   });
 });
 
@@ -166,5 +168,27 @@ describe('batch list and page', () => {
     expect(autoTab({ ...none, running: 2 }, true)).toBe('review');
     expect(autoTab({ ...none, no_proposal: 1 }, false)).toBe('runs');
     expect(autoTab(none, false)).toBe('done');
+  });
+});
+
+describe('polling', () => {
+  const interval = (
+    over: Partial<{ running: number; streaming: boolean; active: number; instant: boolean }>
+  ) =>
+    pollInterval({
+      counts: { queued: 0, running: over.running ?? 0 },
+      items: [{ chat_streaming: over.streaming ?? false }],
+      batch: {
+        word_config: { image_transport: over.instant ? 'instant' : 'openai_batch' },
+        image_summary: { active: over.active ?? 0 }
+      }
+    });
+
+  it('looks often at runs and chats, seldom at images OpenAI makes', () => {
+    expect(interval({})).toBe(false);
+    expect(interval({ running: 1, active: 3 })).toBe(4000);
+    expect(interval({ streaming: true, active: 3 })).toBe(4000);
+    expect(interval({ active: 3, instant: true })).toBe(6000);
+    expect(interval({ active: 3 })).toBe(30_000);
   });
 });

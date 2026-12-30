@@ -22,8 +22,10 @@ import { timeAgo } from '../gesture_hub/time';
 import { useReviewDialog } from '../review/ReviewDialogContext';
 import { MobileHistoryButton } from '../sidebar/AgentsSidebar';
 import { AutoAcceptPill } from './AutoAcceptPill';
+import { hasCoupledImages, imageModeLabel } from './coupled_image';
 import { matchWordBatch } from './word_batch_filters';
 import type { WordBatchRow } from './word_batch_queries';
+import { WordImageStatusPill } from './WordImageStatusPill';
 
 type ListFilter = BatchGroup | 'all';
 
@@ -123,6 +125,7 @@ function WordBatchCard({ batch, matched }: { batch: WordBatchRow; matched: Reado
               label: 'Letter plaques',
               value: batch.word_config.create_plaque_if_empty ? 'On' : 'Off'
             },
+            { label: 'Images', value: imageModeLabel(batch.word_config) },
             { label: 'Started by', value: batch.user_name ?? 'Admin' },
             { label: 'Created', value: new Date(batch.created_at).toLocaleString() },
             { label: 'Done', value: `${done} / ${batch.total}` },
@@ -151,6 +154,12 @@ function WordBatchCard({ batch, matched }: { batch: WordBatchRow; matched: Reado
         <span>
           {done}/{batch.total} done
         </span>
+        {hasCoupledImages(batch) ? (
+          <WordImageStatusPill
+            summary={batch.image_summary}
+            transport={batch.word_config.image_transport}
+          />
+        ) : null}
         <span className="ml-auto">{timeAgo(batch.created_at)}</span>
       </p>
     </li>
@@ -166,7 +175,7 @@ function emptyMessage(query: string, filter: ListFilter) {
 
 /**
  * Every word batch as a card, open ones first by default, searchable by title or by the lessons
- * inside. Polls while any batch still runs.
+ * inside. Polls while any batch still runs, or has images on their way.
  */
 export function WordBatchList({ kindTabs }: { kindTabs?: ReactNode }) {
   const trpc = useTRPC();
@@ -174,8 +183,12 @@ export function WordBatchList({ kindTabs }: { kindTabs?: ReactNode }) {
   const batches_q = useQuery(
     trpc.agents.list_word_batches.queryOptions(undefined, {
       staleTime: 5000,
-      refetchInterval: (query) =>
-        query.state.data?.some((batch) => batch.queued + batch.running > 0) ? 5000 : false
+      refetchInterval: (query) => {
+        const rows = query.state.data ?? [];
+        if (rows.some((batch) => batch.queued + batch.running > 0)) return 5000;
+        // images may take hours
+        return rows.some((batch) => batch.image_summary.active > 0) ? 15_000 : false;
+      }
     })
   );
   const batches = batches_q.data ?? [];

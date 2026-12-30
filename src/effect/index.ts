@@ -4,6 +4,7 @@ export * from './database';
 export * from './redis';
 export * from './storage';
 export * from './ai';
+export * from './openai_batch';
 export * from './image';
 export * from './background';
 export * from './cache';

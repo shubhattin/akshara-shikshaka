@@ -7,6 +7,7 @@ import { reportSwallowedEffect } from '~/effect/posthog_error';
 import { CACHE, invalidateAndRefreshCache } from '~/util/cache.server/cache_loaders';
 import { LESSON_WORD_MEANING_MAX_LENGTH } from '~/util/lesson_word_limits';
 import { recordChatLessonApplied } from './chat_lessons';
+import { detachJobsOfDeletedWords } from './image_jobs';
 import { crossLessonMatch, selectCrossLessonWords } from './lessons';
 import { settleWordBatchItemsOnSave } from './word_batch_settle';
 
@@ -158,6 +159,7 @@ async function saveWords(
   removedIds: readonly number[]
 ): Promise<AppliedLessonWord[]> {
   if (removedIds.length > 0) {
+    await detachJobsOfDeletedWords(tx, removedIds);
     await tx.delete(text_lesson_words).where(inArray(text_lesson_words.id, [...removedIds]));
   }
   const columns = ({ word, text_en, order, image_id, audio_id }: WordToSave) => ({

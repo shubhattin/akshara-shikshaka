@@ -6,7 +6,12 @@ import { BackgroundWork } from '~/effect/background';
 import { Database } from '~/effect/database';
 import { RedisClient } from '~/effect/redis';
 import { LESSON_WORD_MEANING_MAX_LENGTH } from '~/util/lesson_word_limits';
-import { addTextLesson, text_lessons_router, updateTextLesson } from './text_lessons';
+import {
+  addTextLesson,
+  deleteTextLesson,
+  text_lessons_router,
+  updateTextLesson
+} from './text_lessons';
 
 const LESSON_UUID = '11111111-1111-4111-8111-111111111111';
 
@@ -131,7 +136,15 @@ describe('updateTextLesson', () => {
     const inserted = queries.find(({ sql }) => sql.startsWith('insert'));
     expect(inserted?.params).toEqual(expect.arrayContaining(['new', 2]));
     // and the one left out is deleted
-    expect(queries.find(({ sql }) => sql.startsWith('delete'))?.params).toEqual([2, 7]);
+    const deleted = queries.findIndex(({ sql }) => sql.startsWith('delete'));
+    expect(queries[deleted]?.params).toEqual([2, 7]);
+    // after the pictures being made for it are let go of (no clash of their unique index)
+    const detached = queries.filter(({ sql }) => sql.startsWith('update "word_image_jobs"'));
+    expect(detached).toHaveLength(2);
+    for (const query of detached) {
+      expect(query.params).toEqual(expect.arrayContaining([null, false, 2]));
+      expect(queries.indexOf(query)).toBeLessThan(deleted);
+    }
     expect(value?.word_ids).toEqual([1, 10, 3]);
   });
 
@@ -156,6 +169,23 @@ describe('updateTextLesson', () => {
     );
     expect(error).toMatchObject({ _tag: 'BadRequestError' });
     expect(queries).toEqual([]);
+  });
+});
+
+describe('deleteTextLesson', () => {
+  it('lets go of the pictures being made for its words, which go with it', async () => {
+    const { value, queries } = await run(deleteTextLesson({ id: 7, uuid: LESSON_UUID }), [
+      ['from "text_lesson_words"', [[1], [2]]],
+      ['from "text_lessons"', [[7, null]]]
+    ]);
+    expect(value).toEqual({ deleted: true });
+    const statements = queries.filter(isWrite).map(({ sql }) => sql.split(' set ')[0]);
+    expect(statements).toEqual([
+      'update "word_image_jobs"',
+      'update "word_image_jobs"',
+      expect.stringContaining('delete from "text_lessons"')
+    ]);
+    expect(queries.find(isWrite)?.params).toEqual(expect.arrayContaining([1, 2]));
   });
 });
 

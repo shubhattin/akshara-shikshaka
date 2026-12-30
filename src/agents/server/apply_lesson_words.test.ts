@@ -161,7 +161,7 @@ describe('append', () => {
 
 describe('replace', () => {
   it('keeps the rows and media of words that stay, drops the rest and numbers from 1', async () => {
-    const { value, find } = await run(
+    const { value, find, queries } = await run(
       {
         mode: 'replace',
         words: [
@@ -193,6 +193,13 @@ describe('replace', () => {
       expect.objectContaining({ id: 100, word: 'कपिः', order: 2, status: 'added' })
     ]);
     expect(find('delete')[0]?.params).toEqual([1, 3]);
+    // the pictures being made for them are let go of first (no clash of their unique index)
+    const detached = find('update "word_image_jobs"');
+    expect(detached).toHaveLength(2);
+    for (const query of detached) {
+      expect(query.params).toEqual(expect.arrayContaining([null, false, 1, 3]));
+      expect(queries.indexOf(query)).toBeLessThan(queries.indexOf(find('delete')[0]!));
+    }
     expect(find('update "text_lesson_words"')[0]?.params).toEqual(
       expect.arrayContaining(['कथा', 'tale', 1, 9, 10, 2])
     );

@@ -6,6 +6,13 @@ import { useTRPC } from '~/api/client';
 import { AGENT_KIND_META } from '~/agents/agent_kinds';
 import { BATCH_PARALLELISM } from '~/agents/batch';
 import type { CategoryFilter } from '~/agents/gesture_review';
+import {
+  estimateImageBatchCostUsd,
+  IMAGE_BATCH_INSTANT_PARALLELISM,
+  IMAGE_BATCH_POLL_NOTICE,
+  IMAGE_INSTANT_COST_WARNING,
+  type ImageTransport
+} from '~/agents/image_batch';
 import type { AgentModelId } from '~/agents/models';
 import {
   DEFAULT_WORD_BATCH_CONFIG,
@@ -30,8 +37,10 @@ import { RadioGroup, RadioGroupItem } from '~/components/ui/radio-group';
 import { Spinner } from '~/components/ui/spinner';
 import { Switch } from '~/components/ui/switch';
 import { Textarea } from '~/components/ui/textarea';
+import { formatUsd } from '../batches/batch_format';
 import { useSearchTokens } from '../batches/use_batch_search';
 import { ModelPicker } from '../chat/ModelPicker';
+import { Notice } from '../word/review_controls';
 import { LessonBatchPicker } from './LessonBatchPicker';
 import {
   autoTitle,
@@ -146,6 +155,61 @@ function ApplyModeField({
   );
 }
 
+const TRANSPORT_OPTIONS = [
+  { value: 'openai_batch', label: 'OpenAI Batch API', hint: 'Recommended · 50% cheaper' },
+  {
+    value: 'instant',
+    label: 'Instant',
+    hint: `QStash · ${IMAGE_BATCH_INSTANT_PARALLELISM} parallel`
+  }
+] as const satisfies { value: ImageTransport; label: string; hint: string }[];
+
+/** How the images are made: cheaply in the background, or at once. */
+function ImageTransportField({
+  transport,
+  onChange
+}: {
+  transport: ImageTransport;
+  onChange: (transport: ImageTransport) => void;
+}) {
+  const id = useId();
+  return (
+    <div className="flex flex-col gap-2 pb-2">
+      <p id={`${id}-label`} className="text-xs font-medium">
+        Image transport
+      </p>
+      <RadioGroup
+        value={transport}
+        onValueChange={(next) => onChange(next === 'instant' ? 'instant' : 'openai_batch')}
+        aria-labelledby={`${id}-label`}
+        aria-describedby={`${id}-notice`}
+        className="gap-1.5"
+      >
+        {TRANSPORT_OPTIONS.map(({ value, label, hint }) => (
+          <label
+            key={value}
+            htmlFor={`${id}-${value}`}
+            className="flex cursor-pointer items-center gap-2 text-sm"
+          >
+            <RadioGroupItem id={`${id}-${value}`} value={value} />
+            <span>
+              <span className="font-medium">{label}</span>{' '}
+              <span className="text-xs text-muted-foreground">({hint})</span>
+            </span>
+          </label>
+        ))}
+      </RadioGroup>
+      <div id={`${id}-notice`} aria-live="polite">
+        {transport === 'instant' ? (
+          <Notice>{IMAGE_INSTANT_COST_WARNING}</Notice>
+        ) : (
+          <p className="text-xs text-muted-foreground">{IMAGE_BATCH_POLL_NOTICE}</p>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function SettingsPanel({
   settings,
   suggestedTitle,
@@ -252,6 +316,22 @@ function SettingsPanel({
           checked={config.reuse_cross_lesson_media}
           onChange={(reuse_cross_lesson_media) => setConfig({ reuse_cross_lesson_media })}
         />
+        <ToggleRow
+          label="Generate images with words"
+          hint={
+            settings.autoAccept
+              ? 'Queues watercolor illustrations for the words as soon as they are saved (skips reusable images and $0 lotus plaques). With auto-accept on, each image is saved to its word without a review.'
+              : 'Automatically queues watercolor illustrations for the 4–6 recommended words as soon as each lesson’s proposal lands (skips reusable images and $0 lotus plaques), so you review words and images together.'
+          }
+          checked={config.image_mode === 'on_proposal'}
+          onChange={(on) => setConfig({ image_mode: on ? 'on_proposal' : 'none' })}
+        />
+        {config.image_mode === 'on_proposal' ? (
+          <ImageTransportField
+            transport={config.image_transport}
+            onChange={(image_transport) => setConfig({ image_transport })}
+          />
+        ) : null}
       </div>
     </div>
   );
@@ -265,6 +345,16 @@ function startBlocked(input: { selected: number; budgetInvalid: boolean; prompt:
   }
   if (input.budgetInvalid) return 'Fix the budget first.';
   return input.prompt.trim() === '' ? 'Write a prompt first.' : null;
+}
+
+/** Recommended words of a lesson, on average (the agent is asked for 4–6). */
+const IMAGES_PER_LESSON = 5;
+
+/** "≈60 images, $0.49": at most, as reused images and plaques cost nothing. */
+function imageCostHint(lessons: number, { image_mode, image_transport }: WordBatchConfig) {
+  if (image_mode !== 'on_proposal') return null;
+  const images = lessons * IMAGES_PER_LESSON;
+  return `≈${images} images, up to ${formatUsd(estimateImageBatchCostUsd(images, image_transport))}`;
 }
 
 const clampParallelism = (value: string) =>
@@ -306,6 +396,7 @@ export function StartWordBatchDialog({
   const queued = picked.filter((lesson) => lesson.active_batch_item).length;
   const suggestedTitle = autoTitle(picked);
   const budget = parseBudget(settings.budget);
+  const imageCost = imageCostHint(picked.length, settings.config);
   const blocked = startBlocked({
     selected: picked.length,
     budgetInvalid: budget === null,
@@ -417,6 +508,7 @@ export function StartWordBatchDialog({
                   {picked.length} {picked.length === 1 ? 'lesson' : 'lessons'} selected
                 </span>
                 {seeded > 0 ? ` · ${seeded} Saṅkhyā seeded at $0` : ''}
+                {imageCost ? ` · ${imageCost}` : ''}
                 {queued > 0 ? (
                   <span className="text-amber-700 dark:text-amber-300">
                     {' '}

@@ -1,5 +1,6 @@
 import type { BatchItemStatus } from '~/agents/batch';
 import { matchesCategory, type CategoryFilter } from '~/agents/gesture_review';
+import type { WordBatchConfig } from '~/agents/word_batch';
 import { SANKHYA_CATALOG } from '~/agents/word_creator/sankhya_catalog';
 import { itemMatches, type SearchToken } from '../batches/batch_search';
 
@@ -196,4 +197,25 @@ export function autoTab(
 ): BoardTab {
   if (counts.proposed > 0 || sawProposals) return 'review';
   return counts.queued + counts.running + counts.failed + counts.no_proposal > 0 ? 'runs' : 'done';
+}
+
+// ---------------------------------------------------------------- polling
+
+type PolledBatch = {
+  counts: Record<'queued' | 'running', number>;
+  items: readonly { chat_streaming: boolean }[];
+  batch: {
+    word_config: Pick<WordBatchConfig, 'image_transport'>;
+    image_summary: { active: number };
+  };
+};
+
+/**
+ * Milliseconds to the next look at a batch: often while runs go on or a steered chat replies (its
+ * next proposal lands on the board), seldom while only images are left and OpenAI makes them.
+ */
+export function pollInterval({ counts, items, batch }: PolledBatch): number | false {
+  if (counts.queued + counts.running > 0 || items.some((item) => item.chat_streaming)) return 4000;
+  if (batch.image_summary.active === 0) return false;
+  return batch.word_config.image_transport === 'instant' ? 6000 : 30_000;
 }

@@ -4,16 +4,16 @@ import { toast } from 'sonner';
 import { useTRPC } from '~/api/client';
 import type { BatchItemStatus } from '~/agents/batch';
 import { useRefreshLesson } from '../lesson_hub/use_refresh_lesson';
-import { appliedSummary } from '../word/proposal_words';
 import {
   batchInput,
+  invalidateCoupledImages,
   invalidateProposals,
   invalidateWordBatch,
   type BulkAccepted,
   type WordBatchDetail,
   type WordBatchProposal
 } from './word_batch_queries';
-import type { ReviewPlan } from './word_review';
+import { savedSummary, type ReviewPlan } from './word_review';
 
 type PendingAction = 'accept' | 'reject' | 'restore';
 
@@ -141,7 +141,7 @@ export function useWordBatchActions(
         toast.success(`Saved words to ${textOf(result.item_id)}`, {
           ...TOAST,
           duration: 2000,
-          description: appliedSummary(result)
+          description: savedSummary(result)
         });
         refreshLesson(result.lesson_id, result.revision);
         settle(result.item_id, 'applied');
@@ -228,3 +228,66 @@ export function useWordBatchActions(
 }
 
 export type WordBatchActions = ReturnType<typeof useWordBatchActions>;
+
+/** What an image action is about: a picture, or a word that has none yet. */
+export type ImageActionKey = `job:${number}` | `word:${number}:${string}`;
+
+/**
+ * Make, remake and discard pictures of proposed words. Each stays pending until what it changed is
+ * on show, so its buttons cannot be pressed twice.
+ */
+export function useCoupledImageActions(
+  batchId: number,
+  /** The picture is made again: what was decided about the old one no longer counts */
+  onRemade: (jobId: number) => void
+) {
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
+  const [pending, setPending] = useState<ReadonlySet<ImageActionKey>>(new Set());
+  const begin = (key: ImageActionKey) => setPending((prev) => new Set(prev).add(key));
+  const end = (key: ImageActionKey) =>
+    setPending((prev) => new Set([...prev].filter((other) => other !== key)));
+  const refresh = () => invalidateCoupledImages(queryClient, trpc, batchId);
+  /** It may have failed because the picture is not what is shown here any more. */
+  const failed = (error: { message: string }) => {
+    toast.error(error.message, TOAST);
+    return refresh();
+  };
+
+  const { mutate: enqueue } = useMutation(
+    trpc.agents.enqueue_coupled_word_image.mutationOptions({
+      onMutate: ({ item_id, word }) => begin(`word:${item_id}:${word}`),
+      onSuccess: refresh,
+      onError: failed,
+      onSettled: (_result, _error, { item_id, word }) => end(`word:${item_id}:${word}`)
+    })
+  );
+  const { mutate: regenerate } = useMutation(
+    trpc.agents.regenerate_image_job.mutationOptions({
+      onMutate: ({ job_id }) => begin(`job:${job_id}`),
+      onSuccess: (_result, { job_id }) => {
+        onRemade(job_id);
+        return refresh();
+      },
+      onError: failed,
+      onSettled: (_result, _error, { job_id }) => end(`job:${job_id}`)
+    })
+  );
+  const { mutate: discard } = useMutation(
+    trpc.agents.reject_image_job.mutationOptions({
+      onMutate: ({ job_id }) => begin(`job:${job_id}`),
+      onSuccess: refresh,
+      onError: failed,
+      onSettled: (_result, _error, { job_id }) => end(`job:${job_id}`)
+    })
+  );
+
+  return {
+    isPending: (key: ImageActionKey) => pending.has(key),
+    enqueue,
+    regenerate,
+    discard: (jobId: number) => discard({ job_id: jobId })
+  };
+}
+
+export type CoupledImageActions = ReturnType<typeof useCoupledImageActions>;

@@ -63,7 +63,7 @@ export const TABLE_NOTES = new Map<string, string>([
   ],
   [
     'agent_batches',
-    "A mass run of a creator agent. kind = gesture (one focused Gesture Creator chat per gesture, its agent_batch_items) | word (one focused Word Creator chat per lesson, its word_batch_items); the other kind's items are always empty. font_family, reference and reuse_config are only for gesture batches; auto_accept (a run's recommended words were saved without a review) and word_config only for word batches. prompt = the first message of every run; font_family = the font every run draws (null for old batches that mixed fonts); reference = none | saved (each run was shown the gesture's strokes saved in that font to critique); reuse_config = optional JSON settings for base-stroke reuse, zero-LLM sign transfer, and donor preferences; budget_usd = no run starts past this total cost; cancelled_at = the batch was cancelled"
+    "A mass run. kind = gesture (one focused Gesture Creator chat per gesture, its agent_batch_items) | word (one focused Word Creator chat per lesson, its word_batch_items) | image (one generated picture per lesson word, no chat, its word_image_jobs by batch_id); the other kinds' items are always empty. font_family, reference and reuse_config are only for gesture batches; word_config only for word batches; image_config only for image batches. auto_accept = a word batch's recommended words, or an image batch's pictures, were saved without a review. prompt = the first message of every run (empty for image batches); font_family = the font every run draws (null for old batches that mixed fonts); reference = none | saved (each run was shown the gesture's strokes saved in that font to critique); reuse_config = optional JSON settings for base-stroke reuse, zero-LLM sign transfer, and donor preferences; budget_usd = no run starts past this total cost; cancelled_at = the batch was cancelled"
   ],
   [
     'agent_batch_items',
@@ -71,7 +71,15 @@ export const TABLE_NOTES = new Map<string, string>([
   ],
   [
     'word_batch_items',
-    "One lesson (text_lesson_id) of a word batch, its run and its review. status = queued | running | proposed (waits for review) | no_proposal | failed | applied (words saved to the lesson) | rejected | superseded (the lesson's words were saved from another proposal) | cancelled. based_on_revision = the text_lessons.revision the proposal was made for; applied_revision = the lesson's revision once the words were saved; applied_word_ids = the text_lesson_words rows written then. reviewed_by (Better Auth user id) / reviewed_at = who accepted or rejected it, and when. cost = USD the run cost; error = why it failed or ended without a proposal; chat_id = the run's chat (null when no agent ran: tool_call_id is then sankhya-seed or plaque-fallback, and cost 0)"
+    "One lesson (text_lesson_id) of a word batch, its run and its review. status = queued | running | proposed (waits for review) | no_proposal | failed | applied (words saved to the lesson) | rejected | superseded (the lesson's words were saved from another proposal) | cancelled. based_on_revision = the text_lessons.revision the proposal was made for; applied_revision = the lesson's revision once the words were saved; applied_word_ids = the text_lesson_words rows written then. reviewed_by (Better Auth user id) / reviewed_at = who accepted or rejected it, and when. cost = USD the run cost; error = why it failed or ended without a proposal; chat_id = the run's chat (null when no agent ran: tool_call_id is then sankhya-seed or plaque-fallback, and cost 0). Pictures made for its words: word_image_jobs by word_batch_item_id"
+  ],
+  [
+    'openai_batches',
+    "One batch of up to 40 pictures sent to OpenAI's Batch API (half price, done within 24 hours); its word_image_jobs (by openai_batch_local_id = id) may be from several agent_batches. status = submitting (not accepted by OpenAI yet) | validating | in_progress | finalizing | completed | failed | expired | cancelling | cancelled; a final one is only stored once its results are saved. openai_batch_id = OpenAI's id. request_count / completed_count / failed_count = pictures asked for, made, and refused; next_poll_at = when it is checked next; error = why it failed as a whole"
+  ],
+  [
+    'word_image_jobs',
+    'One picture generated for one lesson word (word_id), and its review. Exactly one origin: batch_id (an image batch), word_batch_item_id (a word a word batch proposed; word_id is null until that word is saved), or neither (queued for a single word). status = staged (waits to be sent with the next openai_batches) | queued (instant, waits for a slot) | submitted (at OpenAI) | processing | ready_for_review | applied (the picture was saved to the word) | rejected | failed | cancelled. transport = openai_batch (half price, slow) | instant. word_snapshot / text_en_snapshot / prompt_snapshot = what the picture was asked for. image_asset_id = the picture made (null once rejected); replaced_image_id = the picture the word had before; initial_image_id = the image_assets.id the word had when the job was started (not a foreign key; may be deleted by now). auto_apply = saved to the word without a review. cost = USD, 0 when the picture was copied from the same word in another lesson; error = why it failed or was not applied. reviewed_by = Better Auth user id'
   ]
 ]);
 
@@ -96,7 +104,11 @@ export const JSONB_COLUMN_TYPES = new Map<string, string>([
   ],
   [
     'agent_batches.word_config',
-    "{ apply_mode: 'append' | 'replace', reuse_cross_lesson_media: boolean, create_plaque_if_empty: boolean, image_mode: 'none' | 'on_proposal' } — how a word batch saves its words (null on gesture batches)"
+    "{ apply_mode: 'append' | 'replace', reuse_cross_lesson_media: boolean, create_plaque_if_empty: boolean, image_mode: 'none' | 'on_proposal', image_transport?: 'openai_batch' | 'instant' } — how a word batch saves its words; image_mode on_proposal = pictures of the recommended words are generated as soon as they are proposed, through image_transport (missing on older batches = openai_batch) (null on the other kinds)"
+  ],
+  [
+    'agent_batches.image_config',
+    "{ transport: 'openai_batch' | 'instant', reuse_cross_lesson_images: boolean, skip_plaques: boolean, lang_id?: number | null } — how an image batch makes its pictures (null on the other kinds)"
   ],
   [
     'word_batch_items.proposal',

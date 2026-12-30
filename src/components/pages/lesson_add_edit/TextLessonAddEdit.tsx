@@ -1,7 +1,7 @@
 'use client';
-import { useAtomValue, useAtom } from 'jotai';
+import { useAtomValue, useAtom, useSetAtom } from 'jotai';
 import { useHydrateAtoms } from 'jotai/utils';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { IoMdAdd } from 'react-icons/io';
 import { MdClose, MdDeleteOutline, MdDragHandle, MdEdit } from 'react-icons/md';
 import { RiImageAddLine } from 'react-icons/ri';
@@ -57,16 +57,21 @@ import {
   lang_id_atom,
   newLessonWord,
   revision_atom,
+  saved_image_ids_atom,
+  savedImageIds,
+  shownImage,
   text_atom,
   text_key_atom,
   withWordKeys,
   words_atom,
   type audio_type,
   type image_type,
+  type saved_word_image,
   type saved_text_lesson_word_type,
   type text_lesson_info_type,
   type text_lesson_word_type
 } from './lesson_add_edit_state';
+import { take_saved_image_atom } from './take_saved_image';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   Dialog,
@@ -113,6 +118,10 @@ type Props = {
   onDirtyChange?: (dirty: boolean) => void;
   /** The words were saved, now at `revision` */
   onSaved?: (revision: number) => void;
+  /** An image saved to a word on the server is in the editor too, now at `revision` */
+  onImageRevisionSync?: (revision: number) => void;
+  /** Start again from the lesson as saved now, dropping unsaved edits */
+  onReloadLesson?: () => void;
   /** Agent chats on this lesson alone: they are deleted with it */
   focusedChats?: number;
 };
@@ -152,7 +161,8 @@ export default function TextLessonAddEditComponent(props: Props) {
     [text_atom, props.text_lesson_info.text],
     [text_key_atom, props.text_lesson_info.text_key],
     [words_atom, withWordKeys(props.words)],
-    [revision_atom, props.text_lesson_info.revision]
+    [revision_atom, props.text_lesson_info.revision],
+    [saved_image_ids_atom, savedImageIds(props.words)]
   ]);
 
   const [category, setCategory] = useState<CategoryInfo>(props.text_lesson_info.category ?? null);
@@ -166,7 +176,11 @@ export default function TextLessonAddEditComponent(props: Props) {
           category={category}
           onCategoryChanged={setCategory}
         />
-        <LessonWords lesson_id={props.text_lesson_info.id} />
+        <LessonWords
+          lesson_id={props.text_lesson_info.id}
+          onImageRevisionSync={props.onImageRevisionSync}
+          onReloadLesson={props.onReloadLesson}
+        />
         <SaveEditMode
           text_lesson_info={props.text_lesson_info}
           category={category}
@@ -364,8 +378,36 @@ const OptionalAudioSection = ({ lesson_id, text }: OptionalAudioSectionProps) =>
   );
 };
 
-const LessonWords = ({ lesson_id }: { lesson_id: number }) => {
+/** Takes an image saved on the server into the editor; false when only a reload can. */
+function useTakeSavedImage(onImageRevisionSync: Props['onImageRevisionSync']) {
+  const takeSavedImage = useSetAtom(take_saved_image_atom);
+  const { acceptKeysAsSaved } = useEditorHistoryActions();
+  const { isDirty } = useEditorHistoryState();
+  // read when the server answers: there may be edits by then that were not there at the click
+  const dirtyRef = useRef(isDirty);
+  useEffect(() => {
+    dirtyRef.current = isDirty;
+  }, [isDirty]);
+  return useCallback(
+    (saved: saved_word_image & { word_id: number }) => {
+      const wasDirty = dirtyRef.current;
+      if (!takeSavedImage(saved)) return false;
+      // the image is saved already: without other edits there is nothing to save
+      if (!wasDirty) acceptKeysAsSaved('words');
+      onImageRevisionSync?.(saved.revision);
+      return true;
+    },
+    [takeSavedImage, acceptKeysAsSaved, onImageRevisionSync]
+  );
+}
+
+const LessonWords = ({
+  lesson_id,
+  onImageRevisionSync,
+  onReloadLesson
+}: { lesson_id: number } & Pick<Props, 'onImageRevisionSync' | 'onReloadLesson'>) => {
   const [words, setWords] = useAtom(words_atom);
+  const takeSavedImage = useTakeSavedImage(onImageRevisionSync);
   const [isClient, setIsClient] = useState(false);
   const sensors = useSensors(
     useSensor(PointerSensor),
@@ -423,6 +465,8 @@ const LessonWords = ({ lesson_id }: { lesson_id: number }) => {
                   onChange={handleWordChange}
                   onTextEnChange={handleTextEnChange}
                   onDelete={handleDelete}
+                  takeSavedImage={takeSavedImage}
+                  onReloadLesson={onReloadLesson}
                   lesson_id={lesson_id}
                 />
               ))}
@@ -461,6 +505,8 @@ type SortableWordItemProps = {
   onChange: (key: string, value: string) => void;
   onTextEnChange: (key: string, value: string) => void;
   onDelete: (key: string) => void;
+  takeSavedImage: ReturnType<typeof useTakeSavedImage>;
+  onReloadLesson: Props['onReloadLesson'];
   lesson_id: number;
 };
 
@@ -470,6 +516,8 @@ function SortableWordItem({
   onChange,
   onTextEnChange,
   onDelete,
+  takeSavedImage,
+  onReloadLesson,
   lesson_id
 }: SortableWordItemProps) {
   const trpc = useTRPC();
@@ -507,12 +555,13 @@ function SortableWordItem({
 
   const [toSaveImageInfo, setToSaveImageInfo] = useState<image_type | null>(null);
   const [toSaveAudioInfo, setToSaveAudioInfo] = useState<audio_type | null>(null);
-  const [deleteImageInfoStatus, setDeleteImageInfoStatus] = useState(false);
   const [deleteAudioInfoStatus, setDeleteAudioInfoStatus] = useState(false);
 
-  const image_asset = !deleteImageInfoStatus
-    ? (toSaveImageInfo ?? get_text_lesson_word_media_data_q.data?.image_asset)
-    : null;
+  const image_asset = shownImage(
+    wordItem.image_id,
+    toSaveImageInfo,
+    get_text_lesson_word_media_data_q.data?.image_asset
+  );
   const audio_asset = !deleteAudioInfoStatus
     ? (toSaveAudioInfo ?? get_text_lesson_word_media_data_q.data?.audio_asset)
     : null;
@@ -521,11 +570,16 @@ function SortableWordItem({
   const [imageViewDialogOpen, setImageViewDialogOpen] = useState(false);
 
   const onImageSelect = (image: image_type) => {
-    setDeleteImageInfoStatus(false);
     setWords((prev) =>
       prev.map((w) => (w.key === wordItem.key ? { ...w, image_id: image.id! } : w))
     );
     setToSaveImageInfo(image);
+    setImageDialogOpen(false);
+  };
+
+  const onSavedImage = (saved: saved_word_image) => {
+    if (wordItem.id === undefined || !takeSavedImage({ word_id: wordItem.id, ...saved })) return;
+    setToSaveImageInfo(saved.image);
     setImageDialogOpen(false);
   };
 
@@ -539,7 +593,6 @@ function SortableWordItem({
 
   const onRemoveImage = () => {
     setWords((prev) => prev.map((w) => (w.key === wordItem.key ? { ...w, image_id: null } : w)));
-    setDeleteImageInfoStatus(true);
   };
 
   const onRemoveAudio = () => {
@@ -646,7 +699,13 @@ function SortableWordItem({
                 <DialogHeader className="sr-only">
                   <DialogTitle>Add Image</DialogTitle>
                 </DialogHeader>
-                <ImageSelect wordItem={wordItem} onImageSelect={onImageSelect} />
+                <ImageSelect
+                  wordItem={wordItem}
+                  lessonId={lesson_id}
+                  onImageSelect={onImageSelect}
+                  onSavedImage={onSavedImage}
+                  onReloadLesson={onReloadLesson}
+                />
               </DialogContent>
             </Dialog>
           )}
@@ -885,6 +944,7 @@ const SaveEditMode = ({
   const lang_id = useAtomValue(lang_id_atom);
   const [words, setWords] = useAtom(words_atom);
   const [revision, setRevision] = useAtom(revision_atom);
+  const setSavedImageIds = useSetAtom(saved_image_ids_atom);
   // latest id by word key: an undo past a save brings back words with none, or with an old one
   const savedWordIds = useRef(new Map<string, number>());
   const withSavedIds = (list: text_lesson_word_type[]) =>
@@ -957,6 +1017,7 @@ const SaveEditMode = ({
             if (savedId !== undefined) savedWordIds.current.set(w.key, savedId);
           });
           // edits made while saving stay, and unsaved
+          setSavedImageIds(savedImageIds(withSavedIds(submittedWords)));
           setWords(withSavedIds);
           markSaved({ words: withSavedIds(submittedWords) });
           onSaved?.(data.revision);

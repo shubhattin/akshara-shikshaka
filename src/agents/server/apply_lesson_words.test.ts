@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import * as schema from '~/db/schema';
 import { BackgroundWork } from '~/effect/background';
 import { Database } from '~/effect/database';
+import { RedisError } from '~/effect/errors';
 import { RedisClient } from '~/effect/redis';
 import { LESSON_WORD_MEANING_MAX_LENGTH } from '~/util/lesson_word_limits';
 import { applyLessonWords, type ApplyLessonWordsInput } from './apply_lesson_words';
@@ -17,10 +18,11 @@ const run = async (
   db_rows: {
     lesson?: Row[];
     chat?: Row[];
-    /** id, word, order, image_id, audio_id */
+    /** id, word, order, image_id, audio_id, text_en? */
     existing?: Row[];
     /** lesson_id, lesson_text, word_id, word, text_en, image_id, audio_id */
     elsewhere?: Row[];
+    failCache?: boolean;
   } = {}
 ) => {
   const queries: Query[] = [];
@@ -56,7 +58,10 @@ const run = async (
     Layer.succeed(RedisClient)({
       get: () => Effect.succeed(null),
       set: () => Effect.succeed('OK'),
-      del: (key) => Effect.sync(() => deleted.push(String(key)))
+      del: (key) =>
+        db_rows.failCache
+          ? Effect.fail(RedisError.make({ operation: 'del', cause: new Error('redis down') }))
+          : Effect.sync(() => deleted.push(String(key)))
     }),
     Layer.succeed(BackgroundWork)({ enqueue: () => Effect.void })
   );
@@ -131,6 +136,26 @@ describe('append', () => {
     );
     expect(value).toMatchObject({ revision: 4, added_count: 0, words: [] });
     expect(queries.filter(isWrite)).toEqual([]);
+  });
+
+  it('does not supersede other batches when a chat append changes nothing', async () => {
+    const { value, find } = await run(
+      { chatId: 'c1', words: [{ word: 'कथा', text_en: 'story' }] },
+      {
+        chat: [['c1', 'word_creator', 7]],
+        existing: [[1, 'कथा', 1, null, null, 'story']]
+      }
+    );
+    expect(value).toMatchObject({ revision: 4, added_count: 0, skipped_words: ['कथा'] });
+    const itemUpdates = find('update "word_batch_items"');
+    expect(itemUpdates).toHaveLength(1);
+    expect(itemUpdates[0]?.params[0]).toBe('applied');
+  });
+
+  it('still succeeds when cache invalidation fails after the commit', async () => {
+    const { value, error } = await run({}, { failCache: true });
+    expect(error).toBeUndefined();
+    expect(value).toMatchObject({ applied: true, revision: 5, added_count: 1 });
   });
 });
 

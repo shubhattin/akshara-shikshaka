@@ -1,22 +1,12 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import {
-  CheckIcon,
-  CopyIcon,
-  PencilIcon,
-  RefreshCwIcon,
-  RotateCcwIcon,
-  Trash2Icon,
-  Undo2Icon,
-  XIcon
-} from 'lucide-react';
+import { CopyIcon, RefreshCwIcon, RotateCcwIcon, Trash2Icon, Undo2Icon } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTRPC } from '~/api/client';
 import type { AppRouter } from '~/api/trpc_router';
 import { isSignTransferToolCallId, type BatchItemStatus } from '~/agents/batch';
 import { matchesCategory, type CategoryFilter } from '~/agents/gesture_review';
-import { agent_model_id_schema, AGENT_MODELS } from '~/agents/models';
 import { useReplayPrefs } from '~/components/gesture/ReplayControls';
 import {
   AlertDialog,
@@ -29,7 +19,6 @@ import {
 } from '~/components/ui/alert-dialog';
 import { LazyGestureThumb } from '~/components/gesture/LazyGestureThumb';
 import { Button } from '~/components/ui/button';
-import { Input } from '~/components/ui/input';
 import { Skeleton } from '~/components/ui/skeleton';
 import { Spinner } from '~/components/ui/spinner';
 import { Tabs, TabsList, TabsTrigger } from '~/components/ui/tabs';
@@ -46,9 +35,11 @@ import { BatchReviewGrid } from './BatchReviewGrid';
 import { FilterSelect, type FilterOption } from '../gesture_hub/FilterSelect';
 import { FontPill } from '../gesture_hub/FontPill';
 import { BatchStatusBadge } from './BatchStatusBadge';
+import { BatchTitleEditor } from './BatchTitleEditor';
 import { formatDuration, formatEta, formatUsd, runSeconds } from './batch_format';
 import { invalidateBatch } from './batch_invalidate';
 import { InfoPopover } from './InfoPopover';
+import { modelLabel } from './model_label';
 import { useRestoreItem } from './use_restore_item';
 
 type RouterOutputs = inferRouterOutputs<AppRouter>;
@@ -65,12 +56,6 @@ const RUN_STATUSES = new Set<BatchItemStatus>([
   'cancelled'
 ]);
 const DONE_STATUSES = new Set<BatchItemStatus>(['applied', 'rejected', 'superseded']);
-
-/** Label of a stored model, or the raw id when it no longer exists. */
-function modelLabel(model: string): string {
-  const parsed = agent_model_id_schema.safeParse(model);
-  return parsed.success ? AGENT_MODELS[parsed.data].label : model;
-}
 
 /** Where an item's chat is, as a link or a short reason there is none. */
 function ItemChatLink({ item }: { item: BatchItem }) {
@@ -358,98 +343,6 @@ function ItemList({
   );
 }
 
-/** Inline title editor for a batch header. */
-function BatchTitleEditor({ batchId, title }: { batchId: number; title: string }) {
-  const trpc = useTRPC();
-  const queryClient = useQueryClient();
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState('');
-
-  const rename_mut = useMutation(
-    trpc.agents.rename_batch.mutationOptions({
-      onSuccess: () => {
-        invalidateBatch(queryClient, trpc, batchId);
-        setEditing(false);
-        toast.success('Batch renamed');
-      },
-      onError: (error) => toast.error(error.message)
-    })
-  );
-
-  if (!editing) {
-    return (
-      <div className="flex min-w-0 flex-1 items-center gap-1">
-        <h1 className="truncate text-sm font-semibold">{title || `Batch #${batchId}`}</h1>
-        <Button
-          size="icon-xs"
-          variant="ghost"
-          aria-label="Edit batch title"
-          title="Edit batch title"
-          onClick={() => {
-            setDraft(title);
-            setEditing(true);
-          }}
-        >
-          <PencilIcon className="size-3.5 text-muted-foreground" />
-        </Button>
-      </div>
-    );
-  }
-
-  return (
-    <form
-      className="flex min-w-0 flex-1 items-center gap-1.5"
-      onSubmit={(event) => {
-        event.preventDefault();
-        const next = draft.trim();
-        if (!next) {
-          toast.error('Title cannot be empty.');
-          return;
-        }
-        if (next === title) {
-          setEditing(false);
-          return;
-        }
-        rename_mut.mutate({ batch_id: batchId, title: next });
-      }}
-    >
-      <Input
-        value={draft}
-        onChange={(event) => setDraft(event.currentTarget.value)}
-        onKeyDown={(event) => {
-          if (event.key === 'Escape') setEditing(false);
-        }}
-        maxLength={120}
-        placeholder={`Batch #${batchId}`}
-        aria-label="Batch title"
-        autoFocus
-        disabled={rename_mut.isPending}
-        className="h-7 max-w-sm text-sm"
-      />
-      <Button
-        type="submit"
-        size="icon-xs"
-        disabled={rename_mut.isPending || draft.trim() === ''}
-        aria-label="Save batch title"
-        title="Save"
-      >
-        {rename_mut.isPending ? <Spinner className="size-3" /> : <CheckIcon className="size-3.5" />}
-      </Button>
-      <Button
-        type="button"
-        size="icon-xs"
-        variant="ghost"
-        disabled={rename_mut.isPending}
-        onClick={() => setEditing(false)}
-        aria-label="Cancel editing title"
-        title="Cancel"
-      >
-        <XIcon className="size-3.5" />
-      </Button>
-    </form>
-  );
-}
-
 function autoTabOf(counts: BatchDetail['counts'], sawProposals: boolean): BoardTab {
   if (counts.proposed > 0 || sawProposals) return 'review';
   return counts.queued + counts.running + counts.failed > 0 ? 'runs' : 'done';
@@ -593,6 +486,15 @@ export function BatchPage({ batchId }: { batchId: number }) {
     void queryClient.invalidateQueries({ queryKey: trpc.agents.list_batches.queryKey() });
   };
 
+  const rename_mut = useMutation(
+    trpc.agents.rename_batch.mutationOptions({
+      onSuccess: () => {
+        invalidateBatch(queryClient, trpc, batchId);
+        toast.success('Batch renamed');
+      },
+      onError: (error) => toast.error(error.message)
+    })
+  );
   const cancel_mut = useMutation(
     trpc.agents.cancel_batch.mutationOptions({
       onSuccess: () => {
@@ -620,7 +522,7 @@ export function BatchPage({ batchId }: { batchId: number }) {
         void queryClient.invalidateQueries({ queryKey: trpc.agents.sidebar_gestures.queryKey() });
         setConfirmDelete(false);
         toast.success('Batch deleted');
-        void navigate({ to: '/admin/agents/batches' });
+        void navigate({ to: '/admin/agents/batches', search: { kind: 'gestures' } });
       },
       onError: (error) => toast.error(error.message)
     })
@@ -670,7 +572,14 @@ export function BatchPage({ batchId }: { batchId: number }) {
     <div className="flex h-full min-h-0 flex-col">
       <header className="flex items-center gap-2 border-b border-border/70 px-3 py-2">
         <MobileHistoryButton />
-        <BatchTitleEditor batchId={batch.id} title={batch.title} />
+        <BatchTitleEditor
+          batchId={batch.id}
+          title={batch.title}
+          pending={rename_mut.isPending}
+          onRename={(title, done) =>
+            rename_mut.mutate({ batch_id: batchId, title }, { onSuccess: done })
+          }
+        />
         {batch.font_family ? <FontPill font={batch.font_family} className="max-sm:hidden" /> : null}
         <Button
           size="icon-sm"

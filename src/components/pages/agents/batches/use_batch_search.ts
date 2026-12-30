@@ -52,6 +52,9 @@ async function keysOf(word: string, script: script_list_type | null): Promise<re
   return unique;
 }
 
+/** One array for every empty search, so that what depends on the tokens keeps its memo. */
+const NO_TOKENS: SearchToken[] = [];
+
 export function useSearchTokens(
   query: string,
   /** The script typed in (Lipi Lekhika on), for reading native words */
@@ -82,6 +85,7 @@ export function useSearchTokens(
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [signature]);
 
+  if (words.length === 0) return NO_TOKENS;
   if (resolved?.signature === signature) return resolved.tokens;
   return words.map((raw) => ({ raw, keys: [] }));
 }

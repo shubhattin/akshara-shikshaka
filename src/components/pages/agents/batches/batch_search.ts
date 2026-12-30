@@ -33,7 +33,12 @@ export type SearchableBatch = {
 
 export type BatchGroup = 'open' | 'completed';
 
-export function batchGroup(batch: SearchableBatch): BatchGroup {
+export function batchGroup(
+  batch: Pick<
+    SearchableBatch,
+    'cancelled_at' | 'queued' | 'running' | 'proposed' | 'failed' | 'no_proposal'
+  >
+): BatchGroup {
   if (batch.queued + batch.running + batch.proposed > 0) return 'open';
   // failures of a cancelled batch are not waiting on anyone
   if (!batch.cancelled_at && batch.failed + batch.no_proposal > 0) return 'open';
@@ -56,7 +61,11 @@ export const searchWords = (query: string) =>
     .map((word) => word.trim())
     .filter(Boolean);
 
-function itemMatches(item: SearchableBatchItem, token: SearchToken) {
+/** The word stands for this akṣara (a gesture's or a lesson's). */
+export function itemMatches(
+  item: Pick<SearchableBatchItem, 'text' | 'text_key'>,
+  token: SearchToken
+) {
   if (token.keys.includes(item.text_key) || item.text_key === token.raw) return true;
   // a native word: the akṣara itself, or the akṣaras built on it (क → कू, कि …)
   return !isAscii(token.raw) && item.text.includes(token.raw);

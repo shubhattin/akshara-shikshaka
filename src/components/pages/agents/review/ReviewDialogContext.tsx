@@ -14,6 +14,9 @@ import type { FontFamily } from '~/state/font_families';
 const StartBatchDialog = deferredComponent(
   async () => (await import('../batches/StartBatchDialog')).StartBatchDialog
 );
+const StartWordBatchDialog = deferredComponent(
+  async () => (await import('../word_batches/StartWordBatchDialog')).StartWordBatchDialog
+);
 const GestureReviewDialog = deferredComponent(
   async () => (await import('./GestureReviewDialog')).GestureReviewDialog
 );
@@ -40,6 +43,7 @@ type ReviewDialogContextValue = {
   openReview: (session: OpenReviewInput) => void;
   openSingleReview: (gestureId: number, fontFamily?: FontFamily | null) => void;
   openNewBatch: (initialGestureIds?: number[]) => void;
+  openNewWordBatch: () => void;
   activeGestureId: number | null;
 };
 
@@ -56,15 +60,16 @@ export function useOptionalReviewDialog() {
 }
 
 /**
- * Shared overlay host for `/admin/agents`: opens the Run-First Review Dialog or the
- * `+ New Batch` picker dialog directly over whatever page is active, with zero route hops.
+ * Shared overlay host for `/admin/agents`: opens the Run-First Review Dialog or a
+ * `+ New Batch` picker dialog (gestures or lessons) directly over whatever page is active, with zero route hops.
  */
 export function ReviewDialogProvider({ children }: { children: React.ReactNode }) {
-  usePreloadWhenIdle(GestureReviewDialog, StartBatchDialog);
+  usePreloadWhenIdle(GestureReviewDialog, StartBatchDialog, StartWordBatchDialog);
   const [review, setReview] = useState<ReviewSession | null>(null);
   const [batchPicker, setBatchPicker] = useState<{ open: boolean; initialIds?: number[] }>({
     open: false
   });
+  const [wordPickerOpen, setWordPickerOpen] = useState(false);
 
   const openReview = useCallback((session: OpenReviewInput) => {
     if (session.gestureIds.length === 0) return;
@@ -84,11 +89,13 @@ export function ReviewDialogProvider({ children }: { children: React.ReactNode }
     setBatchPicker({ open: true, initialIds: initialGestureIds });
   }, []);
 
+  const openNewWordBatch = useCallback(() => setWordPickerOpen(true), []);
+
   const activeGestureId = review ? (review.gestureIds[review.index] ?? null) : null;
 
   const value = useMemo<ReviewDialogContextValue>(
-    () => ({ openReview, openSingleReview, openNewBatch, activeGestureId }),
-    [openReview, openSingleReview, openNewBatch, activeGestureId]
+    () => ({ openReview, openSingleReview, openNewBatch, openNewWordBatch, activeGestureId }),
+    [openReview, openSingleReview, openNewBatch, openNewWordBatch, activeGestureId]
   );
 
   return (
@@ -108,6 +115,7 @@ export function ReviewDialogProvider({ children }: { children: React.ReactNode }
           onOpenChange={(open) => setBatchPicker((prev) => ({ ...prev, open }))}
         />
       ) : null}
+      {wordPickerOpen ? <StartWordBatchDialog open onOpenChange={setWordPickerOpen} /> : null}
     </ReviewDialogContext.Provider>
   );
 }

@@ -1,7 +1,7 @@
 import type { LanguageModelUsage, ProviderMetadata, TextStreamPart, ToolSet } from 'ai';
 import { z } from 'zod';
 import { AGENT_MODELS, type AgentModelId } from '~/agents/models';
-import type { AgentMessageMetadata } from '~/agents/ui_message';
+import type { AgentMessageMetadata, AgentUIMessage } from '~/agents/ui_message';
 import {
   CLAUDE_OPUS_5_5,
   CLAUDE_SONNET_5_5,
@@ -76,6 +76,10 @@ export function extractStepCost(
   if (openrouter.success) return openrouter.data.openrouter.usage.cost;
   return modelId && usage ? estimateTokenCost(modelId, usage) : 0;
 }
+
+/** USD every reply of a chat cost so far. */
+export const chatCost = (messages: readonly AgentUIMessage[]) =>
+  messages.reduce((sum, message) => sum + (message.metadata?.cost ?? 0), 0);
 
 type Usage = NonNullable<AgentMessageMetadata['usage']>;
 

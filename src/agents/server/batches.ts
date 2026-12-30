@@ -19,13 +19,11 @@ import {
   BadRequestError,
   ConflictError,
   NotFoundError,
-  QueueError,
-  type KnownError
+  QueueError
 } from '~/effect/errors';
 import { enqueueBackground } from '~/effect/background';
 import { reportSwallowedEffect } from '~/effect/posthog_error';
 import { QStashPublisher } from '~/effect/qstash';
-import { resolveAuthUserNames } from '~/lib/auth_users.server';
 import { commonFontsForScripts } from '~/state/font_scripts';
 import { DEFAULT_GESTURE_CATEGORY_LANG_ID } from '~/state/lang_list';
 import {
@@ -42,7 +40,6 @@ import { focusTitle } from '~/agents/focus';
 import { agent_model_id_schema, coerceAgentModelId } from '~/agents/models';
 import type { ProposedGesture } from '~/agents/gesture_creator/schemas';
 import type { AgentUIMessage } from '~/agents/ui_message';
-import { appRuntime } from '~/effect/runtime';
 import {
   createAgentChat,
   liveStreaming,
@@ -52,6 +49,15 @@ import {
 } from './chat_store';
 import { deleteImagesQuietly } from './image_attachments';
 import { lastProposalIn } from './batch_settle';
+import {
+  awaitBatchTurn,
+  batchItemCounts,
+  describeError,
+  lastWords,
+  retryable,
+  userNames
+} from './batch_shared';
+import { chatCost } from './cost';
 import { REORDERED_NOTE } from '~/agents/gesture_creator/draft_source';
 import { getGestureForAgent, savedRevision, saveProposal, type GestureForAgent } from './gestures';
 import { startAgentTurn } from './run_turn';
@@ -87,7 +93,11 @@ const itemMissing = () =>
 
 const findBatch = Effect.fn('batches.find')(function* (batchId: number) {
   const [batch] = yield* dbRun('batches.find', (client) =>
-    client.select().from(agent_batches).where(eq(agent_batches.id, batchId)).limit(1)
+    client
+      .select()
+      .from(agent_batches)
+      .where(and(eq(agent_batches.id, batchId), eq(agent_batches.kind, 'gesture')))
+      .limit(1)
   );
   if (!batch) return yield* Effect.fail(batchMissing());
   return batch;
@@ -308,41 +318,6 @@ function firstMessage(batch: Batch, item: BatchItem, gesture: { id: number; stro
   return { id: batchMessageId(item.id), role: 'user' as const, parts };
 }
 
-const CANCEL_POLL_MS = 5_000;
-
-const lastWords = (messages: AgentUIMessage[]) => {
-  const reply = [...messages].reverse().find((message) => message.role === 'assistant');
-  const text = reply?.parts
-    .map((part) => (part.type === 'text' ? part.text : ''))
-    .join(' ')
-    .trim();
-  return text ? text.slice(0, 600) : 'The agent ended without a reply.';
-};
-
-const chatCost = (messages: AgentUIMessage[]) =>
-  messages.reduce((sum, message) => sum + (message.metadata?.cost ?? 0), 0);
-
-/** Errors a later attempt may get past (provider, network, database); not bad input. */
-const retryable = (error: KnownError) =>
-  !['BadRequestError', 'NotFoundError', 'ConflictError', 'ConfigError'].includes(error._tag);
-
-/** What the batch page shows for a failed run. */
-const describeError = (error: KnownError): string => {
-  switch (error._tag) {
-    case 'NotFoundError':
-    case 'BadRequestError':
-    case 'ConflictError':
-    case 'ConfigError':
-      return error.message;
-    case 'AiProviderError':
-      return error.cause instanceof Error ? error.cause.message : 'The model provider failed';
-    case 'UnauthorizedError':
-      return error.message ?? 'Unauthorized';
-    default:
-      return `${error._tag} in ${error.operation}`;
-  }
-};
-
 /**
  * One gesture's run: a focused chat, one agent turn, and its outcome saved on the item. Fails
  * (so QStash redelivers) only when a retry may help and attempts remain; otherwise the item is
@@ -449,21 +424,7 @@ export const runBatchItem = Effect.fn('batches.run_item')(function* (
       endAtProposal: true,
       reuseBase: reuseConfig.reuse_base
     });
-    // A cancel while the reply streams stops it (cancelBatch's stop may have landed before the
-    // reply started, when there was nothing to stop yet).
-    const runId = chatId;
-    const watchCancel = setInterval(() => {
-      void appRuntime
-        .runPromise(
-          findBatch(batch.id).pipe(
-            Effect.flatMap((latest) => (latest.cancelled_at ? requestChatStop(runId) : Effect.void))
-          )
-        )
-        .catch(() => undefined);
-    }, CANCEL_POLL_MS);
-    const outcome = yield* Effect.promise(() => turn.done).pipe(
-      Effect.ensuring(Effect.sync(() => clearInterval(watchCancel)))
-    );
+    const outcome = yield* awaitBatchTurn(turn.done, { batchId: batch.id, chatId });
     const messages = yield* loadAgentMessages(chatId);
     const cost = chatCost(messages);
 
@@ -871,51 +832,9 @@ export const restoreItem = Effect.fn('batches.restore')(function* (input: { item
 
 // ---------------------------------------------------------------- monitoring
 
-const countsSelect = {
-  total: sql<number>`count(*)`.mapWith(Number),
-  queued: sql<number>`count(*) filter (where ${agent_batch_items.status} = 'queued')`.mapWith(
-    Number
-  ),
-  running: sql<number>`count(*) filter (where ${agent_batch_items.status} = 'running')`.mapWith(
-    Number
-  ),
-  proposed: sql<number>`count(*) filter (where ${agent_batch_items.status} = 'proposed')`.mapWith(
-    Number
-  ),
-  no_proposal:
-    sql<number>`count(*) filter (where ${agent_batch_items.status} = 'no_proposal')`.mapWith(
-      Number
-    ),
-  failed: sql<number>`count(*) filter (where ${agent_batch_items.status} = 'failed')`.mapWith(
-    Number
-  ),
-  applied: sql<number>`count(*) filter (where ${agent_batch_items.status} = 'applied')`.mapWith(
-    Number
-  ),
-  rejected: sql<number>`count(*) filter (where ${agent_batch_items.status} = 'rejected')`.mapWith(
-    Number
-  ),
-  superseded:
-    sql<number>`count(*) filter (where ${agent_batch_items.status} = 'superseded')`.mapWith(Number),
-  cancelled: sql<number>`count(*) filter (where ${agent_batch_items.status} = 'cancelled')`.mapWith(
-    Number
-  ),
-  cost: sql<number>`coalesce(sum(${agent_batch_items.cost}), 0)`.mapWith(Number),
-  /** Mean seconds of the runs that finished */
-  avg_seconds: sql<
-    number | null
-  >`avg(extract(epoch from (${agent_batch_items.finished_at} - ${agent_batch_items.started_at}))) filter (where ${agent_batch_items.finished_at} is not null and ${agent_batch_items.started_at} is not null)`.mapWith(
-    (value) => (value === null ? null : Number(value))
-  ),
-  last_finished_at: sql<Date | null>`max(${agent_batch_items.finished_at})`.mapWith((value) =>
-    value === null ? null : new Date(value)
-  )
-};
+const countsSelect = batchItemCounts(agent_batch_items);
 
-const userNames = (ids: string[]) =>
-  resolveAuthUserNames(ids).pipe(Effect.orElseSucceed(() => new Map<string, string>()));
-
-/** Every batch, newest first, with its progress. */
+/** Every gesture batch, newest first, with its progress. */
 export const listBatches = Effect.fn('batches.list')(function* () {
   const rows = yield* dbRun('batches.list', (client) =>
     client
@@ -934,6 +853,7 @@ export const listBatches = Effect.fn('batches.list')(function* () {
       })
       .from(agent_batches)
       .leftJoin(agent_batch_items, eq(agent_batch_items.batch_id, agent_batches.id))
+      .where(eq(agent_batches.kind, 'gesture'))
       .groupBy(agent_batches.id)
       .orderBy(desc(agent_batches.created_at))
       .limit(100)

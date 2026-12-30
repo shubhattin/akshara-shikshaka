@@ -63,11 +63,15 @@ export const TABLE_NOTES = new Map<string, string>([
   ],
   [
     'agent_batches',
-    "A mass Gesture Creator run: one focused chat per gesture (its agent_batch_items). prompt = the first message of every run; font_family = the font every run draws (null for old batches that mixed fonts); reference = none | saved (each run was shown the gesture's strokes saved in that font to critique); reuse_config = optional JSON settings for base-stroke reuse, zero-LLM sign transfer, and donor preferences; budget_usd = no run starts past this total cost; cancelled_at = the batch was cancelled"
+    "A mass run of a creator agent. kind = gesture (one focused Gesture Creator chat per gesture, its agent_batch_items) | word (one focused Word Creator chat per lesson, its word_batch_items); the other kind's items are always empty. font_family, reference and reuse_config are only for gesture batches; auto_accept (a run's recommended words were saved without a review) and word_config only for word batches. prompt = the first message of every run; font_family = the font every run draws (null for old batches that mixed fonts); reference = none | saved (each run was shown the gesture's strokes saved in that font to critique); reuse_config = optional JSON settings for base-stroke reuse, zero-LLM sign transfer, and donor preferences; budget_usd = no run starts past this total cost; cancelled_at = the batch was cancelled"
   ],
   [
     'agent_batch_items',
     "One gesture of a batch in one font (font_family), its run and its review. status = queued | running | proposed (waits for review) | no_proposal | failed | applied | rejected | superseded (the gesture was saved another way in this font) | cancelled. based_on_revision = the text_gesture_variants.revision the proposal replaces (set when the run starts, reset when a newer chat proposal arrives; null when the gesture had no variant in this font); applied_revision = the revision it was saved as. reviewed_by (Better Auth user id) / reviewed_at = who accepted or rejected it, or saved the gesture another way (superseded), and when. cost = USD the run cost; error = why it failed or ended without a proposal; chat_id = the run's chat (null for sign-transfer items, whose tool_call_id is sign-transfer:<id> and cost 0)"
+  ],
+  [
+    'word_batch_items',
+    "One lesson (text_lesson_id) of a word batch, its run and its review. status = queued | running | proposed (waits for review) | no_proposal | failed | applied (words saved to the lesson) | rejected | superseded (the lesson's words were saved from another proposal) | cancelled. based_on_revision = the text_lessons.revision the proposal was made for; applied_revision = the lesson's revision once the words were saved; applied_word_ids = the text_lesson_words rows written then. reviewed_by (Better Auth user id) / reviewed_at = who accepted or rejected it, and when. cost = USD the run cost; error = why it failed or ended without a proposal; chat_id = the run's chat (null when no agent ran: tool_call_id is then sankhya-seed or plaque-fallback, and cost 0)"
   ]
 ]);
 
@@ -90,6 +94,15 @@ export const JSONB_COLUMN_TYPES = new Map<string, string>([
     'agent_batches.reuse_config',
     '{ reuse_base: boolean, sign_transfer: boolean, preferred_donor_bases?: Record<scriptId, baseText>, sign_donors?: Record<`${scriptId}:${sign}`, donorGestureId | null> } — part-reuse settings chosen when starting the batch (null on legacy batches)'
   ],
+  [
+    'agent_batches.word_config',
+    "{ apply_mode: 'append' | 'replace', reuse_cross_lesson_media: boolean, create_plaque_if_empty: boolean, image_mode: 'none' | 'on_proposal' } — how a word batch saves its words (null on gesture batches)"
+  ],
+  [
+    'word_batch_items.proposal',
+    '{ ok, lesson_id, lesson_text, summary, no_words_reason?, words: { word, text_en, recommended, note?, is_letter_plaque?, already_in_lesson, in_dict, cross_lesson_match, warnings }[], errors, warnings } — the proposed words, best first'
+  ],
+  ['word_batch_items.applied_word_ids', 'number[] — text_lesson_words.id'],
   [
     'agent_batch_items.proposal',
     "{ gesture_id, uuid, text, script_id, font_family, font_size, text_center_offset, gestures (same shape as text_gesture_variants.gestures), summary } — the proposed gesture. proposal->>'summary' is the agent's summary; never select proposal->'gestures' to show strokes"

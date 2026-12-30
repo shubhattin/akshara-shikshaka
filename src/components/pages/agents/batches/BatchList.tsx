@@ -1,10 +1,9 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { SparklesIcon } from 'lucide-react';
 import { useTRPC } from '~/api/client';
 import type { AppRouter } from '~/api/trpc_router';
-import { agent_model_id_schema, AGENT_MODELS } from '~/agents/models';
 import { LipiSearchInput, useLipiTyping } from '~/components/LipiSearchInput';
 import { Button } from '~/components/ui/button';
 import { Skeleton } from '~/components/ui/skeleton';
@@ -20,6 +19,7 @@ import { MobileHistoryButton } from '../sidebar/AgentsSidebar';
 import { timeAgo } from '../gesture_hub/time';
 import { useReviewDialog } from '../review/ReviewDialogContext';
 import { BatchProgress } from './BatchProgress';
+import { BatchStatePill } from './BatchStatePill';
 import { formatUsd } from './batch_format';
 import {
   batchFontsForScript,
@@ -33,6 +33,7 @@ import {
   type BatchGroup
 } from './batch_search';
 import { InfoPopover } from './InfoPopover';
+import { modelLabel } from './model_label';
 import { useSearchTokens } from './use_batch_search';
 
 type RouterOutputs = inferRouterOutputs<AppRouter>;
@@ -49,33 +50,6 @@ const scriptName = (id: number) => get_script_from_id(id) ?? `Script ${id}`;
 
 const isFilter = (value: string | null): value is ListFilter =>
   value === 'open' || value === 'completed' || value === 'all';
-
-/** Label of a stored model, or the raw id when it no longer exists. */
-function modelLabel(model: string): string {
-  const parsed = agent_model_id_schema.safeParse(model);
-  return parsed.success ? AGENT_MODELS[parsed.data].label : model;
-}
-
-function BatchStatePill({ batch }: { batch: BatchRow }) {
-  const active = batch.queued + batch.running > 0;
-  const [label, style] = batch.cancelled_at
-    ? ['Cancelled', 'border-border text-muted-foreground']
-    : active
-      ? ['Running', 'border-blue-500/40 text-blue-700 dark:text-blue-400']
-      : batch.proposed > 0
-        ? ['Needs review', 'border-amber-500/40 text-amber-700 dark:text-amber-300']
-        : ['Done', 'border-emerald-500/40 text-emerald-700 dark:text-emerald-400'];
-  return (
-    <span
-      className={cn(
-        'shrink-0 rounded-md border px-1.5 py-px text-[11px] leading-4 font-medium',
-        style
-      )}
-    >
-      {label}
-    </span>
-  );
-}
 
 /** The batch's akṣaras; those waiting for review stand out, search hits are ringed. */
 function AksharaStrip({
@@ -213,7 +187,7 @@ function emptyMessage({
  * narrowed to the batches with akṣaras of one script.
  * Polls while any batch still runs.
  */
-export function BatchList() {
+export function BatchList({ kindTabs }: { kindTabs?: ReactNode }) {
   const trpc = useTRPC();
   const { openNewBatch } = useReviewDialog();
   const batches_q = useQuery(
@@ -284,7 +258,9 @@ export function BatchList() {
     <div className="flex h-full min-h-0 flex-col">
       <header className="flex items-center gap-2 border-b border-border/70 px-3 py-2">
         <MobileHistoryButton />
-        <h1 className="flex-1 text-sm font-semibold">Batches</h1>
+        <h1 className="text-sm font-semibold max-sm:sr-only">Batches</h1>
+        {kindTabs}
+        <span className="flex-1" />
         <Button size="sm" onClick={() => openNewBatch()}>
           <SparklesIcon />
           New batch

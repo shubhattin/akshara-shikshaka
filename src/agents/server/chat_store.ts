@@ -2,10 +2,13 @@ import { Effect } from 'effect';
 import { and, asc, desc, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import {
   agent_chat_gestures,
+  agent_chat_lessons,
   agent_chats,
   agent_messages,
+  lesson_categories,
   text_gesture_variants,
-  text_gestures
+  text_gestures,
+  text_lessons
 } from '~/db/schema';
 import { dbRun, dbTransaction, type DbTransaction } from '~/effect/database';
 import { BadRequestError, NotFoundError } from '~/effect/errors';
@@ -124,6 +127,32 @@ async function resolveFocusFont(
   return { ok: true as const, font: shown?.font_family ?? fontForScript(gesture.script_id) };
 }
 
+type NewChatFocus = {
+  agent_kind: AgentKind;
+  focus_gesture_id?: number | null;
+  focus_font_family?: FontFamily | null;
+  focus_lesson_id?: number | null;
+};
+
+/** Why a chat cannot be focused this way, if it cannot. */
+export function chatFocusError(input: NewChatFocus): string | null {
+  const gesture = input.focus_gesture_id ?? null;
+  const lesson = input.focus_lesson_id ?? null;
+  if (gesture !== null && lesson !== null) {
+    return 'A chat can focus on a gesture or a lesson, not both';
+  }
+  if (gesture !== null && input.agent_kind !== 'gesture_creator') {
+    return 'Only Gesture Creator chats can focus on a gesture';
+  }
+  if (gesture === null && input.focus_font_family) {
+    return 'Only a chat focused on a gesture has a font';
+  }
+  if (lesson !== null && input.agent_kind !== 'word_creator') {
+    return 'Only Word Creator chats can focus on a lesson';
+  }
+  return null;
+}
+
 export const createAgentChat = Effect.fn('agents.create_chat')(function* (input: {
   id: string;
   model: AgentModelId;
@@ -132,19 +161,14 @@ export const createAgentChat = Effect.fn('agents.create_chat')(function* (input:
   focus_gesture_id?: number | null;
   /** The font a focused chat draws; the gesture's shown font when left out */
   focus_font_family?: FontFamily | null;
+  /** The one lesson a focused Word Creator chat finds words for */
+  focus_lesson_id?: number | null;
   title?: string;
 }) {
   const focus = input.focus_gesture_id ?? null;
-  if (focus !== null && input.agent_kind !== 'gesture_creator') {
-    return yield* Effect.fail(
-      BadRequestError.make({ message: 'Only Gesture Creator chats can focus on a gesture' })
-    );
-  }
-  if (focus === null && input.focus_font_family) {
-    return yield* Effect.fail(
-      BadRequestError.make({ message: 'Only a chat focused on a gesture has a font' })
-    );
-  }
+  const focusLesson = input.focus_lesson_id ?? null;
+  const refused = chatFocusError(input);
+  if (refused) return yield* Effect.fail(BadRequestError.make({ message: refused }));
   const outcome = yield* dbTransaction('agents.insert_chat', async (tx) => {
     let focusFont: FontFamily | null = null;
     if (focus !== null) {
@@ -155,9 +179,22 @@ export const createAgentChat = Effect.fn('agents.create_chat')(function* (input:
       if (!resolved.ok) return resolved;
       focusFont = resolved.font;
     }
+    if (focusLesson !== null) {
+      const [lesson] = await tx
+        .select({ id: text_lessons.id })
+        .from(text_lessons)
+        .where(eq(text_lessons.id, focusLesson))
+        .limit(1);
+      if (!lesson) return { ok: false as const, reason: 'missing_lesson' as const };
+    }
     const [inserted] = await tx
       .insert(agent_chats)
-      .values({ ...input, focus_gesture_id: focus, focus_font_family: focusFont })
+      .values({
+        ...input,
+        focus_gesture_id: focus,
+        focus_font_family: focusFont,
+        focus_lesson_id: focusLesson
+      })
       .returning();
     if (focus !== null) {
       await tx
@@ -165,9 +202,20 @@ export const createAgentChat = Effect.fn('agents.create_chat')(function* (input:
         .values({ chat_id: inserted!.id, text_gesture_id: focus })
         .onConflictDoNothing();
     }
+    if (focusLesson !== null) {
+      await tx
+        .insert(agent_chat_lessons)
+        .values({ chat_id: inserted!.id, text_lesson_id: focusLesson })
+        .onConflictDoNothing();
+    }
     return { ok: true as const, chat: inserted! };
   });
   if (outcome.ok) return outcome.chat;
+  if (outcome.reason === 'missing_lesson') {
+    return yield* Effect.fail(
+      NotFoundError.make({ resource: 'text_lesson', message: 'Lesson not found' })
+    );
+  }
   return yield* Effect.fail(
     outcome.reason === 'missing'
       ? NotFoundError.make({ resource: 'text_gesture', message: 'Gesture not found' })
@@ -177,7 +225,7 @@ export const createAgentChat = Effect.fn('agents.create_chat')(function* (input:
   );
 });
 
-/** Sidebar rows: every chat, newest first, with its focus gesture (if any). */
+/** Sidebar rows: every chat, newest first, with its focus gesture or lesson (if any). */
 export const listAgentChats = Effect.fn('agents.list_chats')(function* () {
   return yield* dbRun('agents.list_chats', (client) =>
     client
@@ -196,7 +244,11 @@ export const listAgentChats = Effect.fn('agents.list_chats')(function* () {
         // saved in the chat's font (0 before its variant exists); null for free chats
         focus_strokes: sql<
           number | null
-        >`case when ${text_gestures.id} is null then null else ${savedStrokeCount} end`
+        >`case when ${text_gestures.id} is null then null else ${savedStrokeCount} end`,
+        focus_lesson_id: agent_chats.focus_lesson_id,
+        focus_lesson_text: text_lessons.text,
+        focus_lesson_lang_id: text_lessons.lang_id,
+        focus_lesson_category: lesson_categories.name
       })
       .from(agent_chats)
       .leftJoin(text_gestures, eq(text_gestures.id, agent_chats.focus_gesture_id))
@@ -207,6 +259,8 @@ export const listAgentChats = Effect.fn('agents.list_chats')(function* () {
           eq(text_gesture_variants.font_family, agent_chats.focus_font_family)
         )
       )
+      .leftJoin(text_lessons, eq(text_lessons.id, agent_chats.focus_lesson_id))
+      .leftJoin(lesson_categories, eq(lesson_categories.id, text_lessons.category_id))
       .orderBy(desc(agent_chats.updated_at))
       .limit(500)
   );

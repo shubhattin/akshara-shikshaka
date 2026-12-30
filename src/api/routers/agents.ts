@@ -2,6 +2,7 @@ import { listSidebarGestures } from '~/agents/server/sidebar';
 import { Effect } from 'effect';
 import { z } from 'zod';
 import { protectedAdminProcedure, t } from '~/api/trpc_init';
+import { DictClient } from '~/effect/dict';
 import { runTrpcEffect } from '~/effect/run';
 import { agent_kind_schema } from '~/agents/agent_kinds';
 import { agent_model_id_schema } from '~/agents/models';
@@ -34,6 +35,15 @@ import {
   setGestureAgentNotes
 } from '~/agents/server/gesture_review';
 import { loadFocusContext } from '~/agents/server/focus';
+import { applyLessonWords } from '~/agents/server/apply_lesson_words';
+import { listChatsForLesson } from '~/agents/server/chat_lessons';
+import {
+  findLessonSummary,
+  getLessonForAgent,
+  listLessonsForPicker,
+  loadFocusLesson
+} from '~/agents/server/lessons';
+import { LESSON_WORD_MEANING_MAX_LENGTH } from '~/util/lesson_word_limits';
 import { MAX_AGENT_NOTES_LENGTH } from '~/agents/gesture_review';
 import { batch_title_schema, create_batch_input_schema, MAX_BATCH_GESTURES } from '~/agents/batch';
 import { FONT_FAMILIES } from '~/state/font_families';
@@ -56,6 +66,8 @@ const chat_id_schema = z.string().min(1).max(64);
 
 const gesture_id_schema = z.int().positive();
 
+const lesson_id_schema = z.int().positive();
+
 /** Which font of a gesture; left out, the one the gesture is shown in unless noted otherwise. */
 const font_family_schema = z.enum(FONT_FAMILIES);
 
@@ -74,7 +86,10 @@ const get_chat_route = protectedAdminProcedure
       Effect.gen(function* () {
         const chat = yield* findAgentChat(input.id);
         const messages = yield* loadAgentMessages(input.id);
-        return { chat, messages };
+        /** The lesson a focused Word Creator chat is about */
+        const focus_lesson =
+          chat.focus_lesson_id === null ? null : yield* findLessonSummary(chat.focus_lesson_id);
+        return { chat, messages, focus_lesson };
       })
     )
   );
@@ -88,7 +103,9 @@ const create_chat_route = protectedAdminProcedure
       /** A focused chat: works on this one gesture only (Gesture Creator). */
       focus_gesture_id: gesture_id_schema.optional(),
       /** The one font it draws; its variant may not exist yet. */
-      focus_font_family: font_family_schema.optional()
+      focus_font_family: font_family_schema.optional(),
+      /** A focused Word Creator chat: finds words for this one lesson only. */
+      focus_lesson_id: lesson_id_schema.optional()
     })
   )
   .mutation(({ input, ctx }) => runTrpcEffect(createAgentChat({ ...input, user_id: ctx.user.id })));
@@ -106,24 +123,78 @@ const delete_chat_route = protectedAdminProcedure
   .input(z.object({ id: chat_id_schema }))
   .mutation(({ input }) => runTrpcEffect(deleteAgentChat(input.id)));
 
+/** MCP tools exposed by `dict` that Word Creator actively wraps and calls. */
+const WORD_CREATOR_MCP_TOOLS = new Map<string, string>([
+  ['find_words_by_akshara', 'find_dict_words'],
+  ['search_dictionaries', 'lookup_dict_word'],
+  ['get_entry', 'lookup_dict_word'],
+  ['vidyut_decline', 'lookup_dict_word']
+]);
+
 /** Everything the agent reads before the conversation, for the Context dialog. */
 const get_context_route = protectedAdminProcedure
   .input(
     z.object({
       agent_kind: agent_kind_schema,
       focus_gesture_id: gesture_id_schema.optional(),
-      focus_font_family: font_family_schema.optional()
+      focus_font_family: font_family_schema.optional(),
+      focus_lesson_id: lesson_id_schema.optional()
     })
   )
   .query(({ input }) =>
     runTrpcEffect(
       Effect.gen(function* () {
-        // only Gesture Creator chats are focused
+        // only Gesture Creator chats are focused on a gesture, and Word Creator ones on a lesson
         const focus =
           input.focus_gesture_id === undefined || input.agent_kind !== 'gesture_creator'
             ? null
             : yield* loadFocusContext(input.focus_gesture_id, input.focus_font_family);
-        return agentContext(input.agent_kind, focus);
+        const [focusLesson, dictServerInfo] = yield* Effect.all(
+          [
+            input.focus_lesson_id === undefined || input.agent_kind !== 'word_creator'
+              ? Effect.succeed(null)
+              : loadFocusLesson(input.focus_lesson_id),
+            input.agent_kind === 'word_creator'
+              ? Effect.flatMap(DictClient, (dict) => dict.getServerInfo())
+              : Effect.succeed(null)
+          ],
+          { concurrency: 'unbounded' }
+        );
+        const context = agentContext(input.agent_kind, focus, focusLesson);
+        const mcp_servers = dictServerInfo
+          ? [
+              (() => {
+                const tools = dictServerInfo.tools
+                  .map((tool) => ({
+                    name: tool.name,
+                    description: tool.description,
+                    in_use: WORD_CREATOR_MCP_TOOLS.has(tool.name),
+                    exposed_as: WORD_CREATOR_MCP_TOOLS.get(tool.name) ?? null
+                  }))
+                  .sort(
+                    (a, b) => Number(b.in_use) - Number(a.in_use) || a.name.localeCompare(b.name)
+                  );
+                const in_use_count =
+                  tools.length > 0
+                    ? tools.filter((tool) => tool.in_use).length
+                    : WORD_CREATOR_MCP_TOOLS.size;
+                return {
+                  name: dictServerInfo.server_name ?? 'sans-dict',
+                  version: dictServerInfo.server_version ?? null,
+                  endpoint: dictServerInfo.endpoint,
+                  configured: dictServerInfo.configured,
+                  connected: dictServerInfo.connected,
+                  error: dictServerInfo.error ?? null,
+                  instructions: dictServerInfo.instructions ?? null,
+                  total_tools: tools.length,
+                  in_use_count,
+                  agent_wrappers: ['find_dict_words', 'lookup_dict_word'],
+                  tools
+                };
+              })()
+            ]
+          : [];
+        return { ...context, mcp_servers };
       })
     )
   );
@@ -260,6 +331,77 @@ const add_agent_note_route = protectedAdminProcedure
 const batch_picker_gestures_route = protectedAdminProcedure.query(() =>
   runTrpcEffect(listBatchPickerGestures())
 );
+
+// ---------------------------------------------------------------- lesson words
+
+/** One lesson with its category, revision and words (and whether each has an image and audio). */
+const get_lesson_route = protectedAdminProcedure
+  .input(z.object({ lesson_id: lesson_id_schema }))
+  .query(({ input }) => runTrpcEffect(getLessonForAgent(input.lesson_id)));
+
+/** Lessons with their word counts, to start a focused chat or mention one. */
+const list_lessons_for_picker_route = protectedAdminProcedure
+  .input(
+    z.object({
+      /** Part of a lesson's text, key or category, or its id */
+      search: z.string().max(100).optional(),
+      lang_id: z.int().positive().optional(),
+      category_id: z.int().positive().optional(),
+      limit: z.int().min(1).max(1000).optional()
+    })
+  )
+  .query(({ input }) =>
+    runTrpcEffect(
+      listLessonsForPicker({
+        search: input.search,
+        langId: input.lang_id,
+        categoryId: input.category_id,
+        limit: input.limit
+      })
+    )
+  );
+
+/** Chats about one lesson: focused on it, or free chats that mentioned it or proposed its words. */
+const list_lesson_chats_route = protectedAdminProcedure
+  .input(z.object({ lesson_id: lesson_id_schema }))
+  .query(({ input }) => runTrpcEffect(listChatsForLesson(input.lesson_id)));
+
+/** Save the words picked from a Word Creator proposal (meanings may be edited) to their lesson. */
+const apply_lesson_words_route = protectedAdminProcedure
+  .input(
+    z.object({
+      lesson_id: lesson_id_schema,
+      words: z
+        .array(
+          z.object({
+            word: z.string().trim().min(1).max(100),
+            text_en: z.string().trim().min(1).max(LESSON_WORD_MEANING_MAX_LENGTH)
+          })
+        )
+        .min(1)
+        .max(50),
+      /** `append` (default) adds the words the lesson lacks; `replace` makes these its only ones */
+      mode: z.enum(['append', 'replace']).optional(),
+      /** The lesson's revision the admin saw; a save meanwhile is a conflict. */
+      expected_revision: z.int().positive().optional(),
+      /** The chat that proposed them */
+      chat_id: chat_id_schema.optional(),
+      /** Copy missing images and audios from the same words in other lessons (default true) */
+      reuse_cross_lesson_media: z.boolean().optional()
+    })
+  )
+  .mutation(({ input }) =>
+    runTrpcEffect(
+      applyLessonWords({
+        lessonId: input.lesson_id,
+        words: input.words,
+        mode: input.mode,
+        expectedRevision: input.expected_revision,
+        chatId: input.chat_id,
+        reuseCrossLessonMedia: input.reuse_cross_lesson_media
+      })
+    )
+  );
 
 // ---------------------------------------------------------------- batches
 
@@ -446,6 +588,10 @@ export const agents_router = t.router({
   get_gesture: get_gesture_route,
   apply_gesture: apply_gesture_route,
   chats_for_gesture: chats_for_gesture_route,
+  get_lesson: get_lesson_route,
+  list_lessons_for_picker: list_lessons_for_picker_route,
+  list_lesson_chats: list_lesson_chats_route,
+  apply_lesson_words: apply_lesson_words_route,
   gesture_review: gesture_review_route,
   review_draft: review_draft_route,
   list_revisions: list_revisions_route,

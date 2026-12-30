@@ -17,16 +17,18 @@ export type GestureChatRow = {
 };
 
 /**
- * The chats about one gesture: those focused on it first, then free chats that mentioned or
+ * The chats about one gesture (or lesson): those focused on it first, then free chats that mentioned or
  * proposed it. `renderLink` wraps each row (a route link, or the editor panel's opener).
  */
 export function GestureChats({
   chats,
   activeChatId,
+  subject = 'gesture',
   renderLink
 }: {
   chats: GestureChatRow[];
   activeChatId?: string | null;
+  subject?: 'gesture' | 'lesson';
   renderLink: (
     chat: GestureChatRow,
     content: React.ReactNode,
@@ -34,7 +36,7 @@ export function GestureChats({
   ) => React.ReactNode;
 }) {
   if (chats.length === 0) {
-    return <p className="text-sm text-muted-foreground">No chats about this gesture yet.</p>;
+    return <p className="text-sm text-muted-foreground">No chats about this {subject} yet.</p>;
   }
   const sections = [
     { label: 'Focused on it', rows: chats.filter((chat) => chat.focused) },

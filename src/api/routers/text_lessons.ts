@@ -2,7 +2,7 @@ import { Effect } from 'effect';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { lesson_gestures, text_lesson_words, text_lessons } from '~/db/schema';
 import { dbRun, dbTransaction, type DbTransaction } from '~/effect/database';
-import { BadRequestError, NotFoundError } from '~/effect/errors';
+import { BadRequestError, ConflictError, NotFoundError } from '~/effect/errors';
 import { CACHE, invalidateAndRefreshCache } from '~/util/cache.server/cache_loaders';
 import { reorder_text_lesson_in_category, lesson_categories_router } from './lesson_categories';
 import { t, protectedAdminProcedure, publicProcedure } from '../trpc_init';
@@ -10,6 +10,42 @@ import { runTrpcEffect } from '~/effect/run';
 import { TextLessonsSchemaZod, TextLessonWordsSchemaZod } from '~/db/schema_zod';
 import { z } from 'zod';
 import { isScriptDisplayed } from '~/state/font_scripts';
+import { LESSON_WORD_MEANING_MAX_LENGTH } from '~/util/lesson_word_limits';
+
+type LessonWordInput = {
+  word: string;
+  text_en: string;
+  order: number;
+  image_id: number | null;
+  audio_id: number | null;
+};
+
+/**
+ * The words as they are saved: meanings trimmed and checked, and numbered 1, 2, 3, … by the order
+ * they came with (equal orders keep their place in the list), so no two words ever share one.
+ */
+const prepareLessonWords = Effect.fn('prepareLessonWords')(function* <W extends LessonWordInput>(
+  words: readonly W[]
+) {
+  const trimmed = words.map((word) => ({ ...word, text_en: word.text_en.trim() }));
+  for (const { word, text_en } of trimmed) {
+    if (text_en.length === 0) {
+      return yield* Effect.fail(
+        BadRequestError.make({ message: `"${word}" needs an English meaning` })
+      );
+    }
+    if (text_en.length > LESSON_WORD_MEANING_MAX_LENGTH) {
+      return yield* Effect.fail(
+        BadRequestError.make({
+          message: `The English meaning of "${word}" is longer than ${LESSON_WORD_MEANING_MAX_LENGTH} characters`
+        })
+      );
+    }
+  }
+  return trimmed
+    .sort((a, b) => a.order - b.order)
+    .map((word, idx) => ({ ...word, order: idx + 1 }));
+});
 
 const connect_gestures_to_text_lessons = async (
   textKey: string,
@@ -37,16 +73,11 @@ export const addTextLesson = Effect.fn('addTextLesson')(function* (input: {
     text: string;
   };
   text_key: string;
-  words: Array<{
-    word: string;
-    text_en: string;
-    order: number;
-    image_id: number | null;
-    audio_id: number | null;
-  }>;
+  words: LessonWordInput[];
 }) {
   const { lang_id, base_word_script_id, audio_id, text } = input.lesson_info;
   const text_key = input.text_key.trim();
+  const words = yield* prepareLessonWords(input.words);
 
   const outcome = yield* dbTransaction('add_text_lesson', async (tx) => {
     const existing_lesson = await tx.query.text_lessons.findFirst({
@@ -76,11 +107,11 @@ export const addTextLesson = Effect.fn('addTextLesson')(function* (input: {
       .returning();
 
     const addedWords =
-      input.words.length > 0
+      words.length > 0
         ? await tx
             .insert(text_lesson_words)
             .values(
-              input.words.map((word) => ({
+              words.map((word) => ({
                 ...word,
                 text_lesson_id: inserted.id
               }))
@@ -119,42 +150,56 @@ export const addTextLesson = Effect.fn('addTextLesson')(function* (input: {
   };
 });
 
+/**
+ * Save a lesson's audio and its whole word list: words missing from `words` are deleted. A word
+ * whose id is no longer in the lesson (deleted by an earlier save, then brought back) is added again.
+ */
 export const updateTextLesson = Effect.fn('updateTextLesson')(function* (input: {
-  lesson_info: { id: number; audio_id: number | null; uuid: string };
-  words: Array<{
-    id?: number;
-    word: string;
-    text_en: string;
-    order: number;
-    image_id: number | null;
+  lesson_info: {
+    id: number;
     audio_id: number | null;
-  }>;
+    uuid: string;
+    /** `text_lessons.revision` the words were edited from; the save is refused if it moved on. */
+    expected_revision?: number;
+  };
+  words: (LessonWordInput & { id?: number })[];
 }) {
-  const { id, audio_id, uuid } = input.lesson_info;
+  const { id, audio_id, uuid, expected_revision } = input.lesson_info;
+  const submitted_ids = input.words.flatMap((word) => word.id ?? []);
+  if (new Set(submitted_ids).size !== submitted_ids.length) {
+    return yield* Effect.fail(BadRequestError.make({ message: 'The same word was sent twice' }));
+  }
+  const words = yield* prepareLessonWords(input.words);
 
   const outcome = yield* dbTransaction('update_text_lesson', async (tx) => {
-    const res = await tx
-      .update(text_lessons)
-      .set({ audio_id })
+    // locked until the save is over, so two saves never interleave
+    const [lesson] = await tx
+      .select({ revision: text_lessons.revision })
+      .from(text_lessons)
       .where(and(eq(text_lessons.id, id), eq(text_lessons.uuid, uuid)))
-      .returning();
-    if (res.length === 0) {
+      .for('update');
+    if (!lesson) {
       return { ok: false as const, reason: 'not_found' as const };
     }
+    if (expected_revision !== undefined && lesson.revision !== expected_revision) {
+      return { ok: false as const, reason: 'conflict' as const };
+    }
 
-    const existing_word_ids = (
-      await tx.query.text_lesson_words.findMany({
-        where: (tbl, { eq }) => eq(tbl.text_lesson_id, id)
-      })
-    ).map((word) => word.id);
+    const existing_words = await tx
+      .select({ id: text_lesson_words.id })
+      .from(text_lesson_words)
+      .where(eq(text_lesson_words.text_lesson_id, id));
+    const existing_word_ids = new Set(existing_words.map((word) => word.id));
 
-    const to_update_words = input.words.filter(
-      (word): word is (typeof input.words)[number] & { id: number } =>
-        word.id !== undefined && word.id !== null && existing_word_ids.includes(word.id)
+    const to_update_words = words.flatMap((word) =>
+      word.id !== undefined && existing_word_ids.has(word.id) ? [{ ...word, id: word.id }] : []
     );
-    const to_add_words = input.words.filter((word) => word.id === undefined || word.id === null);
-    const to_delete_word_ids = existing_word_ids.filter(
-      (word_id) => !input.words.some((word) => word.id === word_id)
+    const kept_word_ids = new Set(to_update_words.map((word) => word.id));
+    const to_add_words = words.filter(
+      (word) => word.id === undefined || !kept_word_ids.has(word.id)
+    );
+    const to_delete_word_ids = [...existing_word_ids].filter(
+      (word_id) => !kept_word_ids.has(word_id)
     );
 
     if (to_delete_word_ids.length > 0) {
@@ -172,8 +217,17 @@ export const updateTextLesson = Effect.fn('updateTextLesson')(function* (input: 
       to_add_words.length > 0
         ? await tx
             .insert(text_lesson_words)
-            .values(to_add_words.map((word) => ({ ...word, text_lesson_id: id })))
-            .returning()
+            .values(
+              to_add_words.map(({ word, text_en, order, image_id, audio_id: word_audio_id }) => ({
+                word,
+                text_en,
+                order,
+                image_id,
+                audio_id: word_audio_id,
+                text_lesson_id: id
+              }))
+            )
+            .returning({ id: text_lesson_words.id, order: text_lesson_words.order })
         : [];
 
     if (to_update_words.length > 0) {
@@ -198,10 +252,31 @@ export const updateTextLesson = Effect.fn('updateTextLesson')(function* (input: 
       `);
     }
 
-    return { ok: true as const, inserted };
+    // `updated_at` is set by the column's `$onUpdate`
+    const [updated_lesson] = await tx
+      .update(text_lessons)
+      .set({ audio_id, revision: sql`${text_lessons.revision} + 1` })
+      .where(eq(text_lessons.id, id))
+      .returning({ revision: text_lessons.revision });
+
+    return {
+      ok: true as const,
+      revision: updated_lesson.revision,
+      word_ids: [...to_update_words, ...inserted]
+        .sort((a, b) => a.order - b.order)
+        .map((word) => word.id)
+    };
   });
 
   if (!outcome.ok) {
+    if (outcome.reason === 'conflict') {
+      return yield* Effect.fail(
+        ConflictError.make({
+          message:
+            'Lesson was modified elsewhere (e.g. by an agent or another tab). Reload to see the latest words before saving.'
+        })
+      );
+    }
     return yield* Effect.fail(
       NotFoundError.make({ resource: 'text_lesson', message: 'Text lesson not found' })
     );
@@ -214,7 +289,10 @@ export const updateTextLesson = Effect.fn('updateTextLesson')(function* (input: 
 
   return {
     updated: true as const,
-    inserted_words_ids: outcome.inserted.map((word) => word.id)
+    /** Pass as `expected_revision` of the next save. */
+    revision: outcome.revision,
+    /** Ids of the saved words, first word first. */
+    word_ids: outcome.word_ids
   };
 });
 
@@ -338,7 +416,7 @@ const getVisibleTextLessonInfo = (
     )
   );
 
-const word_text_en_schema = z.string().trim().min(1);
+const word_text_en_schema = z.string().trim().min(1).max(LESSON_WORD_MEANING_MAX_LENGTH);
 
 const add_text_lesson_route = protectedAdminProcedure
   .input(
@@ -378,7 +456,7 @@ const update_text_lesson_route = protectedAdminProcedure
         id: true,
         audio_id: true,
         uuid: true
-      }),
+      }).extend({ expected_revision: z.int().positive().optional() }),
       words: TextLessonWordsSchemaZod.omit({
         created_at: true,
         updated_at: true,

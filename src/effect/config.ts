@@ -18,6 +18,8 @@ const AppConfigSchema = Schema.Struct({
   qstashCurrentSigningKey: Schema.String,
   qstashNextSigningKey: Schema.String,
   siteUrl: Schema.optional(Schema.String),
+  dictMcpApiKey: Schema.optional(Schema.String),
+  dictBaseUrl: Schema.String,
   isQstashEnabled: Schema.Boolean,
   isDev: Schema.Boolean,
   isProd: Schema.Boolean
@@ -46,6 +48,10 @@ export type AppConfigValues = {
   readonly qstashNextSigningKey: Redacted.Redacted<string>;
   /** Public origin QStash calls back (no trailing slash); also the signed `sub` of each message */
   readonly siteUrl: string | undefined;
+  /** tsc-users API key with `dict:mcp`. Optional: without it only `DictClient` calls fail. */
+  readonly dictMcpApiKey: Redacted.Redacted<string> | undefined;
+  /** Origin of the dictionary site, whose MCP server is at `/api/mcp` (no trailing slash) */
+  readonly dictBaseUrl: string;
   /**
    * QStash only delivers to public URLs, so it is on for production deployments; elsewhere
    * agent batches run in-process.
@@ -75,6 +81,11 @@ export const resolveSiteUrl = (env: NodeJS.ProcessEnv): string | undefined => {
   return url?.replace(/\/+$/, '');
 };
 
+const DEFAULT_DICT_BASE_URL = 'https://tools.thesanskritchannel.org';
+
+const resolveDictBaseUrl = (env: NodeJS.ProcessEnv): string =>
+  (env.DICT_BASE_URL?.trim() || DEFAULT_DICT_BASE_URL).replace(/\/+$/, '');
+
 const loadConfig = Effect.fn('loadConfig')(function* () {
   const env = process.env;
   const parsed = Schema.decodeUnknownExit(AppConfigSchema)({
@@ -94,6 +105,8 @@ const loadConfig = Effect.fn('loadConfig')(function* () {
     qstashCurrentSigningKey: env.QSTASH_CURRENT_SIGNING_KEY,
     qstashNextSigningKey: env.QSTASH_NEXT_SIGNING_KEY,
     siteUrl: resolveSiteUrl(env),
+    dictMcpApiKey: env.DICT_MCP_API_KEY?.trim(),
+    dictBaseUrl: resolveDictBaseUrl(env),
     isQstashEnabled: env.QSTASH_ENABLED
       ? env.QSTASH_ENABLED === 'true'
       : isProductionDeployment(env),
@@ -130,6 +143,8 @@ const loadConfig = Effect.fn('loadConfig')(function* () {
     qstashCurrentSigningKey: Redacted.make(data.qstashCurrentSigningKey),
     qstashNextSigningKey: Redacted.make(data.qstashNextSigningKey),
     siteUrl: data.siteUrl,
+    dictMcpApiKey: data.dictMcpApiKey ? Redacted.make(data.dictMcpApiKey) : undefined,
+    dictBaseUrl: data.dictBaseUrl,
     isQstashEnabled: data.isQstashEnabled,
     isDev: data.isDev,
     isProd: data.isProd

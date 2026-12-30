@@ -36,6 +36,7 @@ import { fontLabel } from '~/state/font_scripts';
 import { get_script_from_id } from '~/state/lang_list';
 import { FontPill } from '../gesture_hub/FontPill';
 import { useReviewDialog } from '../review/ReviewDialogContext';
+import { LessonPill } from '../word/LessonPill';
 import { DeleteChatDialog, RenameChatDialog } from './ChatActionsDialogs';
 import { groupChatsByDate } from './chat_groups';
 import { freeChats, type SidebarChat } from './gesture_groups';
@@ -44,7 +45,13 @@ import { hasActiveBatchRun } from './sidebar_tree';
 
 type ChatRef = { id: string; title: string };
 
-type ListedChat = SidebarChat & { agent_kind: AgentKind };
+type ListedChat = SidebarChat & {
+  agent_kind: AgentKind;
+  /** The lesson a focused Word Creator chat works on */
+  focus_lesson_id: number | null;
+  focus_lesson_text: string | null;
+  focus_lesson_category: string | null;
+};
 
 type SidebarTab = 'gestures' | 'chats';
 
@@ -83,6 +90,9 @@ function ChatRow({
         <span className="min-w-0 flex-1 truncate">{chat.title || 'New chat'}</span>
         {chat.focus_font_family ? (
           <FontPill font={chat.focus_font_family} short className="px-1 text-[10px]" />
+        ) : null}
+        {chat.focus_lesson_text ? (
+          <LessonPill text={chat.focus_lesson_text} category={chat.focus_lesson_category} />
         ) : null}
         {chat.streaming ? (
           <span
@@ -125,7 +135,15 @@ function matchesSearch(chat: ListedChat, needle: string) {
   const script =
     chat.focus_script_id === null ? '' : (get_script_from_id(chat.focus_script_id) ?? '');
   const font = chat.focus_font_family ? fontLabel(chat.focus_font_family) : '';
-  return [chat.title || 'new chat', chat.focus_text ?? '', chat.focus_text_key ?? '', script, font]
+  return [
+    chat.title || 'new chat',
+    chat.focus_text ?? '',
+    chat.focus_text_key ?? '',
+    script,
+    font,
+    chat.focus_lesson_text ?? '',
+    chat.focus_lesson_category ?? ''
+  ]
     .join(' ')
     .toLowerCase()
     .includes(needle);
@@ -262,8 +280,8 @@ function ChatHistory({ onNavigate }: { onNavigate?: () => void }) {
           <InputGroupInput
             value={search}
             onChange={(event) => setSearch(event.currentTarget.value)}
-            placeholder="Search chats and gestures"
-            aria-label="Search chats and gestures"
+            placeholder="Search chats, gestures, lessons"
+            aria-label="Search chats, gestures and lessons"
           />
         </InputGroup>
         <Tabs

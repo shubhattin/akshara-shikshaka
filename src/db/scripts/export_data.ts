@@ -87,7 +87,8 @@ const main = async () => {
         .optional()
         .default([]),
       lesson_categories: LessonCategoriesSchemaZod.array(),
-      text_lessons: TextLessonsSchemaZod.array(),
+      // revision: missing in backups written before lessons had one
+      text_lessons: TextLessonsSchemaZod.extend({ revision: z.int().default(1) }).array(),
       lesson_gestures: LessonGesturesSchemaZod.array(),
       text_lesson_words: TextLessonWordsSchemaZod.array(),
       audio_assets: AudioAssetsSchemaZod.array(),
@@ -97,7 +98,9 @@ const main = async () => {
       // Optional so backups written before agent chats existed still restore.
       agent_chats: AgentChatsSchemaZod.extend({
         // missing in backups written before focused chats had a font
-        focus_font_family: z.string().nullish()
+        focus_font_family: z.string().nullish(),
+        // missing in backups written before chats could focus on a lesson
+        focus_lesson_id: z.int().nullish()
       })
         .array()
         .optional()

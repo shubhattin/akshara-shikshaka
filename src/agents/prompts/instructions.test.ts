@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { FocusContext, FocusGesture } from '~/agents/focus';
+import type { FocusLessonContext } from '~/agents/lesson_focus';
 import {
   agentContext,
   agentInstructionSections,
@@ -146,5 +147,83 @@ describe('system messages', () => {
     expect([...systemStyleGuideScripts('gesture_creator', focusOn('Devanagari', 1))]).toEqual([1]);
     expect([...systemStyleGuideScripts('gesture_creator', null)]).toEqual([]);
     expect([...systemStyleGuideScripts('general', focusOn('Devanagari', 1))]).toEqual([]);
+  });
+});
+
+describe('Word Creator', () => {
+  const lesson = (over: Partial<FocusLessonContext> = {}): FocusLessonContext => ({
+    id: 234,
+    text: 'क',
+    lang_id: 2,
+    base_word_script_id: 1,
+    category_name: 'Vyañjana',
+    revision: 1,
+    existing_words: [],
+    ...over
+  });
+  const ids = (sections: ReturnType<typeof agentInstructionSections>) =>
+    sections.map((section) => section.id);
+
+  it('has the database and languages in chats, and only its prompt in batch runs', () => {
+    expect(ids(agentInstructionSections('word_creator'))).toEqual([
+      'system_prompt',
+      'database_schema',
+      'languages'
+    ]);
+    const focusLesson = lesson();
+    expect(ids(agentInstructionSections('word_creator', null, { focusLesson }))).toEqual([
+      'system_prompt',
+      'database_schema',
+      'languages',
+      'focus'
+    ]);
+    expect(
+      ids(agentInstructionSections('word_creator', null, { focusLesson, batch: true }))
+    ).toEqual(['system_prompt', 'focus']);
+  });
+
+  it('shares everything up to the lesson between lessons, with the breakpoint right before it', () => {
+    const messagesOf = (focusLesson: FocusLessonContext, batch: boolean) =>
+      toSystemMessages(agentInstructionSections('word_creator', null, { focusLesson, batch }));
+    for (const batch of [false, true]) {
+      const a = messagesOf(lesson(), batch);
+      const b = messagesOf(lesson({ id: 235, text: 'ख' }), batch);
+      expect(b.slice(0, -1)).toEqual(a.slice(0, -1));
+      expect(b.at(-1)).not.toEqual(a.at(-1));
+      expect(a.map((message) => message.providerOptions !== undefined)).toEqual(
+        a.map((_, index) => index === a.length - 2)
+      );
+    }
+  });
+
+  it('shows the lesson in the context dialog, never the dictionary’s raw answer', () => {
+    const { sections, style_guides } = agentContext(
+      'word_creator',
+      null,
+      lesson({
+        prefetched_candidates_text: 'कथा\tकथा f',
+        prefetched_candidates: {
+          query: 'क',
+          slp1: 'raw-slp1',
+          effective_mode: 'prefix',
+          tier_used: 'tier1',
+          total_candidates: 0,
+          words: []
+        }
+      })
+    );
+    expect(style_guides).toEqual([]);
+    expect(sections.at(-1)?.title).toBe('Focused lesson');
+    expect(sections.at(-1)?.content).toContain('कथा\tकथा f');
+    expect(JSON.stringify(sections)).not.toContain('raw-slp1');
+  });
+
+  it('leaves the other agents’ sections alone', () => {
+    const focusLesson = lesson();
+    for (const kind of ['general', 'gesture_creator'] as const) {
+      expect(agentInstructionSections(kind, null, { focusLesson })).toEqual(
+        agentInstructionSections(kind)
+      );
+    }
   });
 });

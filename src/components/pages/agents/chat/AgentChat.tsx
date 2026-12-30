@@ -19,7 +19,7 @@ import { coerceAgentModelId, type AgentModelId } from '~/agents/models';
 import type { DraftEditData, SavedViewData } from '~/agents/gesture_creator/schemas';
 import { countImageAttachments } from '~/agents/image_attachments';
 import { totalChatAttachmentChars } from '~/agents/text_attachments';
-import type { AgentUIMessage } from '~/agents/ui_message';
+import type { AgentUIMessage, LessonRefData } from '~/agents/ui_message';
 import { Button } from '~/components/ui/button';
 import {
   MessageScroller,
@@ -30,18 +30,20 @@ import {
   MessageScrollerViewport,
   useMessageScroller
 } from '~/components/ui/message-scroller';
-import { AGENT_SUGGESTIONS } from '../agent_meta';
+import { AGENT_MENTIONS, AGENT_SUGGESTIONS, LESSON_SUGGESTIONS } from '../agent_meta';
 import { AgentKindIcon } from '../AgentKindIcon';
 import { ContextDialog } from '../context/ContextDialog';
 import { FocusBar } from '../gesture/FocusBar';
 import { SavedViewButton } from '../gesture/SavedViewDialog';
 import { hasPendingMessage, takePendingMessage } from '../pending_message';
 import { MobileHistoryButton } from '../sidebar/AgentsSidebar';
-import { AgentChatProvider } from './agent_chat_context';
+import { LessonFocusBar } from '../word/LessonFocusBar';
+import { AgentChatProvider, type LessonEditorLink } from './agent_chat_context';
 import { discardImageUploads } from '../attachments/use_image_attachments';
 import { AssistantMessage, ThinkingLine, UserMessage } from './AgentMessage';
-import { ChatComposer, type ComposerHandle, type ComposerMessage } from './ChatComposer';
+import { ChatComposer, type ComposerHandle } from './ChatComposer';
 import { ChatCost } from './ChatCost';
+import { textMessage, type ComposerMessage } from './composer_message';
 import { ModelPicker } from './ModelPicker';
 import { QueuedMessages } from './QueuedMessages';
 import { useMessageQueue } from './use_message_queue';
@@ -49,20 +51,36 @@ import { useMessageQueue } from './use_message_queue';
 export type AgentChatData = inferRouterOutputs<AppRouter>['agents']['get_chat'];
 
 /**
- * A composed message as UI parts: mentioned gestures first, then attached images and text files,
+ * A composed message as UI parts: mentions first, then attached images and text files,
  * then the text (left out when the message is only attachments).
  */
 const toUserParts = ({
   text,
   refs,
+  lessons,
   attachments,
   images
 }: ComposerMessage): AgentUIMessage['parts'] => [
   ...refs.map((data) => ({ type: 'data-gesture_ref' as const, data })),
+  ...lessons.map((data) => ({ type: 'data-lesson_ref' as const, data })),
   ...images.map((data) => ({ type: 'data-image_attachment' as const, data })),
   ...attachments.map((data) => ({ type: 'data-text_attachment' as const, data })),
   ...(text.trim().length > 0 ? [{ type: 'text' as const, text }] : [])
 ];
+
+/**
+ * The first message of a chat focused on a lesson shows which one. (What the agent reads of it is in
+ * the chat's instructions, filled by the server.)
+ */
+function withFocusLesson(
+  message: ComposerMessage,
+  lesson: AgentChatData['focus_lesson']
+): ComposerMessage {
+  if (!lesson) return message;
+  const { id, text, lang_id, base_word_script_id, category_name } = lesson;
+  const ref: LessonRefData = { id, text, lang_id, base_word_script_id, category_name };
+  return { ...message, lessons: [ref] };
+}
 
 /** The newest draft of the chat: the last finished trace or admin edit. */
 function latestDraftId(messages: AgentUIMessage[]): string | null {
@@ -105,9 +123,11 @@ function BackgroundReplyNotice({ show }: { show: boolean }) {
 
 function EmptyChatPrompt({
   agentKind,
+  suggestions,
   onSend
 }: {
   agentKind: AgentKind;
+  suggestions: readonly string[];
   onSend: (message: ComposerMessage) => void;
 }) {
   return (
@@ -117,13 +137,13 @@ function EmptyChatPrompt({
         <p className="text-sm text-muted-foreground">{AGENT_KIND_META[agentKind].description}</p>
       </div>
       <div className="flex flex-wrap justify-center gap-2">
-        {AGENT_SUGGESTIONS[agentKind].map((suggestion) => (
+        {suggestions.map((suggestion) => (
           <Button
             key={suggestion}
             variant="outline"
             size="sm"
             className="h-auto rounded-full py-1.5 whitespace-normal"
-            onClick={() => onSend({ text: suggestion, refs: [], attachments: [], images: [] })}
+            onClick={() => onSend(textMessage(suggestion))}
           >
             {suggestion}
           </Button>
@@ -221,6 +241,7 @@ function TimelineSwitch({
   error,
   scrollToBottomTick,
   agentKind,
+  suggestions,
   onSend,
   onRetry
 }: {
@@ -232,13 +253,15 @@ function TimelineSwitch({
   error: Error | undefined;
   scrollToBottomTick: number;
   agentKind: AgentKind;
+  /** Starter prompts of the empty chat */
+  suggestions: readonly string[];
   onSend: (message: ComposerMessage) => void;
   onRetry: () => void;
 }) {
   return (
     <>
       {empty ? (
-        <EmptyChatPrompt agentKind={agentKind} onSend={onSend} />
+        <EmptyChatPrompt agentKind={agentKind} suggestions={suggestions} onSend={onSend} />
       ) : (
         <ChatTimeline
           messages={messages}
@@ -254,17 +277,22 @@ function TimelineSwitch({
   );
 }
 
-function composerPlaceholder(isCreator: boolean, focused: boolean) {
-  if (focused) return 'Tell the agent how to draw it, or what to fix…';
-  return isCreator
-    ? 'Mention a gesture with @, or tell the agent how to draw…'
-    : 'Ask about gestures, lessons, practice…';
-}
+const PLACEHOLDERS = {
+  general: 'Ask about gestures, lessons, practice…',
+  gesture_creator: 'Mention a gesture with @, or tell the agent how to draw…',
+  word_creator: 'Mention a lesson with @, or ask for words…'
+} as const satisfies Record<AgentKind, string>;
+
+const FOCUSED_PLACEHOLDERS = {
+  ...PLACEHOLDERS,
+  gesture_creator: 'Tell the agent how to draw it, or what to fix…',
+  word_creator: 'Ask for words, or say what to change…'
+} as const satisfies Record<AgentKind, string>;
 
 function ComposerBar({
   composerRef,
   replying,
-  isCreator,
+  agentKind,
   focused,
   model,
   extraTools,
@@ -277,7 +305,7 @@ function ComposerBar({
 }: {
   composerRef: Ref<ComposerHandle>;
   replying: boolean;
-  isCreator: boolean;
+  agentKind: AgentKind;
   focused: boolean;
   model: AgentModelId;
   /** More toolbar buttons (a focused chat's "show saved strokes") */
@@ -295,12 +323,12 @@ function ComposerBar({
       canQueue
       busy={replying}
       onStop={onStop}
-      stopLabel={isCreator ? 'Cancel attempt' : 'Stop'}
+      stopLabel={agentKind === 'gesture_creator' ? 'Cancel attempt' : 'Stop'}
       onSend={onSend}
-      mentions={!focused}
+      mentions={focused ? 'none' : AGENT_MENTIONS[agentKind]}
       priorAttachmentChars={priorAttachmentChars}
       priorImageCount={priorImageCount}
-      placeholder={composerPlaceholder(isCreator, focused)}
+      placeholder={(focused ? FOCUSED_PLACEHOLDERS : PLACEHOLDERS)[agentKind]}
       toolbar={
         <>
           <ModelPicker value={model} onChange={onModelChange} disabled={replying} />
@@ -317,20 +345,23 @@ export function AgentChat({
   fetchedAt,
   variant = 'page',
   headerStart,
-  onGestureSaved
+  onGestureSaved,
+  lessonEditor
 }: {
   data: AgentChatData;
   fetchedAt: number;
-  /** `panel`: embedded beside the gesture editor (compact header, no history drawer) */
+  /** `panel`: embedded beside the gesture or lesson editor (compact header, no history drawer) */
   variant?: 'page' | 'panel';
   /** Leading header content in the panel (its back-to-list button) */
   headerStart?: ReactNode;
   onGestureSaved?: (gestureId: number) => void;
+  /** The lesson editor beside the panel */
+  lessonEditor?: LessonEditorLink;
 }) {
-  const { chat } = data;
-  const isCreator = chat.agent_kind === 'gesture_creator';
+  const { chat, focus_lesson: focusLesson } = data;
   const focusGestureId = chat.focus_gesture_id;
   const focusFontFamily = chat.focus_font_family;
+  const focused = focusGestureId !== null || focusLesson !== null;
   const panel = variant === 'panel';
   const trpc = useTRPC();
   const queryClient = useQueryClient();
@@ -352,8 +383,10 @@ export function AgentChat({
     []
   );
 
-  const refreshSidebar = () =>
+  const refreshSidebar = () => {
     void queryClient.invalidateQueries({ queryKey: trpc.agents.list_chats.queryKey() });
+    void queryClient.invalidateQueries(trpc.agents.list_lesson_chats.pathFilter());
+  };
 
   /**
    * This view streamed the latest reply to its end (or stopped it), so its copy is current. When
@@ -396,13 +429,16 @@ export function AgentChat({
     const pending = takePendingMessage(chat.id);
     if (pending) {
       localAt.current = Date.now();
-      void sendMessage({ parts: toUserParts(pending) }, { body: { model } });
+      const parts = toUserParts(withFocusLesson(pending, focusLesson));
+      void sendMessage({ parts }, { body: { model } });
     }
-  }, [chat.id, model, sendMessage]);
+  }, [chat.id, focusLesson, model, sendMessage]);
 
   const sendNow = (message: ComposerMessage) => {
     markSent();
-    void sendMessage({ parts: toUserParts(message) }, { body: { model } });
+    const first = messages.length === 0;
+    const parts = toUserParts(first ? withFocusLesson(message, focusLesson) : message);
+    void sendMessage({ parts }, { body: { model } });
   };
 
   const queue = useMessageQueue({ idle: !replying, status, send: sendNow });
@@ -501,7 +537,8 @@ export function AgentChat({
         sendDraftEdit,
         focusGestureId,
         sendSavedView,
-        onGestureSaved
+        onGestureSaved,
+        lessonEditor
       }}
     >
       <div className="flex h-full min-h-0 flex-col">
@@ -512,7 +549,7 @@ export function AgentChat({
             {chat.title || 'New chat'}
             {panel ? null : (
               <span className="ml-2 text-xs font-normal text-muted-foreground">
-                {focusGestureId === null ? AGENT_KIND_META[chat.agent_kind].label : 'Focused'}
+                {focused ? 'Focused' : AGENT_KIND_META[chat.agent_kind].label}
               </span>
             )}
           </h1>
@@ -535,6 +572,9 @@ export function AgentChat({
             compact={panel}
           />
         )}
+        {focusLesson ? (
+          <LessonFocusBar lesson={focusLesson} chatId={chat.id} compact={panel} />
+        ) : null}
         <BackgroundReplyNotice show={backgroundReply} />
 
         <div className="relative min-h-0 flex-1">
@@ -547,6 +587,7 @@ export function AgentChat({
             error={error}
             scrollToBottomTick={scrollToBottomTick}
             agentKind={chat.agent_kind}
+            suggestions={focusLesson ? LESSON_SUGGESTIONS : AGENT_SUGGESTIONS[chat.agent_kind]}
             onSend={send}
             onRetry={() => {
               queue.resume();
@@ -567,8 +608,8 @@ export function AgentChat({
           <ComposerBar
             composerRef={composerRef}
             replying={replying}
-            isCreator={isCreator}
-            focused={focusGestureId !== null}
+            agentKind={chat.agent_kind}
+            focused={focused}
             extraTools={
               focusGestureId === null ? null : (
                 <SavedViewButton
@@ -595,6 +636,7 @@ export function AgentChat({
         agentKind={chat.agent_kind}
         focusGestureId={focusGestureId}
         focusFontFamily={focusFontFamily}
+        focusLessonId={chat.focus_lesson_id}
       />
     </AgentChatProvider>
   );

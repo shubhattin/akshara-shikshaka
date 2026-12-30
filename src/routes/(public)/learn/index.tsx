@@ -17,6 +17,7 @@ import { createServerTRPC } from '~/api/server';
 import { createIsomorphicFn, createServerOnlyFn } from '@tanstack/react-start';
 import js_cookie from 'js-cookie';
 import { getCookie } from '@tanstack/react-start/server';
+import { transliterateWordClusters, type ShownWord } from '~/util/akshara_matcher';
 
 function buildLearnSelection(getCookieValue: (key: string) => string | undefined) {
   return {
@@ -61,7 +62,7 @@ export const Route = createFileRoute('/(public)/learn/')({
       // SAFETY: validated at boundary - type assertion is safe based on prior schema check.
       init_lessons_list_transliterated: [] as text_lesson_type[],
       // SAFETY: validated at boundary - type assertion is safe based on prior schema check.
-      init_words_transliterated: [] as string[],
+      init_words_transliterated: [] as ShownWord[],
       // SAFETY: validated at boundary - type assertion is safe based on prior schema check.
       init_varna_transliterated: null as string | null
     };
@@ -107,7 +108,7 @@ export const Route = createFileRoute('/(public)/learn/')({
       text: lessonTextsTransliterated[i] ?? lesson.text
     }));
 
-    let init_words_transliterated: string[] = [];
+    let init_words_transliterated: ShownWord[] = [];
     let init_varna_transliterated: string | null = null;
 
     if (lessonId !== null) {
@@ -129,10 +130,9 @@ export const Route = createFileRoute('/(public)/learn/')({
         }
 
         const wordSourceScript = get_script_from_id(lesson.base_word_script_id);
-        init_words_transliterated = await transliterateTexts(
+        init_words_transliterated = await transliterateWordClusters(
           lesson.words.map((w) => w.word),
-          wordSourceScript,
-          targetScript
+          (texts) => transliterateTexts(texts, wordSourceScript, targetScript)
         );
         const [varna] = await transliterateTexts([lesson.text], sourceLang, targetScript);
         init_varna_transliterated = varna ?? lesson.text;

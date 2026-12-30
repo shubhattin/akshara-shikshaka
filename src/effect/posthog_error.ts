@@ -104,6 +104,7 @@ const TAG_STATUS = {
   CacheError: 500,
   StorageError: 500,
   AiProviderError: 500,
+  DictError: 500,
   ImageProcessingError: 500,
   QueueError: 500,
   AuthError: 500,

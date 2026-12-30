@@ -13,6 +13,14 @@ import type {
   TraceStrokesOutput
 } from './gesture_creator/schemas';
 import type { AgentModelId } from './models';
+import type {
+  FindDictWordsInput,
+  FindDictWordsOutput,
+  LookupDictWordInput,
+  LookupDictWordOutput,
+  ProposeLessonWordsInput,
+  ProposeLessonWordsOutput
+} from './word_creator/schemas';
 
 /**
  * Wire types shared by the server tools and the chat UI. Kept free of runtime imports so the
@@ -54,6 +62,10 @@ export type AgentUITools = {
   trace_strokes: { input: TraceStrokesInput; output: TraceStrokesOutput };
   propose_gesture: { input: ProposeGestureInput; output: ProposeGestureOutput };
   suggest_gesture_note: { input: SuggestGestureNoteInput; output: SuggestGestureNoteOutput };
+  // Word Creator
+  find_dict_words: { input: FindDictWordsInput; output: FindDictWordsOutput };
+  lookup_dict_word: { input: LookupDictWordInput; output: LookupDictWordOutput };
+  propose_lesson_words: { input: ProposeLessonWordsInput; output: ProposeLessonWordsOutput };
 };
 
 export type AgentMessageMetadata = {
@@ -80,6 +92,19 @@ export type GestureRefData = {
   id: number;
   text: string;
   script_id: number;
+  context?: string;
+};
+
+/**
+ * A lesson the admin mentioned in a user message. Like a gesture's, its `context` (the lesson, its
+ * words then and the dictionary's candidates) is filled by the server once, on first receipt.
+ */
+export type LessonRefData = {
+  id: number;
+  text: string;
+  lang_id: number;
+  base_word_script_id: number;
+  category_name?: string | null;
   context?: string;
 };
 
@@ -119,6 +144,7 @@ export type ImageAttachmentData = {
 
 export type AgentDataTypes = {
   gesture_ref: GestureRefData;
+  lesson_ref: LessonRefData;
   /** A text file (or large paste) the admin attached to their message */
   text_attachment: TextAttachmentData;
   /** An image the admin attached to their message (bytes in S3) */

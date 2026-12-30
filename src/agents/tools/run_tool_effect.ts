@@ -13,7 +13,8 @@ function messageOf(error: z.input<typeof error_like_schema> | string): string {
   if (!parsed.success) return String(error);
   const { _tag, message, cause } = parsed.data;
   // DatabaseError / AiProviderError wrap the driver error in `cause`: that is the useful text.
-  if (cause !== undefined && _tag !== 'BadRequestError') {
+  // A DictError's own message already says what went wrong.
+  if (cause !== undefined && _tag !== 'BadRequestError' && _tag !== 'DictError') {
     const inner = error_like_schema.safeParse(cause);
     if (inner.success) return messageOf(inner.data);
   }

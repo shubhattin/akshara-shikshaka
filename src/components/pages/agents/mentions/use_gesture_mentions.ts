@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useTRPC } from '~/api/client';
 import { MAX_GESTURE_REFS, mentionToken } from '~/agents/gesture_refs';
 import type { GestureRefData } from '~/agents/ui_message';
+import { hasMention, insertMention, removeMention } from './mention_text';
 import {
   buildMentionIndex,
   findMentionTrigger,
@@ -16,19 +17,6 @@ import {
 const PAGE_SIZE = 40;
 
 export const mentionOptionId = (listId: string, index: number) => `${listId}-option-${index}`;
-
-const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-/** The mention token standing as its own word (trailing punctuation allowed). */
-const tokenPattern = (token: string) =>
-  new RegExp(`(^|\\s)${escapeRegExp(token)}(?=[\\s.,;:!?)\\]]|$)`, 'gu');
-
-/** Replace the typed `@query` (from `start` to the caret) with the mention token. */
-function insertMention(text: string, start: number, caret: number, token: string) {
-  const after = text.slice(caret);
-  const spaced = after.startsWith(' ') ? token : `${token} `;
-  return { text: text.slice(0, start) + spaced + after, caret: start + token.length + 1 };
-}
 
 function menuKeyAction(event: KeyboardEvent, navigable: boolean, loading: boolean) {
   if (event.key === 'Escape') return 'close';
@@ -49,8 +37,8 @@ function triggerAtCaret(caret: number | null, text: string): MentionTrigger | nu
 }
 
 /** A fully typed mention keeps the menu shut until the token is edited again. */
-function isCompletedTrigger(trigger: MentionTrigger | null, refs: GestureRefData[]): boolean {
-  return trigger !== null && refs.some((ref) => mentionToken(ref) === `@${trigger.query}`);
+function isCompletedTrigger(trigger: MentionTrigger | null, tokens: readonly string[]): boolean {
+  return trigger !== null && tokens.includes(`@${trigger.query}`);
 }
 
 /** The trigger the menu answers to: positioned, not dismissed, not already complete. */
@@ -153,13 +141,16 @@ export function useGestureMentions({
   text,
   setText,
   textareaRef,
-  enabled = true
+  enabled = true,
+  otherTokens = []
 }: {
   text: string;
   setText: (text: string) => void;
   textareaRef: RefObject<HTMLTextAreaElement | null>;
   /** Off in a focused chat: `@` is plain text there */
   enabled?: boolean;
+  /** Mentions of other things in the text (lessons), which are not gesture searches */
+  otherTokens?: readonly string[];
 }) {
   const trpc = useTRPC();
   const listId = useId();
@@ -170,10 +161,10 @@ export function useGestureMentions({
   const [highlight, setHighlight] = useState({ key: '', index: 0 });
   const [pages, setPages] = useState({ key: '', count: 1 });
 
-  const refs = picked.filter((ref) => tokenPattern(mentionToken(ref)).test(text));
+  const refs = enabled ? picked.filter((ref) => hasMention(text, mentionToken(ref))) : [];
   const trigger = enabled ? triggerAtCaret(caret, text) : null;
   const [dismissedStart, setDismissedStart] = useDismissedStart(trigger);
-  const completed = isCompletedTrigger(trigger, refs);
+  const completed = isCompletedTrigger(trigger, [...refs.map(mentionToken), ...otherTokens]);
   const active = resolveActiveTrigger(trigger, dismissedStart, completed);
 
   // Load the list the first time an `@` is typed.
@@ -227,12 +218,7 @@ export function useGestureMentions({
 
   const removeRef = (ref: GestureRefData) => {
     setPicked((prev) => prev.filter((entry) => entry.id !== ref.id));
-    const token = escapeRegExp(mentionToken(ref));
-    setText(
-      text
-        .replace(new RegExp(`(^|\\s)${token} (?=\\S)`, 'gu'), '$1')
-        .replace(tokenPattern(mentionToken(ref)), '$1')
-    );
+    setText(removeMention(text, mentionToken(ref)));
   };
 
   /** Type an `@` at the caret (the toolbar button), opening the menu. */

@@ -1,12 +1,14 @@
 import type { SystemModelMessage } from 'ai';
 import type { AgentKind } from '~/agents/agent_kinds';
 import { focusInstructions, type FocusContext } from '~/agents/focus';
+import { focusLessonInstructions, type FocusLessonContext } from '~/agents/lesson_focus';
 import { describeDatabaseSchema } from '~/agents/db_schema/describe_schema';
 import { GENERAL_SYSTEM_PROMPT } from './general';
 import { GESTURE_CREATOR_SYSTEM_PROMPT } from './gesture_creator';
 import { buildLanguagesContext } from './languages';
 import { buildSiteContext } from './site';
 import { styleGuideBlock, styleGuideEntries } from './style_guides';
+import { WORD_CREATOR_SYSTEM_PROMPT } from './word_creator';
 
 export type InstructionSection = {
   id: 'system_prompt' | 'database_schema' | 'languages' | 'site' | 'style_guide' | 'focus';
@@ -25,11 +27,18 @@ export function agentInstructionSections(
    * focused on that script), its own section last (it changes when the notes do).
    */
   focus: FocusContext | null = null,
-  /**
-   * Gesture Creator batch runs: no `sql_query` (see `activeToolsForAgent`), so no schema or
-   * language ids either.
-   */
-  { batch = false }: { batch?: boolean } = {}
+  {
+    batch = false,
+    focusLesson = null
+  }: {
+    /**
+     * Creator batch runs: no `sql_query` (see `activeToolsForAgent`), so no schema or language ids
+     * either.
+     */
+    batch?: boolean;
+    /** A focused Word Creator chat's lesson, with its words and dictionary candidates. */
+    focusLesson?: FocusLessonContext | null;
+  } = {}
 ): InstructionSection[] {
   const database: InstructionSection = {
     id: 'database_schema',
@@ -65,6 +74,22 @@ export function agentInstructionSections(
         : [])
     ];
   }
+  // The lesson goes last: everything before it is the same for every Word Creator chat.
+  if (kind === 'word_creator') {
+    return [
+      { id: 'system_prompt', title: 'System prompt', content: WORD_CREATOR_SYSTEM_PROMPT },
+      ...(batch ? [] : [database, languages]),
+      ...(focusLesson
+        ? [
+            {
+              id: 'focus' as const,
+              title: 'Focused lesson',
+              content: focusLessonInstructions(focusLesson)
+            }
+          ]
+        : [])
+    ];
+  }
   return [
     { id: 'system_prompt', title: 'System prompt', content: GENERAL_SYSTEM_PROMPT },
     database,
@@ -78,9 +103,13 @@ export function agentInstructionSections(
  * guides. In a free chat each guide rides with the first mention of its script; a focused chat has
  * its script's guide among the instructions (see `systemStyleGuideScripts`).
  */
-export function agentContext(kind: AgentKind = 'general', focus: FocusContext | null = null) {
+export function agentContext(
+  kind: AgentKind = 'general',
+  focus: FocusContext | null = null,
+  focusLesson: FocusLessonContext | null = null
+) {
   return {
-    sections: agentInstructionSections(kind, focus),
+    sections: agentInstructionSections(kind, focus, { focusLesson }),
     style_guides: kind === 'gesture_creator' ? styleGuideEntries() : []
   };
 }
@@ -99,9 +128,9 @@ const ANTHROPIC_BREAKPOINT = { anthropic: { cacheControl: { type: 'ephemeral' } 
  * One system message per section, in order. Vercel AI Gateway's `caching: 'auto'` caches up to
  * the end of each request (OpenAI and Google cache prefixes implicitly anyway), but Anthropic only
  * reuses a prefix that ends at a breakpoint. So in a focused chat the section before the focus
- * (its script's style guide) carries one Anthropic breakpoint: every chat focused on that script
- * (each batch run is a new focused chat) then reads the shared instructions and guide from the
- * cache instead of writing them again.
+ * (its script's style guide; in the Word Creator the last shared section) carries one Anthropic
+ * breakpoint: every chat focused on that script (each batch run is a new focused chat) then reads
+ * the shared instructions and guide from the cache instead of writing them again.
  */
 export function toSystemMessages(sections: InstructionSection[]): SystemModelMessage[] {
   return sections.map((section, index) =>

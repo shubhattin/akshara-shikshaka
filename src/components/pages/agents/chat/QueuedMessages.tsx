@@ -61,7 +61,7 @@ export function QueuedMessages({
       </p>
       <ol className="flex flex-col gap-0.5">
         {queue.map(({ id, message }) => {
-          const mentions = message.refs.map((ref) => ref.text).join(' ');
+          const mentions = [...message.refs, ...message.lessons].map((ref) => ref.text).join(' ');
           const files = message.attachments.map((file) => file.name).join(', ');
           const images = message.images.map((image) => image.name).join(', ');
           return (

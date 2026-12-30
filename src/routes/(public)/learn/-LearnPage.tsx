@@ -27,6 +27,11 @@ import {
   CommandList
 } from '~/components/ui/command';
 import { cn } from '~/lib/utils';
+import {
+  highlightAksharaClusters,
+  transliterateWordClusters,
+  type ShownWord
+} from '~/util/akshara_matcher';
 import Practice, { PracticeLoadingSkeleton } from '~/components/pages/practice/Practice';
 import { Provider as JotaiProvider, createStore } from 'jotai';
 import { MdArrowForward, MdRefresh, MdStop } from 'react-icons/md';
@@ -51,7 +56,7 @@ type Props = {
   saved_category_id?: number | null;
   saved_lesson_id?: number | null;
   init_lessons_list_transliterated?: text_lesson_type[];
-  init_words_transliterated?: string[];
+  init_words_transliterated?: ShownWord[];
   init_varna_transliterated?: string | null;
 };
 
@@ -693,7 +698,7 @@ const Lesson = ({
   prevStep: LessonStep | null;
   nextStep: LessonStep | null;
   scriptFontClass: string;
-  init_words_transliterated?: string[];
+  init_words_transliterated?: ShownWord[];
   init_varna_transliterated?: string | null;
 }) => {
   const scriptId = useAtomValue(selected_script_id_atom);
@@ -707,7 +712,7 @@ const Lesson = ({
     )
   );
   const lesson = lesson_info_q.data;
-  const [wordsTransliterated, setWordsTransliterated] = useState<string[]>(
+  const [wordsTransliterated, setWordsTransliterated] = useState<ShownWord[]>(
     init_words_transliterated ?? []
   );
   const [varnaTransliterated, setVarnaTransliterated] = useState<string | null>(
@@ -716,10 +721,14 @@ const Lesson = ({
   useEffect(() => {
     if (!lesson?.words || !scriptId) return;
     let cancelled = false;
-    void transliterate(
+    void transliterateWordClusters(
       lesson.words.map((w) => w.word),
-      get_script_from_id(lesson.base_word_script_id),
-      get_script_from_id(scriptId)
+      (texts) =>
+        transliterate(
+          texts,
+          get_script_from_id(lesson.base_word_script_id),
+          get_script_from_id(scriptId)
+        )
     ).then((transliterated_words) => {
       if (!cancelled) setWordsTransliterated(transliterated_words);
     });
@@ -902,8 +911,9 @@ const Lesson = ({
                     <div className="flex min-h-6.5 items-center justify-center gap-1.5">
                       <div className={cn('text-base font-semibold', scriptFontClass)}>
                         <HighlightVarnaInWord
-                          word={wordsTransliterated[idx] ?? w.word}
-                          varna={varnaTransliterated ?? lesson.text}
+                          word={w.word}
+                          varna={lesson.text}
+                          shown={wordsTransliterated[idx]}
                           style="text-amber-600 dark:text-amber-400"
                         />
                       </div>
@@ -911,7 +921,7 @@ const Lesson = ({
                         <button
                           type="button"
                           data-tour={idx === firstWordAudioIndex ? 'word-audio' : undefined}
-                          aria-label={`Play pronunciation of ${wordsTransliterated[idx] ?? w.word}`}
+                          aria-label={`Play pronunciation of ${wordsTransliterated[idx]?.word ?? w.word}`}
                           className={cn(
                             // the tap area reaches past the icon, but not onto the meaning below
                             'relative inline-flex size-6.5 shrink-0 items-center justify-center rounded-full transition-colors after:absolute after:-inset-x-2 after:-top-1.5 after:bottom-0',
@@ -931,7 +941,7 @@ const Lesson = ({
                     </div>
                     <WordInfoPopover
                       word={w.word}
-                      word_shown={wordsTransliterated[idx] ?? w.word}
+                      word_shown={wordsTransliterated[idx]?.word ?? w.word}
                       text_en={w.text_en}
                       image_url={imageKey && cloudfrontUrl ? `${cloudfrontUrl}/${imageKey}` : null}
                       script_font_class={scriptFontClass}
@@ -1075,22 +1085,24 @@ const Lesson = ({
   );
 };
 
+/** `word` and `varna` in the lesson's own script; `shown` is the word in the script on screen. */
 const HighlightVarnaInWord = ({
   word,
   style,
-  varna
+  varna,
+  shown
 }: {
   word: string;
   varna: string;
   style: string;
+  shown?: ShownWord;
 }) => {
-  const splits = word.split(varna);
+  const parts = highlightAksharaClusters(word, varna, shown);
   return (
     <>
-      {splits.map((split, index) => (
-        <span key={index}>
-          {split}
-          {index < splits.length - 1 && <span className={style}>{varna}</span>}
+      {parts.map((part, index) => (
+        <span key={index} className={part.highlighted ? style : undefined}>
+          {part.text}
         </span>
       ))}
     </>

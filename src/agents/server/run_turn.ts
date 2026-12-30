@@ -41,6 +41,10 @@ import { systemStyleGuideScripts } from '~/agents/prompts/instructions';
 import { createServerGestureHarness } from '~/agents/tools/gesture_creator_tools';
 import { focusedRefs, type FocusTarget } from '~/agents/focus';
 import { loadFocusContext } from '~/agents/server/focus';
+import { messageLessonRefs } from '~/agents/lesson_refs';
+import { recordChatLessonSeen } from '~/agents/server/chat_lessons';
+import { withServerLessonRefs } from '~/agents/server/lesson_refs';
+import { loadFocusLesson } from '~/agents/server/lessons';
 import { resolveSavedView } from '~/agents/server/saved_views';
 import { generateChatTitle } from '~/agents/server/chat_title';
 import { createReplyMeter } from '~/agents/server/cost';
@@ -173,6 +177,9 @@ export const startAgentTurn = Effect.fn('agents.start_turn')(function* (input: {
     chat.focus_gesture_id === null
       ? null
       : yield* loadFocusContext(chat.focus_gesture_id, chat.focus_font_family);
+  // Or on the words of its lesson only (read fresh, with the dictionary's candidates for it).
+  const focusLesson =
+    chat.focus_lesson_id === null ? null : yield* loadFocusLesson(chat.focus_lesson_id);
   // What the tools look traces up in: the stored history, then the new message too.
   let known: readonly AgentUIMessage[] = previous;
   const { agent, tools } = yield* createAgent(
@@ -181,7 +188,8 @@ export const startAgentTurn = Effect.fn('agents.start_turn')(function* (input: {
     () => known,
     focus,
     input.endAtProposal,
-    input.reuseBase
+    input.reuseBase,
+    { chatId: id, focusLesson }
   );
 
   const validatedIncoming = yield* Effect.tryPromise({
@@ -232,9 +240,14 @@ export const startAgentTurn = Effect.fn('agents.start_turn')(function* (input: {
   const replacedIds = previous.filter((message) => !kept.has(message.id)).map((m) => m.id);
   // A focused chat's instructions carry its script's style guide: mentions don't repeat it.
   const guidedByInstructions = systemStyleGuideScripts(chat.agent_kind, focus);
-  // Fill a new message's @ mentions from the database, never from the client.
-  const withRefs = withResolvedRefs(
+  // Fill a new message's mentions from the database, never from the client: lessons, gestures.
+  const withLessons = yield* withServerLessonRefs(
     validated.at(-1)!,
+    { kind: chat.agent_kind, focusLesson },
+    earlier
+  );
+  const withRefs = withResolvedRefs(
+    withLessons,
     yield* resolveGestureRefs(refs, chat.agent_kind, earlier, {
       inInstructions: guidedByInstructions,
       focusFont: focus?.gesture.font_family
@@ -292,6 +305,10 @@ export const startAgentTurn = Effect.fn('agents.start_turn')(function* (input: {
   // The message is accepted: its images are kept (no longer expire as unsent uploads), and every
   // image of the conversation is read for the model (same bytes each turn, so caching holds).
   yield* markImagesSent(incoming);
+  yield* recordChatLessonSeen(
+    id,
+    messageLessonRefs(incoming).map((ref) => ref.id)
+  );
   const imageBytes = yield* loadImageBytes(replyStart);
   // An image just confirmed in S3 that still can't be read is a passing failure: refuse the turn
   // (Retry works) rather than tell the model the image is gone.

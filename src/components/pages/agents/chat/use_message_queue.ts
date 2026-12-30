@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { ComposerMessage } from './ChatComposer';
+import type { ComposerMessage } from './composer_message';
 
 export type QueuedMessage = { id: string; message: ComposerMessage };
 

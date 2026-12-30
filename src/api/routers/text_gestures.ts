@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { Effect } from 'effect';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import {
   agent_chat_gestures,
   agent_chats,
@@ -34,6 +34,8 @@ import {
 } from '~/agents/server/batch_settle';
 import { selectImageKeys } from '~/agents/server/chat_store';
 import { deleteImagesQuietly } from '~/agents/server/image_attachments';
+import { savedStrokeCount } from '~/agents/server/stroke_count';
+import { MAX_BATCH_FONT_CHANGES } from '~/util/gesture_font_limits';
 
 type Gesture = z.infer<typeof GestureSchema>;
 
@@ -527,39 +529,174 @@ export const setCurrentGestureVariant = Effect.fn('setCurrentGestureVariant')(fu
   uuid: string;
   variantId: number | null;
 }) {
-  const { variantId } = input;
-  const outcome = yield* dbTransaction('set_current_gesture_variant', async (tx) => {
-    const gesture = await lockGesture(tx, { id: input.gestureId, uuid: input.uuid });
-    if (!gesture) return 'missing' as const;
-    const ofGesture = eq(text_gesture_variants.text_gesture_id, gesture.id);
-    if (variantId !== null) {
-      const [variant] = await tx
-        .select({ id: text_gesture_variants.id })
-        .from(text_gesture_variants)
-        .where(and(ofGesture, eq(text_gesture_variants.id, variantId)))
-        .limit(1);
-      if (!variant) return 'missing_variant' as const;
-    }
-    // cleared first: a unique index allows one current variant per gesture
-    await tx
-      .update(text_gesture_variants)
-      .set({ is_current: false })
-      .where(and(ofGesture, eq(text_gesture_variants.is_current, true)));
-    if (variantId !== null) {
-      await tx
-        .update(text_gesture_variants)
-        .set({ is_current: true })
-        .where(eq(text_gesture_variants.id, variantId));
-    }
-    await touchGesture(tx, gesture.id);
-    return 'set' as const;
+  const result = yield* batchSetCurrentGestureVariants({
+    updates: [input],
+    allowEmpty: true
   });
-  if (outcome === 'missing') return yield* Effect.fail(gestureNotFound());
-  if (outcome === 'missing_variant') return yield* Effect.fail(variantNotFound());
-
-  yield* refreshGestureCache({ id: input.gestureId, uuid: input.uuid });
-  return { currentVariantId: variantId };
+  if (!result.ok) {
+    return yield* Effect.fail(result.reason === 'missing' ? gestureNotFound() : variantNotFound());
+  }
+  return { currentVariantId: input.variantId };
 });
+
+type CurrentVariantUpdate = {
+  gestureId: number;
+  uuid: string;
+  /** Null makes the gesture a draft */
+  variantId: number | null;
+  /**
+   * The current variant the caller saw when staging; when set, another change saved meanwhile
+   * rejects the batch with `conflict` instead of silently overwriting it.
+   */
+  expectedCurrentVariantId?: number | null;
+};
+
+export type BatchCurrentRejectionReason =
+  | 'missing'
+  | 'missing_variant'
+  | 'conflict'
+  | 'empty_variant';
+
+export type BatchCurrentResult =
+  | { ok: true; updatedCount: number; skippedCount: number }
+  | { ok: false; reason: BatchCurrentRejectionReason; gestureIds: number[] };
+
+type BatchCurrentTxOutcome =
+  | { ok: true; changed: CurrentVariantUpdate[] }
+  | { ok: false; reason: BatchCurrentRejectionReason; gestureIds: number[] };
+
+/**
+ * Set the current font (or Draft) for many gestures at once: every change is made, or none when
+ * a gesture/variant is missing, changed elsewhere since staging, or empty without `allowEmpty`.
+ * Gestures that already have the wanted font are left alone.
+ */
+export const batchSetCurrentGestureVariants = Effect.fn('batchSetCurrentGestureVariants')(
+  function* (input: { updates: readonly CurrentVariantUpdate[]; allowEmpty?: boolean }) {
+    const allowEmpty = input.allowEmpty ?? false;
+    // locked in one order, so two batches (or a batch and a save) can't wait for each other
+    const updates = [...input.updates].sort((a, b) => a.gestureId - b.gestureId);
+    const gestureIds = updates.map((update) => update.gestureId);
+    if (new Set(gestureIds).size !== gestureIds.length) {
+      return yield* Effect.fail(
+        BadRequestError.make({ message: 'A gesture is listed more than once' })
+      );
+    }
+
+    const outcome = yield* dbTransaction(
+      'batch_set_current_gesture_variants',
+      async (tx): Promise<BatchCurrentTxOutcome> => {
+        const locked = await tx
+          .select({ id: text_gestures.id, uuid: text_gestures.uuid })
+          .from(text_gestures)
+          .where(inArray(text_gestures.id, gestureIds))
+          .orderBy(asc(text_gestures.id))
+          .for('no key update');
+        const uuids = new Map(locked.map((gesture) => [gesture.id, gesture.uuid.toLowerCase()]));
+        const missing = updates.filter(
+          (update) => uuids.get(update.gestureId) !== update.uuid.toLowerCase()
+        );
+        if (missing.length > 0) {
+          return { ok: false, reason: 'missing', gestureIds: missing.map((u) => u.gestureId) };
+        }
+
+        const variants = await tx
+          .select({
+            id: text_gesture_variants.id,
+            gesture_id: text_gesture_variants.text_gesture_id,
+            is_current: text_gesture_variants.is_current,
+            stroke_count: savedStrokeCount
+          })
+          .from(text_gesture_variants)
+          .where(inArray(text_gesture_variants.text_gesture_id, gestureIds));
+        const variantById = new Map(variants.map((v) => [v.id, v]));
+        const foreign = updates.filter(
+          ({ gestureId, variantId }) =>
+            variantId !== null && variantById.get(variantId)?.gesture_id !== gestureId
+        );
+        if (foreign.length > 0) {
+          return {
+            ok: false,
+            reason: 'missing_variant',
+            gestureIds: foreign.map((u) => u.gestureId)
+          };
+        }
+
+        const currentOf = new Map(
+          variants.filter((v) => v.is_current).map((v) => [v.gesture_id, v.id])
+        );
+        const conflicted = updates.filter(({ gestureId, variantId, expectedCurrentVariantId }) => {
+          if (expectedCurrentVariantId === undefined) return false;
+          const currentNow = currentOf.get(gestureId) ?? null;
+          return currentNow !== expectedCurrentVariantId && currentNow !== variantId;
+        });
+        if (conflicted.length > 0) {
+          return {
+            ok: false,
+            reason: 'conflict',
+            gestureIds: conflicted.map((u) => u.gestureId)
+          };
+        }
+
+        const changed = updates.filter(
+          ({ gestureId, variantId }) => (currentOf.get(gestureId) ?? null) !== variantId
+        );
+        if (changed.length === 0) return { ok: true, changed };
+
+        if (!allowEmpty) {
+          const emptyTargets = changed.filter(
+            ({ variantId }) =>
+              variantId !== null && (variantById.get(variantId)?.stroke_count ?? 0) === 0
+          );
+          if (emptyTargets.length > 0) {
+            return {
+              ok: false,
+              reason: 'empty_variant',
+              gestureIds: emptyTargets.map((u) => u.gestureId)
+            };
+          }
+        }
+
+        const changedIds = changed.map((update) => update.gestureId);
+        // cleared first: a unique index allows one current variant per gesture
+        await tx
+          .update(text_gesture_variants)
+          .set({ is_current: false })
+          .where(
+            and(
+              inArray(text_gesture_variants.text_gesture_id, changedIds),
+              eq(text_gesture_variants.is_current, true)
+            )
+          );
+        const currentIds = changed.flatMap(({ variantId }) =>
+          variantId === null ? [] : [variantId]
+        );
+        if (currentIds.length > 0) {
+          await tx
+            .update(text_gesture_variants)
+            .set({ is_current: true })
+            .where(inArray(text_gesture_variants.id, currentIds));
+        }
+        await tx
+          .update(text_gestures)
+          .set({ updated_at: new Date() })
+          .where(inArray(text_gestures.id, changedIds));
+        return { ok: true, changed };
+      }
+    );
+    if (!outcome.ok) return outcome satisfies BatchCurrentResult;
+
+    yield* Effect.forEach(
+      outcome.changed,
+      ({ gestureId, uuid }) => refreshGestureCache({ id: gestureId, uuid }),
+      { concurrency: 6, discard: true }
+    );
+    return {
+      ok: true,
+      updatedCount: outcome.changed.length,
+      skippedCount: updates.length - outcome.changed.length
+    } satisfies BatchCurrentResult;
+  }
+);
 
 export const deleteTextGestureData = Effect.fn('deleteTextGestureData')(function* (input: {
   id: number;
@@ -715,6 +852,25 @@ const set_current_gesture_variant_route = protectedAdminProcedure
   .input(z.object({ gestureId: z.int(), uuid: z.uuid(), variantId: z.int().nullable() }))
   .mutation(async ({ input }) => runTrpcEffect(setCurrentGestureVariant(input)));
 
+const batch_set_current_variants_route = protectedAdminProcedure
+  .input(
+    z.object({
+      updates: z
+        .array(
+          z.object({
+            gestureId: z.int().positive(),
+            uuid: z.uuid(),
+            variantId: z.int().positive().nullable(),
+            expectedCurrentVariantId: z.int().positive().nullable().optional()
+          })
+        )
+        .min(1)
+        .max(MAX_BATCH_FONT_CHANGES),
+      allowEmpty: z.boolean().default(false)
+    })
+  )
+  .mutation(async ({ input }) => runTrpcEffect(batchSetCurrentGestureVariants(input)));
+
 const delete_text_gesture_data_route = protectedAdminProcedure
   .input(z.object({ id: z.number(), uuid: z.uuid(), script_id: z.int() }))
   .mutation(async ({ input }) => runTrpcEffect(deleteTextGestureData(input)));
@@ -793,6 +949,7 @@ export const text_gestures_router = t.router({
   add_gesture_variant: add_gesture_variant_route,
   delete_gesture_variant: delete_gesture_variant_route,
   set_current_gesture_variant: set_current_gesture_variant_route,
+  batch_set_current_variants: batch_set_current_variants_route,
   delete_text_gesture_data: delete_text_gesture_data_route,
   categories: gesture_categories_router,
   get_text_gesture_data: get_text_gesture_data_route,

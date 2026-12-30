@@ -8,7 +8,7 @@ import { AgentChat } from './chat/AgentChat';
 
 type ChatViewProps = Pick<
   ComponentProps<typeof AgentChat>,
-  'variant' | 'headerStart' | 'onGestureSaved'
+  'variant' | 'headerStart' | 'onGestureSaved' | 'lessonEditor'
 >;
 
 /** A stored chat, loaded and kept in sync: on its own page, or in the editor's agent panel. */

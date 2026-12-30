@@ -2,6 +2,22 @@ import { createContext, useContext, type ReactNode } from 'react';
 import type { AgentKind } from '~/agents/agent_kinds';
 import type { DraftEditData, SavedViewData } from '~/agents/gesture_creator/schemas';
 
+/**
+ * The lesson editor a chat panel sits beside, for applying proposed words without the two getting
+ * in each other's way.
+ */
+export type LessonEditorLink = {
+  lessonId: number;
+  /** The newest lesson revision the editor knows of (loaded, saved, or applied from the panel) */
+  expectedRevision: number;
+  /** Whether the editor beside this panel currently has unsaved manual edits */
+  isDirty: () => boolean;
+  /** Words were saved to the lesson, now at `revision` */
+  onWordsApplied: (saved: { lessonId: number; revision: number }) => void;
+  /** Read the lesson again (it was changed elsewhere); unsaved edits in the editor stay */
+  onReloadLesson: () => Promise<void>;
+};
+
 /** What message parts need to know about the chat they sit in (proposal cards, harness steps). */
 export type AgentChatContextValue = {
   chatId: string;
@@ -18,6 +34,8 @@ export type AgentChatContextValue = {
   sendSavedView: (view: SavedViewData, note: string) => void;
   /** A proposal from this chat was saved to its gesture (the editor's panel reloads the editor). */
   onGestureSaved?: (gestureId: number) => void;
+  /** Only in the lesson editor's panel */
+  lessonEditor?: LessonEditorLink;
 };
 
 const AgentChatContext = createContext<AgentChatContextValue | null>(null);

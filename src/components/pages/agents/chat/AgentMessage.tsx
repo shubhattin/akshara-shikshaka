@@ -2,6 +2,7 @@ import { Fragment } from 'react';
 import { isToolUIPart } from 'ai';
 import { BotIcon } from 'lucide-react';
 import { mentionToken, messageGestureRefs } from '~/agents/gesture_refs';
+import { lessonMentionToken, messageLessonRefs } from '~/agents/lesson_refs';
 import { messageImageAttachments } from '~/agents/image_attachments';
 import { messageTextAttachments } from '~/agents/text_attachments';
 import type { AgentUIMessage } from '~/agents/ui_message';
@@ -17,10 +18,13 @@ import { NoteSuggestionCard } from '../gesture/NoteSuggestionCard';
 import { SentSavedView } from '../gesture/SavedViewDialog';
 import { GestureProposalCard } from '../gesture/GestureProposalCard';
 import { GestureRefChips } from '../mentions/GestureRefChips';
+import { LessonRefChips } from '../mentions/LessonRefChips';
+import { FindDictWordsStep, LookupDictWordStep, ProposeWordsStep } from '../tools/DictToolSteps';
 import { InspectGlyphStep, TraceStrokesStep } from '../tools/GlyphToolSteps';
 import { ReasoningStep } from '../tools/ReasoningStep';
 import { SqlQueryStep } from '../tools/SqlQueryStep';
 import { WebSearchStep } from '../tools/WebSearchStep';
+import { WordProposalCard } from '../word/WordProposalCard';
 import { AgentMarkdown } from './AgentMarkdown';
 import { CopyReplyButton, ReplyCost } from './ChatCost';
 import { useAgentChatContext } from './agent_chat_context';
@@ -38,6 +42,12 @@ function StepRow({ part, streaming }: { part: StepPart; streaming: boolean }) {
       return <InspectGlyphStep part={part} streaming={streaming} />;
     case 'tool-trace_strokes':
       return <TraceStrokesStep part={part} streaming={streaming} />;
+    case 'tool-find_dict_words':
+      return <FindDictWordsStep part={part} streaming={streaming} />;
+    case 'tool-lookup_dict_word':
+      return <LookupDictWordStep part={part} streaming={streaming} />;
+    case 'tool-propose_lesson_words':
+      return <ProposeWordsStep part={part} streaming={streaming} />;
   }
 }
 
@@ -52,7 +62,7 @@ export function ThinkingLine() {
   );
 }
 
-/** Message text with each mentioned gesture's `@akṣara#id` highlighted. */
+/** Message text with the token of each mentioned gesture and lesson (`@akṣara#id`) highlighted. */
 function MentionText({ text, tokens }: { text: string; tokens: string[] }) {
   if (tokens.length === 0) return text;
   const escaped = tokens.map((token) => token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
@@ -94,6 +104,7 @@ function UserDraftEdit({ part }: { part: DraftEditPart }) {
 
 export function UserMessage({ message }: { message: AgentUIMessage }) {
   const refs = messageGestureRefs(message);
+  const lessons = messageLessonRefs(message);
   const attachments = messageTextAttachments(message);
   const images = messageImageAttachments(message);
   const text = messageText(message);
@@ -104,9 +115,10 @@ export function UserMessage({ message }: { message: AgentUIMessage }) {
   return (
     <Message align="end">
       <MessageContent className="w-full items-end gap-1.5">
-        {refs.length > 0 || attachments.length > 0 || images.length > 0 ? (
+        {refs.length + lessons.length + attachments.length + images.length > 0 ? (
           <div className="flex flex-wrap justify-end gap-1.5">
             <GestureRefChips refs={refs} className="justify-end" />
+            <LessonRefChips refs={lessons} className="justify-end" />
             <ImageAttachmentChips images={sentImageChips(images)} className="justify-end" />
             <TextAttachmentChips attachments={attachments} className="justify-end" />
           </div>
@@ -116,7 +128,10 @@ export function UserMessage({ message }: { message: AgentUIMessage }) {
         {text.trim() ? (
           <Bubble align="end" variant="muted">
             <BubbleContent className="whitespace-pre-wrap">
-              <MentionText text={text} tokens={refs.map(mentionToken)} />
+              <MentionText
+                text={text}
+                tokens={[...refs.map(mentionToken), ...lessons.map(lessonMentionToken)]}
+              />
             </BubbleContent>
           </Bubble>
         ) : null}
@@ -176,6 +191,8 @@ export function AssistantMessage({
               );
             case 'note':
               return <NoteSuggestionCard key={group.key} part={group.part} />;
+            case 'words':
+              return <WordProposalCard key={group.part.toolCallId} part={group.part} />;
           }
         })}
         {waiting ? <ThinkingLine /> : null}

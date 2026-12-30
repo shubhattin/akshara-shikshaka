@@ -151,9 +151,11 @@ export const text_lessons = pgTable(
     audio_id: integer().references(() => audio_assets.id, { onDelete: 'set null' }),
     // optional audio for the lesson, eg :- when no words for the "text",
     category_id: integer().references(() => lesson_categories.id, { onDelete: 'set null' }),
-    order: smallint()
+    order: smallint(),
     // order is "nullable" for text lessons
     // and should be handled accordingly in the UI and backend
+    /** Bumped on every save of its words / audio; savers pass the revision they saw (see `updateTextLesson`). */
+    revision: integer().notNull().default(1)
   },
   (table) => [
     index('text_lessons_text_key_idx').on(table.text_key),
@@ -338,6 +340,11 @@ export const agent_chats = pgTable(
     focus_gesture_id: integer().references(() => text_gestures.id, { onDelete: 'cascade' }),
     /** The font of the focused gesture the chat works on (its variant may not exist yet). */
     focus_font_family: text().$type<FontFamily>(),
+    /**
+     * A focused chat works on the words of this one lesson only (Word Creator); fixed when the
+     * chat is created. Null for free chats.
+     */
+    focus_lesson_id: integer().references(() => text_lessons.id, { onDelete: 'cascade' }),
     title: text().notNull().default(''),
     /** Better Auth user id of the admin who started the chat. */
     user_id: text().notNull(),
@@ -357,6 +364,7 @@ export const agent_chats = pgTable(
   (table) => [
     index('agent_chats_updated_at_idx').on(table.updated_at),
     index('agent_chats_focus_gesture_id_idx').on(table.focus_gesture_id),
+    index('agent_chats_focus_lesson_id_idx').on(table.focus_lesson_id),
     check(
       'agent_chats_focus_only_creator',
       sql`${table.focus_gesture_id} is null or ${table.agent_kind} = 'gesture_creator'`
@@ -364,6 +372,14 @@ export const agent_chats = pgTable(
     check(
       'agent_chats_focus_font_requires_gesture',
       sql`${table.focus_font_family} is null or ${table.focus_gesture_id} is not null`
+    ),
+    check(
+      'agent_chats_focus_lesson_only_word_creator',
+      sql`${table.focus_lesson_id} is null or ${table.agent_kind} = 'word_creator'`
+    ),
+    check(
+      'agent_chats_at_most_one_focus',
+      sql`${table.focus_gesture_id} is null or ${table.focus_lesson_id} is null`
     )
   ]
 );
@@ -407,6 +423,26 @@ export const agent_chat_gestures = pgTable(
   (table) => [
     primaryKey({ columns: [table.chat_id, table.text_gesture_id] }),
     index('agent_chat_gestures_gesture_idx').on(table.text_gesture_id)
+  ]
+);
+
+/** Every lesson a chat mentioned or proposed words for (free and focused chats alike). */
+export const agent_chat_lessons = pgTable(
+  'agent_chat_lessons',
+  {
+    chat_id: text()
+      .notNull()
+      .references(() => agent_chats.id, { onDelete: 'cascade' }),
+    text_lesson_id: integer()
+      .notNull()
+      .references(() => text_lessons.id, { onDelete: 'cascade' }),
+    first_seen_at: timestamp({ withTimezone: true }).notNull().defaultNow(),
+    last_proposal_at: timestamp({ withTimezone: true }),
+    applied_at: timestamp({ withTimezone: true })
+  },
+  (table) => [
+    primaryKey({ columns: [table.chat_id, table.text_lesson_id] }),
+    index('agent_chat_lessons_lesson_idx').on(table.text_lesson_id)
   ]
 );
 
@@ -536,6 +572,7 @@ export const lessonCategoriesRelations = relations(lesson_categories, ({ many })
 export const textLessonsRelations = relations(text_lessons, ({ many, one }) => ({
   gestures: many(lesson_gestures), // via join table
   words: many(text_lesson_words),
+  chats: many(agent_chat_lessons),
   optional_audio: one(audio_assets, {
     fields: [text_lessons.audio_id],
     references: [audio_assets.id]
@@ -594,9 +631,14 @@ export const userGestureRecordingVectorsRelations = relations(
 export const agentChatsRelations = relations(agent_chats, ({ many, one }) => ({
   messages: many(agent_messages),
   gestures: many(agent_chat_gestures),
+  lessons: many(agent_chat_lessons),
   focus_gesture: one(text_gestures, {
     fields: [agent_chats.focus_gesture_id],
     references: [text_gestures.id]
+  }),
+  focus_lesson: one(text_lessons, {
+    fields: [agent_chats.focus_lesson_id],
+    references: [text_lessons.id]
   })
 }));
 
@@ -608,6 +650,17 @@ export const agentChatGesturesRelations = relations(agent_chat_gestures, ({ one 
   gesture: one(text_gestures, {
     fields: [agent_chat_gestures.text_gesture_id],
     references: [text_gestures.id]
+  })
+}));
+
+export const agentChatLessonsRelations = relations(agent_chat_lessons, ({ one }) => ({
+  chat: one(agent_chats, {
+    fields: [agent_chat_lessons.chat_id],
+    references: [agent_chats.id]
+  }),
+  lesson: one(text_lessons, {
+    fields: [agent_chat_lessons.text_lesson_id],
+    references: [text_lessons.id]
   })
 }));
 

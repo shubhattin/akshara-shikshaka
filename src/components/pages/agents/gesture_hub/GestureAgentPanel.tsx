@@ -37,7 +37,7 @@ function NewFocusedChat({
   return (
     <ChatComposer
       busy={pending}
-      mentions={false}
+      mentions="none"
       onSend={(message) =>
         start({
           agentKind: 'gesture_creator',

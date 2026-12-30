@@ -1,7 +1,5 @@
-import { createFileRoute, Link, notFound } from '@tanstack/react-router';
-import { Provider as JotaiProvider } from 'jotai';
-import { IoMdArrowRoundBack } from 'react-icons/io';
-import TextLessonAddEdit from '~/components/pages/lesson_add_edit/TextLessonAddEdit';
+import { createFileRoute, notFound } from '@tanstack/react-router';
+import type { LessonPanelView } from '~/components/pages/agents/lesson_hub/LessonAgentPanel';
 import { routeHeadFromPageMeta } from '~/components/tags/getPageMetaTags';
 import { z } from 'zod';
 import { createServerFn } from '@tanstack/react-start';
@@ -9,6 +7,7 @@ import { adminServerFnMiddleware } from '@/lib/adminServerFn';
 import { Effect } from 'effect';
 import { dbRun } from '~/effect/database';
 import { runLoaderEffect } from '~/effect/run';
+import LessonEditClient from './-LessonEditClient';
 
 const getTextLessonForEdit = Effect.fn('getTextLessonForEdit')(function* (id: number) {
   return yield* dbRun('get_text_lesson_for_edit', async (db) =>
@@ -23,7 +22,8 @@ const getTextLessonForEdit = Effect.fn('getTextLessonForEdit')(function* (id: nu
         base_word_script_id: true,
         order: true,
         category_id: true,
-        audio_id: true
+        audio_id: true,
+        revision: true
       },
       orderBy: (tbl, { asc }) => [asc(tbl.text)],
       with: {
@@ -56,7 +56,7 @@ const getTextLessonForEdit = Effect.fn('getTextLessonForEdit')(function* (id: nu
             audio_id: true,
             order: true
           },
-          orderBy: (tbl, { asc }) => [asc(tbl.order)]
+          orderBy: (tbl, { asc }) => [asc(tbl.order), asc(tbl.id)]
         }
       }
     })
@@ -79,12 +79,29 @@ const loader$ = createServerFn({ method: 'GET' })
     )
   );
 
+const AGENT_VIEW = /^(list|chat:[\w-]{1,64})$/;
+
+const isAgentView = (value: string): value is LessonPanelView => AGENT_VIEW.test(value);
+
+type EditSearch = {
+  /** The Word Creator beside the editor: list | chat:<id> */
+  agent?: LessonPanelView;
+};
+
+const parseEditSearch = (search: { agent?: unknown }): EditSearch => {
+  const agent = String(search.agent);
+  return { agent: isAgentView(agent) ? agent : undefined };
+};
+
 export const Route = createFileRoute('/(auth)/_auth/lessons/edit/$id')({
+  validateSearch: parseEditSearch,
   loader: async ({ params }) => {
     const { text_lesson_info } = await loader$({ data: { rawId: params.id } });
     if (!text_lesson_info) throw notFound();
     return { text_lesson_info };
   },
+  // never open the editor on what the loader returned on an earlier visit, before the last save
+  gcTime: 0,
   head: ({ loaderData }) =>
     routeHeadFromPageMeta({
       title: loaderData?.text_lesson_info
@@ -99,34 +116,7 @@ export const Route = createFileRoute('/(auth)/_auth/lessons/edit/$id')({
 
 function LessonsEditRoute() {
   const { text_lesson_info } = Route.useLoaderData();
-  const id = text_lesson_info.id;
+  const { agent } = Route.useSearch();
 
-  return (
-    <div className="pb-28">
-      <div className="my-2 mb-4 px-2">
-        <Link to="/lessons" className="flex items-center gap-1 text-lg font-semibold">
-          <IoMdArrowRoundBack className="inline-block text-xl" />
-          Text Lesson List
-        </Link>
-      </div>
-      <JotaiProvider key={`edit-lesson-${id}`}>
-        <TextLessonAddEdit
-          gestures_list={text_lesson_info.gestures.map((g) => g.text_gesture)}
-          words={text_lesson_info.words}
-          text_lesson_info={{
-            text_key: text_lesson_info.text_key,
-            base_word_script_id: text_lesson_info.base_word_script_id,
-            lang_id: text_lesson_info.lang_id,
-            text: text_lesson_info.text,
-            id: text_lesson_info.id,
-            uuid: text_lesson_info.uuid,
-            order: text_lesson_info.order,
-            category_id: text_lesson_info.category_id,
-            audio_id: text_lesson_info.audio_id,
-            category: text_lesson_info.category
-          }}
-        />
-      </JotaiProvider>
-    </div>
-  );
+  return <LessonEditClient key={text_lesson_info.id} lesson={text_lesson_info} agent={agent} />;
 }

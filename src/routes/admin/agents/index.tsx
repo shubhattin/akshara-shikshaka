@@ -5,10 +5,13 @@ import { parseInteger } from '~/lib/parse_integer';
 type NewChatSearch = {
   /** Start a chat focused on this gesture (from its hub or the editor) */
   focus?: number;
+  /** Start a Word Creator chat focused on this lesson */
+  focusLesson?: number;
 };
 
-const parseNewChatSearch = (search: { focus?: unknown }): NewChatSearch => ({
-  focus: parseInteger(search.focus, 1)
+const parseNewChatSearch = (search: { focus?: unknown; focusLesson?: unknown }): NewChatSearch => ({
+  focus: parseInteger(search.focus, 1),
+  focusLesson: parseInteger(search.focusLesson, 1)
 });
 
 export const Route = createFileRoute('/admin/agents/')({
@@ -17,6 +20,12 @@ export const Route = createFileRoute('/admin/agents/')({
 });
 
 function RouteComponent() {
-  const { focus } = Route.useSearch();
-  return <NewChatPanel key={focus ?? 'free'} initialFocusId={focus} />;
+  const { focus, focusLesson } = Route.useSearch();
+  return (
+    <NewChatPanel
+      key={`${focus ?? ''}:${focusLesson ?? ''}`}
+      initialFocusId={focus}
+      initialFocusLessonId={focusLesson}
+    />
+  );
 }

@@ -1,4 +1,4 @@
-import type { ComposerMessage } from './chat/ChatComposer';
+import type { ComposerMessage } from './chat/composer_message';
 
 /**
  * The first message of a chat started from the New chat screen. The chat is created first,
@@ -14,11 +14,12 @@ function readStored(chatId: string): ComposerMessage | undefined {
   try {
     const raw = sessionStorage.getItem(storageKey(chatId));
     if (raw === null) return undefined;
-    // SAFETY: written by setPendingMessage below in this tab (older tabs stored no attachments or images).
+    // SAFETY: written by setPendingMessage below in this tab (older tabs stored no lessons, attachments or images).
     const message = JSON.parse(raw) as Partial<ComposerMessage>;
     return {
       text: message.text ?? '',
       refs: message.refs ?? [],
+      lessons: message.lessons ?? [],
       attachments: message.attachments ?? [],
       images: message.images ?? []
     };

@@ -7,11 +7,12 @@ import {
   type ReactNode,
   type Ref
 } from 'react';
-import { ArrowUpIcon, AtSignIcon, ListPlusIcon, SquareIcon } from 'lucide-react';
+import { ArrowUpIcon, AtSignIcon, BookTextIcon, ListPlusIcon, SquareIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { validateMessageImages } from '~/agents/image_attachments';
+import { lessonMentionToken, MAX_LESSON_REFS } from '~/agents/lesson_refs';
 import { validateMessageAttachments } from '~/agents/text_attachments';
-import type { GestureRefData, ImageAttachmentData, TextAttachmentData } from '~/agents/ui_message';
+import type { GestureRefData, LessonRefData } from '~/agents/ui_message';
 import {
   InputGroup,
   InputGroupAddon,
@@ -43,40 +44,44 @@ import {
 import { useTextAttachments, type TextAttachments } from '../attachments/use_text_attachments';
 import { GestureMentionMenu } from '../mentions/GestureMentionMenu';
 import { GestureRefChips } from '../mentions/GestureRefChips';
+import { LessonMentionPopup } from '../mentions/LessonMentionPopup';
+import { LessonRefChips } from '../mentions/LessonRefChips';
 import { useGestureMentions } from '../mentions/use_gesture_mentions';
-
-export type ComposerMessage = {
-  text: string;
-  refs: GestureRefData[];
-  /** Text files (or large pastes) attached to the message */
-  attachments: TextAttachmentData[];
-  /** Uploaded images attached to the message (metadata only; the bytes are in S3) */
-  images: ImageAttachmentData[];
-};
+import { useLessonMentions } from '../mentions/use_lesson_mentions';
+import {
+  mentionsGestures,
+  mentionsLessons,
+  type ComposerMentions,
+  type ComposerMessage
+} from './composer_message';
 
 export type ComposerHandle = {
   /** Put a message back in the field (a queued message being edited), after any draft. */
   restore: (message: ComposerMessage) => void;
 };
 
-/** What the message carries besides its text: mentioned gestures, attached files and images. */
+/** What the message carries besides its text: mentions, attached files and images. */
 function ComposerChips({
   refs,
   onRemoveRef,
+  lessons,
+  onRemoveLesson,
   attach,
   images
 }: {
   refs: GestureRefData[];
   onRemoveRef: (ref: GestureRefData) => void;
+  lessons: LessonRefData[];
+  onRemoveLesson: (ref: LessonRefData) => void;
   attach: TextAttachments;
   images: ImageAttachments;
 }) {
-  if (refs.length === 0 && attach.attachments.length === 0 && images.images.length === 0) {
-    return null;
-  }
+  const count = refs.length + lessons.length + attach.attachments.length + images.images.length;
+  if (count === 0) return null;
   return (
     <InputGroupAddon align="block-start" className="cursor-default flex-wrap gap-1.5 px-3 pt-2.5">
       <GestureRefChips refs={refs} onRemove={onRemoveRef} />
+      <LessonRefChips refs={lessons} onRemove={onRemoveLesson} />
       <ImageAttachmentChips
         images={images.images.map((image) => ({ ...image, src: composerImageSrc(image) }))}
         onRemove={images.remove}
@@ -103,6 +108,7 @@ const hasSomethingToSend = (text: string, attach: TextAttachments, images: Image
 function composeMessage(input: {
   text: string;
   refs: GestureRefData[];
+  lessons: LessonRefData[];
   attach: TextAttachments;
   images: ImageAttachments;
   priorAttachmentChars?: number;
@@ -122,13 +128,85 @@ function composeMessage(input: {
     validateMessageAttachments(attachments, input.priorAttachmentChars) ??
     validateMessageImages(uploaded, input.priorImageCount);
   if (error) return { ok: false, error };
-  return { ok: true, message: { text, refs: input.refs, attachments, images: uploaded } };
+  const { refs, lessons } = input;
+  return { ok: true, message: { text, refs, lessons, attachments, images: uploaded } };
+}
+
+/** A round toolbar button that starts a mention. */
+function MentionButton({
+  label,
+  hint,
+  disabled,
+  onClick,
+  children
+}: {
+  label: string;
+  hint: string;
+  disabled?: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <InputGroupButton
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className="rounded-full text-foreground/80 hover:text-foreground"
+            aria-label={label}
+            disabled={disabled}
+            onClick={onClick}
+          />
+        }
+      >
+        {children}
+      </TooltipTrigger>
+      <TooltipContent>{hint}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** The toolbar's mention buttons; `@` types the first of them. */
+function MentionButtons({
+  kinds,
+  lessonsFull,
+  onGesture,
+  onLesson
+}: {
+  kinds: ComposerMentions;
+  /** The message mentions as many lessons as it may */
+  lessonsFull: boolean;
+  onGesture: () => void;
+  onLesson: () => void;
+}) {
+  const lessonHint = kinds === 'all' ? 'Mention a lesson' : 'Mention a lesson (@)';
+  return (
+    <>
+      {mentionsGestures(kinds) ? (
+        <MentionButton label="Mention a gesture" hint="Mention a gesture (@)" onClick={onGesture}>
+          <AtSignIcon />
+        </MentionButton>
+      ) : null}
+      {mentionsLessons(kinds) ? (
+        <MentionButton
+          label="Mention a lesson"
+          hint={lessonsFull ? `Up to ${MAX_LESSON_REFS} lessons per message` : lessonHint}
+          disabled={lessonsFull}
+          onClick={onLesson}
+        >
+          <BookTextIcon />
+        </MentionButton>
+      ) : null}
+    </>
+  );
 }
 
 /**
  * Message field: Enter sends, Shift+Enter adds a line, Stop while the agent replies.
  * With `canQueue`, sending while busy still goes through `onSend` (the chat queues it).
- * `@` mentions a gesture (any script), attaching it as context.
+ * `@` mentions a gesture (any script) or, in the Word Creator, a lesson, attaching it as context.
  * Text files and images attach with the paperclip, by drag-and-drop or by pasting them (a pasted
  * screenshot too); pasting more than `LARGE_PASTE_THRESHOLD` characters of text attaches it as a
  * file too (it can be put back). Images are resized and uploaded right away; sending waits.
@@ -144,7 +222,7 @@ export function ChatComposer({
   autoFocus,
   stopLabel = 'Stop',
   canQueue = false,
-  mentions: mentionsEnabled = true,
+  mentions: mentionKinds = 'gestures',
   attachments: attachmentsEnabled = true,
   priorAttachmentChars,
   priorImageCount,
@@ -159,8 +237,8 @@ export function ChatComposer({
   autoFocus?: boolean;
   stopLabel?: string;
   canQueue?: boolean;
-  /** `@` mentions of gestures (off in a focused chat, which has its one gesture) */
-  mentions?: boolean;
+  /** What can be mentioned (nothing in a focused chat, which has its one gesture or lesson) */
+  mentions?: ComposerMentions;
   /** Text file and image attachments (paperclip, drag-and-drop, file and large-text paste) */
   attachments?: boolean;
   /** Attached text the chat already carries (and its queue): counts towards the chat-wide cap */
@@ -173,11 +251,19 @@ export function ChatComposer({
   const formRef = useRef<HTMLFormElement>(null);
   const groupRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const lessons = useLessonMentions({
+    text,
+    setText,
+    textareaRef,
+    enabled: mentionsLessons(mentionKinds),
+    onAtSign: !mentionsGestures(mentionKinds)
+  });
   const mentions = useGestureMentions({
     text,
     setText,
     textareaRef,
-    enabled: mentionsEnabled
+    enabled: mentionsGestures(mentionKinds),
+    otherTokens: lessons.refs.map(lessonMentionToken)
   });
   const images = useImageAttachments({ enabled: attachmentsEnabled, priorCount: priorImageCount });
   const attach = useTextAttachments({
@@ -196,6 +282,7 @@ export function ChatComposer({
     const composed = composeMessage({
       text: messageText,
       refs: mentions.refs,
+      lessons: lessons.refs,
       attach,
       images,
       priorAttachmentChars,
@@ -210,6 +297,7 @@ export function ChatComposer({
     attach.clear();
     images.clear();
     mentions.clear();
+    lessons.clear();
     return true;
   };
 
@@ -267,6 +355,10 @@ export function ChatComposer({
         ...prev,
         ...message.refs.filter((item) => !prev.some((entry) => entry.id === item.id))
       ]);
+      lessons.setRefs((prev) => [
+        ...prev,
+        ...message.lessons.filter((item) => !prev.some((entry) => entry.id === item.id))
+      ]);
       attach.add(message.attachments);
       images.add(message.images);
       requestAnimationFrame(() => textareaRef.current?.focus());
@@ -293,6 +385,8 @@ export function ChatComposer({
         <ComposerChips
           refs={mentions.refs}
           onRemoveRef={mentions.removeRef}
+          lessons={lessons.refs}
+          onRemoveLesson={lessons.removeRef}
           attach={attach}
           images={images}
         />
@@ -309,6 +403,7 @@ export function ChatComposer({
           hidden={voiceActive}
           value={text}
           onChange={(event) => {
+            lessons.onTyped(event.currentTarget.value, event.currentTarget.selectionStart);
             setText(event.currentTarget.value);
             mentions.syncCaret(event.currentTarget);
           }}
@@ -342,25 +437,14 @@ export function ChatComposer({
             <VoiceMicButton status={voice.status} onStart={startVoice} className="ml-auto" />
           )}
           {voiceActive ? null : <AttachFileButton attach={attach} />}
-          {voiceActive ? null : mentionsEnabled ? (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <InputGroupButton
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    className="rounded-full text-foreground/80 hover:text-foreground"
-                    aria-label="Mention a gesture"
-                    onClick={mentions.startMention}
-                  />
-                }
-              >
-                <AtSignIcon />
-              </TooltipTrigger>
-              <TooltipContent>Mention a gesture (@)</TooltipContent>
-            </Tooltip>
-          ) : null}
+          {voiceActive ? null : (
+            <MentionButtons
+              kinds={mentionKinds}
+              lessonsFull={lessons.atLimit}
+              onGesture={mentions.startMention}
+              onLesson={lessons.startMention}
+            />
+          )}
           {queueing && !voiceActive ? (
             <Tooltip>
               <TooltipTrigger
@@ -407,6 +491,7 @@ export function ChatComposer({
         </InputGroupAddon>
       </InputGroup>
       <GestureMentionMenu anchor={groupRef} {...mentions.menu} />
+      <LessonMentionPopup anchor={groupRef} textareaRef={textareaRef} {...lessons.picker} />
     </form>
   );
 }

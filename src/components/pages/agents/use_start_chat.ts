@@ -5,7 +5,7 @@ import { useTRPC } from '~/api/client';
 import type { AgentKind } from '~/agents/agent_kinds';
 import type { AgentModelId } from '~/agents/models';
 import type { FontFamily } from '~/state/font_families';
-import type { ComposerMessage } from './chat/ChatComposer';
+import type { ComposerMessage } from './chat/composer_message';
 import { setPendingMessage } from './pending_message';
 
 export type StartChatInput = {
@@ -15,6 +15,8 @@ export type StartChatInput = {
   focusGestureId?: number;
   /** The font a focused chat draws; left out, the gesture's current one */
   focusFontFamily?: FontFamily;
+  /** A focused Word Creator chat on this lesson */
+  focusLessonId?: number;
   message: ComposerMessage;
 };
 
@@ -35,17 +37,24 @@ export function useStartChat(onCreated: (chatId: string) => void) {
             queryKey: trpc.agents.sidebar_gestures.queryKey()
           });
         }
+        if (chat.focus_lesson_id !== null) {
+          void queryClient.invalidateQueries({
+            queryKey: trpc.agents.list_lesson_chats.queryKey({ lesson_id: chat.focus_lesson_id })
+          });
+        }
         onCreated(chat.id);
       },
       onError: (error) => toast.error(error.message)
     })
   );
 
+  /** A focused chat's agent is the one that works on what it is focused on. */
   const start = ({
     agentKind,
     model,
     focusGestureId,
     focusFontFamily,
+    focusLessonId,
     message
   }: StartChatInput) => {
     const id = nanoid(16);
@@ -53,9 +62,15 @@ export function useStartChat(onCreated: (chatId: string) => void) {
     create_mut.mutate({
       id,
       model,
-      agent_kind: focusGestureId === undefined ? agentKind : 'gesture_creator',
+      agent_kind:
+        focusGestureId !== undefined
+          ? 'gesture_creator'
+          : focusLessonId !== undefined
+            ? 'word_creator'
+            : agentKind,
       focus_gesture_id: focusGestureId,
-      focus_font_family: focusGestureId === undefined ? undefined : focusFontFamily
+      focus_font_family: focusGestureId === undefined ? undefined : focusFontFamily,
+      focus_lesson_id: focusLessonId
     });
   };
 

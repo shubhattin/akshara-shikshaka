@@ -21,7 +21,7 @@ export const TABLE_NOTES = new Map<string, string>([
   ],
   [
     'text_lessons',
-    'A lesson for one akṣara/text in one language (lang_id); text is written in base_word_script_id. Optional audio and category; order = position inside its category'
+    'A lesson for one akṣara/text in one language (lang_id); text is written in base_word_script_id. Optional audio and category; order = position inside its category. revision = goes up by one every time its words or audio are saved'
   ],
   ['lesson_gestures', 'Lesson ↔ gesture links (lessons share the gestures of their text_key)'],
   [
@@ -51,11 +51,15 @@ export const TABLE_NOTES = new Map<string, string>([
   ],
   [
     'agent_chats',
-    'One admin agent chat. agent_kind = general | gesture_creator. focus_gesture_id = the one gesture a focused Gesture Creator chat works on (null for free chats), focus_font_family = in which font; batch runs are focused chats. Their messages (agent_messages) are not described here: do not query them'
+    'One admin agent chat. agent_kind = general | gesture_creator | word_creator. focus_gesture_id = the one gesture a focused Gesture Creator chat works on (null for free chats), focus_font_family = in which font; batch runs are focused chats. focus_lesson_id = the one lesson a focused Word Creator chat finds words for (null otherwise); a chat is focused on a gesture or a lesson, never both. Their messages (agent_messages) are not described here: do not query them'
   ],
   [
     'agent_chat_gestures',
     'Every gesture a chat mentioned or proposed. last_proposal_at = when the chat last proposed strokes for it; applied_at = when one of those proposals was saved to the gesture'
+  ],
+  [
+    'agent_chat_lessons',
+    'Every lesson a chat mentioned or proposed words for. last_proposal_at = when the chat last proposed words for it; applied_at = when one of those proposals was saved to the lesson'
   ],
   [
     'agent_batches',

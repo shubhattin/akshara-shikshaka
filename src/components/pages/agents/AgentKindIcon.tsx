@@ -9,13 +9,14 @@ const TILE = {
   lg: 'size-8 rounded-lg [&_svg]:size-4.5'
 } as const;
 
-/** Each agent's look: General stays neutral, the Gesture Creator gets a bright gradient tile. */
+/** Each agent's look: General stays neutral, the creators get bright gradient tiles. */
 const KIND_STYLE = {
   general: 'bg-muted text-muted-foreground ring-1 ring-border/70',
-  gesture_creator: 'bg-linear-to-br from-emerald-500 via-teal-500 to-sky-500 text-white shadow-sm'
+  gesture_creator: 'bg-linear-to-br from-emerald-500 via-teal-500 to-sky-500 text-white shadow-sm',
+  word_creator: 'bg-linear-to-br from-amber-500 via-orange-500 to-rose-500 text-white shadow-sm'
 } as const satisfies Record<AgentKind, string>;
 
-/** The agent's icon on a small tile, so the two agents are told apart at a glance. */
+/** The agent's icon on a small tile, so the agents are told apart at a glance. */
 export function AgentKindIcon({
   kind,
   size = 'sm',

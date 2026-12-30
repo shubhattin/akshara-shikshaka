@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { activeToolsForAgent, proposedGesture, type AgentTools } from './create_agent';
+import {
+  activeToolsForAgent,
+  proposedGesture,
+  proposedWords,
+  type AgentTools
+} from './create_agent';
 
 const steps = (...results: { toolName: string; output: unknown }[][]) =>
   results.map((toolResults) => ({ toolResults }));
@@ -37,6 +42,28 @@ describe('proposedGesture', () => {
   });
 });
 
+describe('proposedWords', () => {
+  const proposal = (ok: boolean) => ({ toolName: 'propose_lesson_words', output: { ok } });
+
+  it('stops once a list is accepted, not when it is refused', () => {
+    expect(proposedWords({ steps: steps([proposal(true)]) })).toBe(true);
+    expect(proposedWords({ steps: steps([proposal(false)]) })).toBe(false);
+    expect(proposedWords({ steps: steps([proposal(false)], [proposal(true)]) })).toBe(true);
+  });
+
+  it('looks at its own tool in the latest step only', () => {
+    expect(proposedWords({ steps: steps() })).toBe(false);
+    expect(
+      proposedWords({ steps: steps([{ toolName: 'propose_gesture', output: { ok: true } }]) })
+    ).toBe(false);
+    expect(
+      proposedWords({
+        steps: steps([proposal(true)], [{ toolName: 'lookup_dict_word', output: { errors: [] } }])
+      })
+    ).toBe(false);
+  });
+});
+
 describe('activeToolsForAgent', () => {
   const allTools: AgentTools = {
     sql_query: undefined,
@@ -61,6 +88,26 @@ describe('activeToolsForAgent', () => {
       'inspect_glyph',
       'trace_strokes',
       'propose_gesture'
+    ]);
+  });
+
+  const wordTools: AgentTools = {
+    sql_query: undefined,
+    web_search: undefined,
+    find_dict_words: undefined,
+    lookup_dict_word: undefined,
+    propose_lesson_words: undefined
+  };
+
+  it('leaves every tool active in interactive Word Creator chats', () => {
+    expect(activeToolsForAgent(wordTools, 'word_creator', false)).toBeUndefined();
+  });
+
+  it('keeps only the dictionary and the proposal in Word Creator batch runs', () => {
+    expect(activeToolsForAgent(wordTools, 'word_creator', true)).toEqual([
+      'find_dict_words',
+      'lookup_dict_word',
+      'propose_lesson_words'
     ]);
   });
 });

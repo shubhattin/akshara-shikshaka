@@ -7,6 +7,7 @@ import { AiProvider } from './ai';
 import { ImageProcessor } from './image';
 import { BackgroundWork } from './background';
 import { QStashPublisher } from './qstash';
+import { DictClient } from './dict';
 
 const InfrastructureLayer = Layer.mergeAll(ImageProcessor.Live, BackgroundWork.Live);
 
@@ -17,7 +18,8 @@ const ConfigDependentLayer = Layer.mergeAll(
   RedisClient.Live,
   ObjectStorage.Live,
   AiProvider.Live,
-  QStashPublisher.Live
+  QStashPublisher.Live,
+  DictClient.Live.pipe(Layer.provide(RedisClient.Live))
 ).pipe(Layer.provide(AppConfig.Live));
 
 // the layers are cached and so do not run on every call to the effect

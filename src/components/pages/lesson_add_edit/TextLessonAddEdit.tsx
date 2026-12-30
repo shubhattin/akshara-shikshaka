@@ -7,6 +7,7 @@ import { MdClose, MdDeleteOutline, MdDragHandle, MdEdit } from 'react-icons/md';
 import { RiImageAddLine } from 'react-icons/ri';
 import { BookOpenText } from 'lucide-react';
 import { dictionarySearchUrl } from '~/util/dictionary_link';
+import { LESSON_WORD_MEANING_MAX_LENGTH } from '~/util/lesson_word_limits';
 import { toast } from 'sonner';
 import { useTRPC } from '~/api/client';
 import {
@@ -54,11 +55,15 @@ import {
   audio_id_optional_atom,
   base_word_script_id_atom,
   lang_id_atom,
+  newLessonWord,
+  revision_atom,
   text_atom,
   text_key_atom,
+  withWordKeys,
   words_atom,
   type audio_type,
   type image_type,
+  type saved_text_lesson_word_type,
   type text_lesson_info_type,
   type text_lesson_word_type
 } from './lesson_add_edit_state';
@@ -84,6 +89,7 @@ import { Link, useNavigate } from '@tanstack/react-router';
 import {
   EditorHistoryProvider,
   useEditorHistoryActions,
+  useEditorHistoryState,
   useHistoryTextField
 } from '~/hooks/useEditorHistory';
 import { EditorActionDock } from '~/components/editor/EditorActionDock';
@@ -102,7 +108,13 @@ type CategoryInfo = {
 type Props = {
   text_lesson_info: text_lesson_info_type;
   gestures_list: gestures_list_type[];
-  words: text_lesson_word_type[];
+  words: saved_text_lesson_word_type[];
+  /** Whether there are unsaved edits, whenever that changes */
+  onDirtyChange?: (dirty: boolean) => void;
+  /** The words were saved, now at `revision` */
+  onSaved?: (revision: number) => void;
+  /** Agent chats on this lesson alone: they are deleted with it */
+  focusedChats?: number;
 };
 
 const LESSON_HISTORY_ATOMS = {
@@ -128,7 +140,7 @@ function lessonHistoryComparable(snapshot: {
     text: snapshot.text,
     text_key: snapshot.text_key,
     audio_id: snapshot.audio_id ?? null,
-    words: snapshot.words.map(({ id: _id, ...rest }) => rest)
+    words: snapshot.words.map(({ id: _id, key: _key, ...rest }) => rest)
   };
 }
 
@@ -139,7 +151,8 @@ export default function TextLessonAddEditComponent(props: Props) {
     [audio_id_optional_atom, props.text_lesson_info.audio_id],
     [text_atom, props.text_lesson_info.text],
     [text_key_atom, props.text_lesson_info.text_key],
-    [words_atom, props.words]
+    [words_atom, withWordKeys(props.words)],
+    [revision_atom, props.text_lesson_info.revision]
   ]);
 
   const [category, setCategory] = useState<CategoryInfo>(props.text_lesson_info.category ?? null);
@@ -154,10 +167,23 @@ export default function TextLessonAddEditComponent(props: Props) {
           onCategoryChanged={setCategory}
         />
         <LessonWords lesson_id={props.text_lesson_info.id} />
-        <SaveEditMode text_lesson_info={props.text_lesson_info} category={category} />
+        <SaveEditMode
+          text_lesson_info={props.text_lesson_info}
+          category={category}
+          onSaved={props.onSaved}
+          focusedChats={props.focusedChats ?? 0}
+        />
+        {props.onDirtyChange ? <ReportDirty onChange={props.onDirtyChange} /> : null}
       </div>
     </EditorHistoryProvider>
   );
+}
+
+/** Tells the page about unsaved edits (they are known only inside the history provider). */
+function ReportDirty({ onChange }: { onChange: (dirty: boolean) => void }) {
+  const { isDirty } = useEditorHistoryState();
+  useEffect(() => onChange(isDirty), [isDirty, onChange]);
+  return null;
 }
 
 const LessonInfo = ({
@@ -355,11 +381,8 @@ const LessonWords = ({ lesson_id }: { lesson_id: number }) => {
     const { active, over } = event;
     if (!over || active.id === over.id) return;
 
-    const activeOrder = parseInt(active.id.toString(), 10);
-    const overOrder = parseInt(over.id.toString(), 10);
-
-    const fromIndex = words.findIndex((w) => w.order === activeOrder);
-    const toIndex = words.findIndex((w) => w.order === overOrder);
+    const fromIndex = words.findIndex((w) => w.key === active.id);
+    const toIndex = words.findIndex((w) => w.key === over.id);
     if (fromIndex === -1 || toIndex === -1) return;
 
     const reordered = arrayMove(words, fromIndex, toIndex).map((w, idx) => ({
@@ -369,46 +392,33 @@ const LessonWords = ({ lesson_id }: { lesson_id: number }) => {
     setWords(reordered);
   };
 
-  const handleWordChange = (order: number, value: string) => {
-    setWords((prev) => prev.map((w) => (w.order === order ? { ...w, word: value } : w)));
+  const handleWordChange = (key: string, value: string) => {
+    setWords((prev) => prev.map((w) => (w.key === key ? { ...w, word: value } : w)));
   };
 
-  const handleTextEnChange = (order: number, value: string) => {
-    setWords((prev) => prev.map((w) => (w.order === order ? { ...w, text_en: value } : w)));
+  const handleTextEnChange = (key: string, value: string) => {
+    setWords((prev) => prev.map((w) => (w.key === key ? { ...w, text_en: value } : w)));
   };
 
-  const handleDelete = (order: number) => {
+  const handleDelete = (key: string) => {
     setWords((prev) =>
-      prev.filter((w) => w.order !== order).map((w, idx) => ({ ...w, order: idx + 1 }))
+      prev.filter((w) => w.key !== key).map((w, idx) => ({ ...w, order: idx + 1 }))
     );
   };
 
   const handleAddNew = () => {
-    setWords((prev) => [
-      ...prev,
-      // SAFETY: validated at boundary - type assertion is safe based on prior schema check.
-      {
-        word: '',
-        text_en: '',
-        order: prev.length + 1,
-        image_id: null,
-        audio_id: null
-      } as text_lesson_word_type
-    ]);
+    setWords((prev) => [...prev, newLessonWord(prev.length + 1)]);
   };
 
   return (
     <div className="space-y-3">
       {isClient ? (
         <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
-          <SortableContext
-            items={words.map((w) => w.order.toString())}
-            strategy={verticalListSortingStrategy}
-          >
+          <SortableContext items={words.map((w) => w.key)} strategy={verticalListSortingStrategy}>
             <div className="flex flex-col gap-2">
               {words.map((w) => (
                 <SortableWordItem
-                  key={w.order}
+                  key={w.key}
                   wordItem={w}
                   onChange={handleWordChange}
                   onTextEnChange={handleTextEnChange}
@@ -423,7 +433,7 @@ const LessonWords = ({ lesson_id }: { lesson_id: number }) => {
         <div className="flex flex-col gap-2">
           {words.map((w) => (
             <div
-              key={w.order}
+              key={w.key}
               className={cn('w-full rounded-md px-3 py-2', 'flex items-center gap-2')}
             >
               <div className="cursor-grab rounded p-1 hover:bg-muted">
@@ -448,9 +458,9 @@ const LessonWords = ({ lesson_id }: { lesson_id: number }) => {
 
 type SortableWordItemProps = {
   wordItem: text_lesson_word_type;
-  onChange: (order: number, value: string) => void;
-  onTextEnChange: (order: number, value: string) => void;
-  onDelete: (order: number) => void;
+  onChange: (key: string, value: string) => void;
+  onTextEnChange: (key: string, value: string) => void;
+  onDelete: (key: string) => void;
   lesson_id: number;
 };
 
@@ -468,7 +478,7 @@ function SortableWordItem({
   const textEnHistory = useHistoryTextField();
   const dictionary_url = dictionarySearchUrl(wordItem.word);
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
-    id: wordItem.order.toString()
+    id: wordItem.key
   });
 
   const [, setWords] = useAtom(words_atom);
@@ -513,7 +523,7 @@ function SortableWordItem({
   const onImageSelect = (image: image_type) => {
     setDeleteImageInfoStatus(false);
     setWords((prev) =>
-      prev.map((w) => (w.order === wordItem.order ? { ...w, image_id: image.id! } : w))
+      prev.map((w) => (w.key === wordItem.key ? { ...w, image_id: image.id! } : w))
     );
     setToSaveImageInfo(image);
     setImageDialogOpen(false);
@@ -521,30 +531,26 @@ function SortableWordItem({
 
   const onAudioSelect = (audio: audio_type) => {
     setWords((prev) =>
-      prev.map((w) => (w.order === wordItem.order ? { ...w, audio_id: audio.id! } : w))
+      prev.map((w) => (w.key === wordItem.key ? { ...w, audio_id: audio.id! } : w))
     );
     setToSaveAudioInfo(audio);
     setAudioDialogOpen(false);
   };
 
   const onRemoveImage = () => {
-    setWords((prev) =>
-      prev.map((w) => (w.order === wordItem.order ? { ...w, image_id: null } : w))
-    );
+    setWords((prev) => prev.map((w) => (w.key === wordItem.key ? { ...w, image_id: null } : w)));
     setDeleteImageInfoStatus(true);
   };
 
   const onRemoveAudio = () => {
-    setWords((prev) =>
-      prev.map((w) => (w.order === wordItem.order ? { ...w, audio_id: null } : w))
-    );
+    setWords((prev) => prev.map((w) => (w.key === wordItem.key ? { ...w, audio_id: null } : w)));
     setDeleteAudioInfoStatus(true);
   };
 
   const togglePlay = () => {
     const asset = audio_asset;
     if (!asset) return;
-    if (playingId === wordItem.order) {
+    if (playingId === asset.id) {
       if (audioRef.current) audioRef.current.pause();
       setPlayingId(null);
       return;
@@ -558,7 +564,7 @@ function SortableWordItem({
     audioRef.current = audio as any;
     audio.onended = () => setPlayingId(null);
     audio.play();
-    setPlayingId(wordItem.order);
+    setPlayingId(asset.id);
   };
 
   const ctx = useMemo(
@@ -581,9 +587,9 @@ function SortableWordItem({
       <Input
         value={wordItem.word}
         onFocus={wordHistory.onFocus}
-        onChange={(e) => onChange(wordItem.order, e.target.value)}
+        onChange={(e) => onChange(wordItem.key, e.target.value)}
         onBeforeInput={(e) =>
-          handleTypingBeforeInputEvent(ctx, e, (newValue) => onChange(wordItem.order, newValue))
+          handleTypingBeforeInputEvent(ctx, e, (newValue) => onChange(wordItem.key, newValue))
         }
         onBlur={() => {
           wordHistory.onBlur();
@@ -595,8 +601,9 @@ function SortableWordItem({
       <Input
         value={wordItem.text_en}
         onFocus={textEnHistory.onFocus}
-        onChange={(e) => onTextEnChange(wordItem.order, e.target.value)}
+        onChange={(e) => onTextEnChange(wordItem.key, e.target.value)}
         onBlur={textEnHistory.onBlur}
+        maxLength={LESSON_WORD_MEANING_MAX_LENGTH}
         placeholder="English meaning"
         aria-label={`English meaning of ${wordItem.word}`}
         className="w-40"
@@ -617,7 +624,7 @@ function SortableWordItem({
         size="sm"
         variant="ghost"
         className="h-6 w-6 p-0"
-        onClick={() => onDelete(wordItem.order)}
+        onClick={() => onDelete(wordItem.key)}
       >
         <MdDeleteOutline className="h-3 w-3" />
       </Button>
@@ -700,7 +707,7 @@ function SortableWordItem({
         {audio_asset && wordItem.word.trim().length > 0 && (
           <div className="flex items-center gap-2">
             <Button size="sm" variant="secondary" className="h-7 px-2 text-xs" onClick={togglePlay}>
-              {playingId === wordItem.order ? (
+              {playingId === audio_asset.id ? (
                 <span className="flex items-center gap-1">
                   <MdStop /> Stop
                 </span>
@@ -863,22 +870,40 @@ const CategoryChangeButton = ({
 
 const SaveEditMode = ({
   text_lesson_info,
-  category
+  category,
+  onSaved,
+  focusedChats
 }: {
   text_lesson_info: Props['text_lesson_info'];
   category: CategoryInfo;
+  onSaved: Props['onSaved'];
+  focusedChats: number;
 }) => {
   const trpc = useTRPC();
   const navigate = useNavigate();
   const { beginSave, markSaved } = useEditorHistoryActions();
   const lang_id = useAtomValue(lang_id_atom);
   const [words, setWords] = useAtom(words_atom);
+  const [revision, setRevision] = useAtom(revision_atom);
+  // latest id by word key: an undo past a save brings back words with none, or with an old one
+  const savedWordIds = useRef(new Map<string, number>());
+  const withSavedIds = (list: text_lesson_word_type[]) =>
+    list.map((w) => ({ ...w, id: savedWordIds.current.get(w.key) ?? w.id }));
   const audio_id_optional = useAtomValue(audio_id_optional_atom);
   const queryClient = useQueryClient();
 
   const update_text_data_mut = useMutation(
     trpc.text_lessons.update_text_lesson.mutationOptions({
       onError(error) {
+        if (error.data?.code === 'CONFLICT') {
+          toast.error('Lesson not saved', {
+            description: error.message,
+            duration: Infinity,
+            closeButton: true,
+            action: { label: 'Reload', onClick: () => window.location.reload() }
+          });
+          return;
+        }
         toast.error('Failed to Update Text Lesson ' + error.message);
       }
     })
@@ -910,73 +935,31 @@ const SaveEditMode = ({
       return;
     }
     beginSave();
-    const submittedWords = words;
+    const submittedWords = withSavedIds(words);
     update_text_data_mut.mutate(
       {
         lesson_info: {
           id: text_lesson_info.id,
           uuid: text_lesson_info.uuid,
-          audio_id: audio_id_optional ?? null
+          audio_id: audio_id_optional ?? null,
+          expected_revision: revision
         },
-        words: submittedWords
+        words: submittedWords.map(({ key: _key, ...word }) => word)
       },
       {
         onSuccess: (data) => {
           if (!data.updated) return;
 
-          const to_be_added_word_indexes = submittedWords
-            .map(
-              (w, idx) =>
-                /* SAFETY: validated at boundary - type assertion is safe based on prior schema check */ [
-                  w,
-                  idx
-                ] as [text_lesson_word_type, number]
-            )
-            .filter(([w]) => w.id === undefined || w.id === null)
-            .map(([_w, idx]) => idx);
-
-          if (to_be_added_word_indexes.length !== data.inserted_words_ids.length) {
-            toast.error('Failed to Add Text Lesson');
-            return;
-          }
-
-          if (to_be_added_word_indexes.length === 0) {
-            markSaved();
-            toast.success('Text Lesson Information Updated');
-            return;
-          }
-
-          const insertedIdByIndex = new Map(
-            to_be_added_word_indexes.map((idx, i) => [idx, data.inserted_words_ids[i]!])
-          );
-
-          let mergedWords = submittedWords.map((w, idx) => {
-            const insertedId = insertedIdByIndex.get(idx);
-            return insertedId !== undefined ? { ...w, id: insertedId } : w;
+          setRevision(data.revision);
+          // the server numbers the words in the order they were sent
+          submittedWords.forEach((w, idx) => {
+            const savedId = data.word_ids[idx];
+            if (savedId !== undefined) savedWordIds.current.set(w.key, savedId);
           });
-
-          setWords((prev) => {
-            if (prev.length === submittedWords.length) {
-              mergedWords = prev.map((w, idx) => {
-                const insertedId = insertedIdByIndex.get(idx);
-                return insertedId !== undefined ? { ...w, id: insertedId } : w;
-              });
-              return mergedWords;
-            }
-
-            const idByOrder = new Map(
-              // SAFETY: validated at boundary - type assertion is safe based on prior schema check.
-              mergedWords.filter((w) => w.id != null).map((w) => [w.order, w.id as number])
-            );
-            mergedWords = prev.map((w) => {
-              if (w.id != null) return w;
-              const insertedId = idByOrder.get(w.order);
-              return insertedId !== undefined ? { ...w, id: insertedId } : w;
-            });
-            return mergedWords;
-          });
-
-          markSaved({ words: mergedWords });
+          // edits made while saving stay, and unsaved
+          setWords(withSavedIds);
+          markSaved({ words: withSavedIds(submittedWords) });
+          onSaved?.(data.revision);
           toast.success('Text Lesson Information Updated');
         }
       }
@@ -1013,6 +996,9 @@ const SaveEditMode = ({
               <AlertDialogTitle>Sure to Delete</AlertDialogTitle>
               <AlertDialogDescription>
                 Are you sure to Delete this Text Lesson ?
+                {focusedChats > 0
+                  ? ` Its ${focusedChats === 1 ? 'agent chat is' : `${focusedChats} agent chats are`} deleted too.`
+                  : ''}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>

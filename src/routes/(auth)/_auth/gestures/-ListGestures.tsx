@@ -1,6 +1,7 @@
 'use client';
 import { Link } from '@tanstack/react-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { toast } from 'sonner';
 import { useTRPC } from '~/api/client';
 import { useCategorySearchParam } from '~/hooks/useCategorySearchParam';
 import {
@@ -32,7 +33,14 @@ import type { lesson_categories } from '~/db/schema';
 import type { InferSelectModel } from 'drizzle-orm';
 import { useHydrateAtoms } from 'jotai/react/utils';
 import { atom, useAtom } from 'jotai';
-import { ChevronsUpDown, DownloadIcon, SplineIcon, TypeIcon, type LucideIcon } from 'lucide-react';
+import {
+  ArrowLeftRightIcon,
+  ChevronsUpDown,
+  DownloadIcon,
+  SplineIcon,
+  TypeIcon,
+  type LucideIcon
+} from 'lucide-react';
 import {
   Command,
   CommandEmpty,
@@ -49,6 +57,14 @@ import { buttonVariants } from '~/components/ui/button';
 import { deferredComponent } from '~/lib/deferred_component';
 import { shortFontLabel } from '~/components/gesture/short_font_label';
 import {
+  DiscardStagedDialog,
+  type PendingSwitch
+} from '~/components/pages/gesture_fonts/DiscardStagedDialog';
+import { FONT_TOAST_POSITION, STAGING_TOAST_ID } from '~/components/pages/gesture_fonts/font_parts';
+import { droppedBySync, type FontItem } from '~/components/pages/gesture_fonts/font_staging';
+import { useFontStaging } from '~/components/pages/gesture_fonts/use_font_staging';
+import { useUnsavedChangesGuard } from '~/hooks/useUnsavedChangesGuard';
+import {
   GestureCard,
   GestureCardSkeleton,
   type CardLayers,
@@ -58,6 +74,13 @@ import {
 const GestureSheetDialog = deferredComponent(
   async () =>
     (await import('~/components/pages/gesture_sheet/GestureSheetDialog')).GestureSheetDialog
+);
+
+const FontWorkspace = deferredComponent(
+  async () => (await import('~/components/pages/gesture_fonts/FontWorkspace')).FontWorkspace
+);
+const FontStagingDock = deferredComponent(
+  async () => (await import('~/components/pages/gesture_fonts/FontStagingDock')).FontStagingDock
 );
 
 type CategoryModel = Pick<InferSelectModel<typeof lesson_categories>, 'id' | 'name' | 'order'>;
@@ -76,6 +99,8 @@ const script_id_atom = atom<number>(0);
 const lang_id_atom = atom<number>(0);
 /** The font variant the cards show, kept while editing gestures; null = each one's current font */
 const font_filter_atom = atom<FontFamily | null>(null);
+/** The list shows every font of its gestures, to change which one is current */
+const manage_fonts_atom = atom(false);
 
 export default function ListGesturesWrapper(props: Props) {
   useHydrateAtoms([
@@ -110,6 +135,20 @@ function ListGestures({
     searchCategory: search_category,
     setSearchCategory: set_search_category
   });
+  const [managingFonts, setManagingFonts] = useAtom(manage_fonts_atom);
+  // kept here, not in the workspace: staged changes outlive a switch of category
+  const staging = useFontStaging();
+  const stagedCount = staging.staged.size;
+  useUnsavedChangesGuard(
+    stagedCount > 0,
+    'You have staged font changes that are not saved. Leave and lose them?'
+  );
+  const [pendingSwitch, setPendingSwitch] = useState<PendingSwitch | null>(null);
+  /** Staged changes belong to one script and language: ask before a switch loses them. */
+  const guardSwitch = (what: PendingSwitch['what'], apply: () => void) => {
+    if (stagedCount > 0) setPendingSwitch({ what, count: stagedCount, apply });
+    else apply();
+  };
 
   const scriptOptions = FONT_SCRIPTS.map((name) => ({
     name,
@@ -167,12 +206,52 @@ function ListGestures({
         lang_id: langId,
         font_family: selectedFont
       },
-      { enabled: selectedCategoryID !== null }
+      {
+        enabled: selectedCategoryID !== null,
+        // strokes drawn in the editor's tab meanwhile decide what can be chosen here
+        refetchOnWindowFocus: managingFonts || stagedCount > 0 ? 'always' : true
+      }
     )
   );
+  const categoryName =
+    categories.find((c) => c.id === selectedCategoryID)?.name ??
+    (selectedCategoryID === 0 ? 'Uncategorized' : 'Gestures');
+
+  // keep staged changes reconciled with refetched category data even when Manage fonts is toggled off
+  const { sync: syncStaging } = staging;
+  const stagedRef = useRef(staging.staged);
+  useEffect(() => {
+    stagedRef.current = staging.staged;
+  }, [staging.staged]);
+  const loadedGestures = category_gestures_q.data?.gestures;
+  useEffect(() => {
+    if (!loadedGestures || selectedCategoryID === null || stagedRef.current.size === 0) return;
+    const category = { id: selectedCategoryID, name: categoryName };
+    const items: FontItem[] = loadedGestures.map(
+      ({ id, uuid, text, text_key, order, variants }) => ({
+        id,
+        uuid,
+        text,
+        text_key,
+        script_id: scriptId,
+        lesson_order: order,
+        variants
+      })
+    );
+    const dropped = droppedBySync(stagedRef.current, items, category);
+    syncStaging(items, category);
+    if (dropped.length > 0) {
+      const shown = dropped.slice(0, 6).map((c) => c.text);
+      const more = dropped.length - shown.length;
+      toast.info(
+        `Dropped ${dropped.length} staged change${dropped.length === 1 ? '' : 's'} (gesture or font removed): ${shown.join(', ')}${more > 0 ? ` and ${more} more` : ''}`,
+        { id: STAGING_TOAST_ID, position: FONT_TOAST_POSITION }
+      );
+    }
+  }, [loadedGestures, selectedCategoryID, categoryName, scriptId, syncStaging]);
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className={cn('flex flex-col gap-6', (managingFonts || stagedCount > 0) && 'pb-20')}>
       <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-center gap-3 rounded-xl border bg-card/50 p-3">
         <Select
           items={scriptItems}
@@ -180,10 +259,12 @@ function ListGestures({
           onValueChange={(val) => {
             if (!val) return;
             const next = Number(val);
-            setScriptId(next);
-            // Nirmala UI covers every script; the other fonts are left behind
-            if (fontFilter && !fontAllowedForScript(fontFilter, next)) setFontFilter(null);
-            Cookie.set(SCRIPT_ID_COOKIE_KEY, val, { expires: 30 });
+            guardSwitch('script', () => {
+              setScriptId(next);
+              // Nirmala UI covers every script; the other fonts are left behind
+              if (fontFilter && !fontAllowedForScript(fontFilter, next)) setFontFilter(null);
+              Cookie.set(SCRIPT_ID_COOKIE_KEY, val, { expires: 30 });
+            });
           }}
         >
           <SelectTrigger className="w-44">
@@ -202,9 +283,11 @@ function ListGestures({
           value={langId?.toString()}
           onValueChange={(val) => {
             if (!val) return;
-            setLangId(Number(val));
-            setSelectedCategoryID(null);
-            Cookie.set(LESSON_LANG_ID_COOKIE_KEY, val, { expires: 30 });
+            guardSwitch('language', () => {
+              setLangId(Number(val));
+              setSelectedCategoryID(null);
+              Cookie.set(LESSON_LANG_ID_COOKIE_KEY, val, { expires: 30 });
+            });
           }}
         >
           <SelectTrigger className="w-44">
@@ -277,28 +360,65 @@ function ListGestures({
             <TiEdit className="size-5" />
           </Link>
         </div>
-        <Select
-          items={fontItems}
-          value={selectedFont ?? 'default'}
-          onValueChange={(val) => setFontFilter(parseFontFamily(String(val)) ?? null)}
-        >
-          <SelectTrigger
-            className="w-52"
-            aria-label="Font"
-            title="The font variant the cards show and count strokes of"
+        <div className="flex flex-wrap items-center justify-center gap-x-1.5 gap-y-3">
+          {/* the title sits on a wrapper: a disabled select takes no pointer events */}
+          <span
+            title={
+              managingFonts
+                ? 'Viewing all fonts in Manage fonts mode'
+                : 'The font variant the cards show and count strokes of'
+            }
           >
-            <TypeIcon className="text-muted-foreground" />
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {fontItems.map((item) => (
-              <SelectItem key={item.value} value={item.value}>
-                {item.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+            <Select
+              items={fontItems}
+              value={selectedFont ?? 'default'}
+              disabled={managingFonts}
+              onValueChange={(val) => setFontFilter(parseFontFamily(String(val)) ?? null)}
+            >
+              <SelectTrigger className="w-52" aria-label="Font">
+                <TypeIcon className="text-muted-foreground" />
+                {managingFonts ? <SelectValue>All fonts</SelectValue> : <SelectValue />}
+              </SelectTrigger>
+              <SelectContent>
+                {fontItems.map((item) => (
+                  <SelectItem key={item.value} value={item.value}>
+                    {item.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </span>
+          <Button
+            variant={managingFonts ? 'secondary' : 'outline'}
+            aria-pressed={managingFonts}
+            title="Choose the current font of many gestures at once"
+            onClick={() => setManagingFonts(!managingFonts)}
+          >
+            <ArrowLeftRightIcon data-icon="inline-start" />
+            Manage fonts
+            {stagedCount > 0 ? (
+              <>
+                <span
+                  aria-hidden
+                  className="flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-amber-500 px-1 text-[11px] leading-none font-semibold text-amber-950 tabular-nums"
+                >
+                  {stagedCount}
+                </span>
+                <span className="sr-only"> ({stagedCount} staged)</span>
+              </>
+            ) : null}
+          </Button>
+        </div>
       </div>
+      <DiscardStagedDialog
+        pending={pendingSwitch}
+        onCancel={() => setPendingSwitch(null)}
+        onConfirm={({ apply }) => {
+          staging.reset();
+          apply();
+          setPendingSwitch(null);
+        }}
+      />
 
       {selectedCategoryID === null ? (
         <div className="mx-auto w-full max-w-5xl text-center font-semibold text-muted-foreground">
@@ -307,25 +427,36 @@ function ListGestures({
       ) : (
         <div className="mx-auto flex w-full max-w-6xl flex-col gap-4">
           {category_gestures_q.isLoading ? (
-            <div className={GESTURE_GRID_CLASS}>
-              {Array.from({ length: 12 }).map((_, i) => (
-                <GestureCardSkeleton key={i} />
-              ))}
-            </div>
+            <GestureGridSkeleton />
+          ) : category_gestures_q.data && managingFonts ? (
+            <FontWorkspace
+              // its filters and grouping start afresh for each category
+              key={`${scriptId}:${selectedCategoryID}`}
+              gestures={category_gestures_q.data.gestures}
+              scriptId={scriptId}
+              categoryId={selectedCategoryID}
+              categoryName={categoryName}
+              staging={staging}
+              fallback={<GestureGridSkeleton />}
+            />
           ) : category_gestures_q.data ? (
             <DisplayGesturesSection
               data={category_gestures_q.data}
               scriptId={scriptId}
               selectedFont={selectedFont}
               scriptName={get_script_from_id(scriptId) ?? 'Script'}
-              categoryName={
-                categories.find((c) => c.id === selectedCategoryID)?.name ??
-                (selectedCategoryID === 0 ? 'Uncategorized' : 'Gestures')
-              }
+              categoryName={categoryName}
             />
           ) : null}
         </div>
       )}
+      {managingFonts || stagedCount > 0 ? (
+        <FontStagingDock
+          staging={staging}
+          categoryId={selectedCategoryID}
+          shortcutsBlocked={pendingSwitch !== null}
+        />
+      ) : null}
     </div>
   );
 }
@@ -349,6 +480,16 @@ const STROKE_FILTERS: { value: StrokeFilter; label: string }[] = [
 ];
 
 const GESTURE_GRID_CLASS = 'grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-3';
+
+function GestureGridSkeleton() {
+  return (
+    <div className={GESTURE_GRID_CLASS}>
+      {Array.from({ length: 12 }).map((_, i) => (
+        <GestureCardSkeleton key={i} />
+      ))}
+    </div>
+  );
+}
 
 /** What the cards draw at first: the recorded strokes only. */
 const DEFAULT_CARD_LAYERS: CardLayers = { glyph: false, strokes: true };
@@ -499,7 +640,13 @@ function DisplayGesturesSection({
             {items.length > 0 ? (
               <div className={GESTURE_GRID_CLASS}>
                 {items.map((g) => (
-                  <GestureCard key={g.id} item={g} layers={layers} selectedFont={selectedFont} />
+                  <GestureCard
+                    key={g.id}
+                    item={g}
+                    layers={layers}
+                    scriptId={scriptId}
+                    selectedFont={selectedFont}
+                  />
                 ))}
               </div>
             ) : (

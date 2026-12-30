@@ -12,7 +12,7 @@ import { BadRequestError } from '~/effect/errors';
 import { t, protectedAdminProcedure } from '~/api/trpc_init';
 import { runTrpcEffect } from '~/effect/run';
 import { CACHE } from '~/util/cache.server/cache_loaders';
-import { savedStrokeCount } from '~/agents/server/stroke_count';
+import { isCopiedVariant, savedStrokeCount } from '~/agents/server/stroke_count';
 import { pickDisplayVariant, sortGestureVariants } from '~/state/font_scripts';
 
 // Gestures are grouped by the lesson categories of a language, matched by `text_key`. A key with
@@ -92,7 +92,10 @@ const withVariantInfo = async <G extends { id: number; updated_at: Date }>(
             font_family: text_gesture_variants.font_family,
             is_current: text_gesture_variants.is_current,
             updated_at: text_gesture_variants.updated_at,
-            stroke_count: savedStrokeCount
+            stroke_count: savedStrokeCount,
+            // nested in its own `sql`: a select from one table drops the table names of the columns
+            // written directly in it, and a bare "id" would be the revision's in this subquery
+            is_copied: sql<boolean>`${isCopiedVariant}`
           })
           .from(text_gesture_variants)
           .where(
@@ -127,7 +130,14 @@ const withVariantInfo = async <G extends { id: number; updated_at: Date }>(
       current_font: current?.font_family ?? null,
       is_draft: !current,
       variant_count: own.length,
-      variant_fonts: own.map((variant) => variant.font_family)
+      variant_fonts: own.map((variant) => variant.font_family),
+      variants: own.map(({ id, font_family, stroke_count, is_current, is_copied }) => ({
+        id,
+        font_family,
+        stroke_count,
+        is_current,
+        is_copied
+      }))
     };
   });
 };
@@ -147,6 +157,7 @@ export const getGesturesByCategory = Effect.fn('getGesturesByCategory')(function
     );
     const columns = {
       id: text_gestures.id,
+      uuid: text_gestures.uuid,
       text: text_gestures.text,
       text_key: text_gestures.text_key,
       lesson_id: text_lessons.id,

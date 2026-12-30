@@ -1,6 +1,5 @@
 'use client';
 
-import { useEffect } from 'react';
 import { FiSave } from 'react-icons/fi';
 import { Redo2, Undo2 } from 'lucide-react';
 import { Button } from '~/components/ui/button';
@@ -18,20 +17,8 @@ import {
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '~/components/ui/tooltip';
 import { cn } from '~/lib/utils';
 import { useEditorHistoryActions, useEditorHistoryState } from '~/hooks/useEditorHistory';
+import { modKeyLabel, useUndoRedoKeys } from '~/hooks/use_undo_redo_keys';
 import { useUnsavedChangesGuard } from '~/hooks/useUnsavedChangesGuard';
-
-function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  const tag = target.tagName;
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
-  return target.isContentEditable;
-}
-
-function isMacPlatform(): boolean {
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- runtime env check; navigator may be undefined during SSR or test
-  if (typeof navigator === 'undefined') return false;
-  return /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
-}
 
 type EditorActionDockProps = {
   onSave: () => void;
@@ -45,34 +32,9 @@ export function EditorActionDock({ onSave, isSaving = false, className }: Editor
 
   useUnsavedChangesGuard(isDirty);
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (isEditableTarget(e.target)) return;
-      const mod = e.metaKey || e.ctrlKey;
-      if (!mod) return;
+  useUndoRedoKeys(undo, redo);
 
-      const key = e.key.toLowerCase();
-      if (key === 'z' && e.shiftKey) {
-        e.preventDefault();
-        redo();
-        return;
-      }
-      if (key === 'z') {
-        e.preventDefault();
-        undo();
-        return;
-      }
-      if (key === 'y' && !e.metaKey) {
-        e.preventDefault();
-        redo();
-      }
-    };
-
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [undo, redo]);
-
-  const modLabel = isMacPlatform() ? '⌘' : 'Ctrl';
+  const modLabel = modKeyLabel();
   const statusLabel = !isDirty
     ? 'All changes saved'
     : changeCount > 0

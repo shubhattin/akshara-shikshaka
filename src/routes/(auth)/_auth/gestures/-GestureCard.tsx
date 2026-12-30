@@ -7,7 +7,7 @@ import { useGesturePreviewById, useInViewOnce } from '~/components/gesture/useGe
 import { Skeleton } from '~/components/ui/skeleton';
 import { cn } from '~/lib/utils';
 import type { FontFamily } from '~/state/font_families';
-import { fontLabel } from '~/state/font_scripts';
+import { fontForScript, fontLabel } from '~/state/font_scripts';
 
 export type GestureCardItem = {
   id: number;
@@ -36,10 +36,12 @@ export type CardLayers = { glyph: boolean; strokes: boolean };
 export function GestureCard({
   item,
   layers,
+  scriptId,
   selectedFont
 }: {
   item: GestureCardItem;
   layers: CardLayers;
+  scriptId: number;
   /** Show this font variant of the gesture; its current one by default */
   selectedFont?: FontFamily;
 }) {
@@ -58,7 +60,15 @@ export function GestureCard({
       )}
     >
       <div className="relative p-2 pb-0">
-        <CardBadges item={item} />
+        <CardBadges
+          item={item}
+          // while every card shows its own font: only the ones out of the ordinary say which
+          fontNote={
+            !selectedFont && item.current_font !== fontForScript(scriptId)
+              ? item.current_font
+              : null
+          }
+        />
         {!hasFont && selectedFont ? (
           <TextOnly item={item} search={editSearch} note={`No ${shortFontLabel(selectedFont)}`} />
         ) : (
@@ -179,13 +189,26 @@ function StrokeCount({ item }: { item: GestureCardItem }) {
   );
 }
 
-/** Over the preview's corner: hidden from learners, and how many fonts the gesture has. */
-function CardBadges({ item }: { item: GestureCardItem }) {
-  if (!item.is_draft && item.variant_count <= 1) return null;
+/** Over the preview's corner: hidden from learners, its font if noteworthy, how many it has. */
+function CardBadges({
+  item,
+  fontNote
+}: {
+  item: GestureCardItem;
+  /** The current font, when the card should name it */
+  fontNote: FontFamily | null;
+}) {
+  const fonts = [
+    fontNote && shortFontLabel(fontNote),
+    item.variant_count > 1 && `${item.variant_count} fonts`
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  if (!item.is_draft && !fonts) return null;
   const badge =
     'rounded-md border bg-background/90 px-1.5 py-0.5 text-[10px] leading-none font-medium shadow-xs';
   return (
-    <div className="absolute top-3.5 left-3.5 z-10 flex gap-1">
+    <div className="absolute top-3.5 left-3.5 z-10 flex max-w-[calc(100%-1.75rem)] gap-1">
       {item.is_draft ? (
         <span
           className={cn(badge, 'border-amber-500/40 text-amber-700 dark:text-amber-400')}
@@ -194,14 +217,14 @@ function CardBadges({ item }: { item: GestureCardItem }) {
           Draft
         </span>
       ) : null}
-      {item.variant_count > 1 ? (
+      {fonts ? (
         <span
-          className={cn(badge, 'text-muted-foreground')}
+          className={cn(badge, 'truncate text-muted-foreground')}
           title={item.variant_fonts
             .map((font) => `${fontLabel(font)}${font === item.current_font ? ' (current)' : ''}`)
             .join(', ')}
         >
-          {item.variant_count} fonts
+          {fonts}
         </span>
       ) : null}
     </div>

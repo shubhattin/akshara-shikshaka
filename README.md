@@ -1,39 +1,45 @@
-# 🪶 Akshara (अक्षर)
+<div align="center">
 
-**Akshara** is an interactive, immersive, and hands-on learning platform designed to help users master Indian language scripts (such as Devanagari, Kannada, Telugu, Malayalam, Odia, Bengali, Gujarati, Tamil, Gurumukhi, and Sinhala).
+<img src="public/img/icon_128_no_pad.png" width="56" height="56" alt="Akshara" />
 
-Through real-time stroke/gesture recognition, audio feedback, and structured lessons, users can practice writing letters correctly, listen to authentic pronunciations, and learn vocabulary associated with each character.
+# Akshara (अक्षर)
 
----
+Learn to read and write Indian scripts stroke by stroke — with live drawing feedback, audio pronunciations, and guided lessons.
 
-## ✨ Features
+<p>
+  <a href="https://akshara.thesanskritchannel.org/"><img src="docs/assets/btn-web.svg" height="38" alt="Try Web App" /></a>
+</p>
 
-- **✍️ Interactive Gesture/Stroke Canvas**: Powered by `react-konva` and `perfect-freehand`, the drawing canvas tracks user drawing strokes in real-time, matching them with vector paths for accurate layout guidance and stroke feedback.
-- **🔊 Audio Pronunciation**: Integral audio features utilizing `wavesurfer.js` to render customizable waveform visualizers for letter and word pronunciations.
-- **🌐 Multilingual & Multiscript Support**:
-  - **Languages**: Hindi, Sanskrit, Kannada, Malayalam, Telugu, Odia, Bengali, Gujarati, Marathi, Nepali, Tamil, Punjabi, Sinhala, and English.
-  - **Scripts**: Devanagari, Kannada, Malayalam, Telugu, Odia, Bengali, Gujarati, Tamil, Gurumukhi, Sinhala, and Latin.
-  - Includes transliteration support using the `lipilekhika` library.
-- **🗂️ Lesson Management & Content Administration**: Admin dashboard to create, view, edit, and order scripts, categories, lessons, letters, and associated assets (images and audios).
-- **🔒 Secure Authentication**: Robust user authentication and session management powered by **Better Auth**.
-- **🎨 Rich Modern UI/UX**: Crafted with **Tailwind CSS v4**, **Framer Motion** for animations, and **Shadcn UI** components. Fully supports dark and light modes.
-- **⚡ AI-Powered Enhancements**: Utilizes the **Vercel AI SDK** with OpenAI and Vercel AI Gateway to generate assets and provide contextual support.
+<sub><a href="https://akshara.thesanskritchannel.org/">akshara.thesanskritchannel.org</a> &nbsp;·&nbsp; Practice Devanagari, Kannada, Telugu, Malayalam, Tamil, Bengali &amp; more</sub>
 
----
+</div>
 
-## 🛠️ Technology Stack
+## Features
 
-- **Meta-Framework**: [TanStack Start](https://tanstack.com/router/latest/docs/start/overview) (React Start) with [Vite](https://vite.dev/) and [Nitro](https://nitro.unjs.io/) server engine.
-- **Runtime & Package Manager**: [Bun](https://bun.sh/)
-- **Frontend Core**: React 19, TypeScript, [Jotai](https://jotai.org/) (state management).
-- **Data Fetching**: [TanStack Query](https://tanstack.com/query/latest) (React Query) and [tRPC](https://trpc.io/).
-- **Database**: [PostgreSQL](https://www.postgresql.org/) (PlanetScale Postgres, postgres.js over TCP by default; HTTP only for public data-collection writes) managed via [Drizzle ORM](https://orm.drizzle.team/).
-- **Cache & Rate Limiting**: Redis (via Upstash Redis).
-- **Storage**: AWS S3 with CloudFront integration for low-latency media assets distribution.
+- **Interactive stroke canvas** — Draw characters directly on screen with real-time stroke tracking, vector path guidance, and layout feedback.
+- **Audio pronunciation** — Hear each letter and example word with interactive audio playback and waveform display.
+- **Structured lessons** — Work through characters, categories, and vocabulary step by step across light and dark themes.
+- **Multilingual & multi-script support** — Switch between scripts and interface languages with built-in [Lipi Lekhika](https://lipilekhika.in) transliteration:
+  - **Scripts:** Devanagari, Kannada, Malayalam, Telugu, Odia, Bengali, Gujarati, Tamil, Gurumukhi, Sinhala, and Latin.
+  - **Languages:** Hindi, Sanskrit, Kannada, Malayalam, Telugu, Odia, Bengali, Gujarati, Marathi, Nepali, Tamil, Punjabi, Sinhala, and English.
+- **Lesson studio (admin)** — Create, organize, and edit scripts, categories, lessons, letters, images, and audio assets, with AI-assisted asset and content workflows.
 
 ---
 
-## 📁 Directory Structure
+## Technical Overview
+
+### Technology Stack
+
+- **Meta-Framework:** [TanStack Start](https://tanstack.com/router/latest/docs/start/overview) with [Vite](https://vite.dev/) and [Nitro](https://nitro.unjs.io/)
+- **Runtime & Package Manager:** [Bun](https://bun.sh/)
+- **Frontend:** React 19, TypeScript, Tailwind CSS v4, shadcn/ui, Framer Motion, [Jotai](https://jotai.org/)
+- **Canvas & Audio:** `react-konva`, `perfect-freehand`, `wavesurfer.js`, `lipilekhika`
+- **Data Fetching:** [TanStack Query](https://tanstack.com/query/latest) and [tRPC](https://trpc.io/)
+- **Database:** [PostgreSQL](https://www.postgresql.org/) (PlanetScale Postgres, `postgres.js` over TCP by default; HTTP only for public data-collection writes) with [Drizzle ORM](https://orm.drizzle.team/)
+- **Auth, Cache & Storage:** Better Auth, Upstash Redis (cache & rate limiting), AWS S3 + CloudFront
+- **AI:** Vercel AI SDK with OpenAI and Vercel AI Gateway
+
+### Directory Structure
 
 ```text
 akshara/
@@ -41,102 +47,74 @@ akshara/
 ├── public/                  # Public static assets
 └── src/
     ├── api/                 # API controllers, server routes, tRPC routers
-    ├── components/          # Shared React UI components (Shadcn UI)
+    ├── components/          # Shared React UI components (shadcn/ui)
     ├── db/                  # Drizzle ORM schema, migrations, connection setup
     │   ├── schema.ts        # Database schema definitions
     │   └── migrations/      # Drizzle migration files
     ├── fonts/               # Variable webfonts for Indic scripts
-    ├── lib/                 # Third-party configuration wrappers (e.g. S3 clients, Auth)
+    ├── lib/                 # Third-party configuration wrappers (S3, Auth, etc.)
     ├── routes/              # TanStack Router folder routing tree
     │   ├── (auth)/          # Authentication & protected admin screens
     │   ├── (public)/        # Landing page, public interactive learn screens
     │   └── api.trpc.$.ts    # tRPC API gateway endpoint
-    ├── state/               # Jotai global atoms, language lists, and React Query client
-    ├── tools/               # Drawing algorithms, vector calculation, and Lipilekhika integration
+    ├── state/               # Jotai global atoms, language lists, React Query client
+    ├── tools/               # Drawing algorithms, vector calculation, Lipi Lekhika integration
     ├── utils/               # Common helper utilities
     ├── app.scss             # Global Sass stylesheet
     └── styles.css           # Global Tailwind utility rules
 ```
 
----
+### Local Development
 
-## 🚀 Getting Started
+<details>
+<summary><strong>Prerequisites, environment variables, database &amp; checks</strong></summary>
 
-### Prerequisites
+#### Prerequisites
 
-- [Bun](https://bun.sh/) installed locally.
-- A PostgreSQL database instance (local or hosted e.g. on PlanetScale).
-- Access credentials for optional external services (AWS S3, OpenAI, Upstash Redis).
+- [Bun](https://bun.sh/)
+- A PostgreSQL database (local or hosted, e.g. PlanetScale)
+- Optional credentials for external services (AWS S3, OpenAI, Upstash Redis)
 
-### Installation
+#### Installation & Configuration
 
-1. Clone the repository and navigate to the project directory.
-2. Install the project dependencies using Bun:
-   ```bash
-   bun install
-   ```
-
-### Configuration
-
-Create a `.env` file in the root directory. You can copy the structure from `.env.example`:
-
-```bash
+```sh
+bun install
 cp .env.example .env
 ```
 
-Fill in your environmental variables:
+| Variable | Description |
+|---|---|
+| `PG_DATABASE_URL` | PostgreSQL connection string |
+| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | Credentials for S3 bucket asset storage |
+| `AWS_S3_FILES_BUCKET_NAME` / `AWS_REGION` | Target S3 bucket name and AWS region |
+| `VITE_AWS_CLOUDFRONT_URL` | CloudFront distribution URL linked to your S3 bucket |
+| `VITE_TOOLS_URL` | Optional: Sanskrit Tools site URL for dictionary links |
+| `OPENAI_API_KEY` / `AI_GATEWAY_API_KEY` | OpenAI key; AI Gateway key (local only, OIDC on Vercel) |
+| `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` | Upstash Redis credentials for caching |
+| `VITE_BASE_URL` / `VITE_BETTER_AUTH_URL` | Host addresses for the app and Better Auth endpoints |
 
-| Variable                                              | Description                                               |
-| :---------------------------------------------------- | :-------------------------------------------------------- |
-| `PG_DATABASE_URL`                                     | PostgreSQL connection string.                             |
-| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`         | Credentials for S3 bucket asset storage.                  |
-| `AWS_S3_FILES_BUCKET_NAME` / `AWS_REGION`             | Target S3 bucket name and its AWS region.                 |
-| `VITE_AWS_CLOUDFRONT_URL`                             | CloudFront Distribution URL linked to your S3 bucket.     |
-| `VITE_TOOLS_URL`                                      | Optional: Sanskrit tools site, for dictionary links.      |
-| `OPENAI_API_KEY` / `AI_GATEWAY_API_KEY`               | OpenAI key; AI Gateway key (local only, OIDC on Vercel).  |
-| `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` | Upstash Redis credentials for caching.                    |
-| `VITE_BASE_URL` / `VITE_BETTER_AUTH_URL`              | Host addresses for application and Better Auth endpoints. |
+#### Database Setup & Migrations
 
-### Database Setup & Migrations
-
-To generate and push the database schema to your PostgreSQL database, use Drizzle Kit commands:
-
-```bash
-# Generate SQL migration files
-bun run migration:generate
-
-# Apply migrations to the database
-bun run migration:push
+```sh
+bun run migration:generate     # Generate SQL migration files
+bun run migration:push         # Apply migrations to PostgreSQL
 ```
 
-### Running the Application
+#### Running & Building
 
-To start the Vite development server locally on port `3000`:
-
-```bash
-bun run dev
+```sh
+bun run dev                    # Vite dev server on http://localhost:3000
+bun run build                  # Build production bundle
+bun run preview                # Preview production build
 ```
 
-> [!NOTE]
-> The dev server does not start automatically. Make sure to run it manually using the above command.
+#### Testing & Quality Control
 
-### Building for Production
-
-Compile the production bundle and preview it:
-
-```bash
-# Build the application
-bun run build
-
-# Preview the built version
-bun run preview
+```sh
+bun run check                  # TypeScript check
+bun run format                 # Format (oxfmt)
+bun run lint                   # Lint (oxlint; or bun run lint:fix)
+bun run test                   # Vitest test suite
 ```
 
----
-
-## 🧪 Testing and Quality Control
-
-- **Static Type Checking**: `bun run check`
-- **Formatting**: `bun run format` (oxfmt)
-- **Linting**: `bun run lint` / `bun run lint:fix` (oxlint)
-- **Running Tests**: `bun run test` (via Vitest)
+</details>
